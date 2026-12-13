@@ -1,0 +1,81 @@
+"""A fake bus for running the robot code without hardware.
+
+Servos report their last goal position, range sensors see nothing nearby (or what
+you set in `ranges`), and the IMU yaw follows the commanded rotation speed. On Roz a
+positive rotation speed decreases yaw (the navigators steer with heading - desired).
+"""
+
+import struct
+import time
+
+from . import interface as bus
+from .interface import BioloidInterface, BusError
+from .sensors import HEAD_BOARD_ID, POWER_BOARD_ID
+
+DEGREES_PER_SECOND_PER_ROTATION_UNIT = 60.0  # rough guess for the sim only
+
+
+class SimInterface(BioloidInterface):
+
+    def __init__(self, robot=None, servo_ids=range(1, 17)):
+        self.robot = robot
+        self.port_name = 'sim'
+        self.positions = {i: 511 for i in servo_ids}
+        self.ranges = {'Front': 1200, 'FrontLeft': 1200, 'FrontRight': 1200, 'Left': 1200, 'Right': 1200}
+        self.yaw = 19.0
+        self.last_time = time.monotonic()
+        self.sync_write_count = 0
+
+    def close(self):
+        pass
+
+    def flush(self):
+        pass
+
+    def send_ping(self, dev_id):
+        pass
+
+    def ping(self, dev_id):
+        return dev_id in self.positions or dev_id in (HEAD_BOARD_ID, POWER_BOARD_ID)
+
+    def _advance_yaw(self):
+        now = time.monotonic()
+        if self.robot is not None:
+            self.yaw -= self.robot.rotation_speed * DEGREES_PER_SECOND_PER_ROTATION_UNIT * (now - self.last_time)
+        self.last_time = now
+
+    def read_data(self, dev_id, address, length, timeout_ms=None):
+        if dev_id in self.positions:
+            table = bytearray(50)
+            table[bus.AX_PRESENT_POSITION:bus.AX_PRESENT_POSITION + 2] = struct.pack('<H', self.positions[dev_id])
+            table[bus.AX_PRESENT_VOLTAGE] = 120
+            table[bus.AX_PRESENT_TEMPERATURE] = 40
+            return bytes(table[address:address + length])
+        if dev_id == HEAD_BOARD_ID:
+            self._advance_yaw()
+            table = bytearray(50)
+            r = self.ranges
+            struct.pack_into('<HHHHH', table, 26, r['Front'], r['FrontLeft'], r['FrontRight'], r['Left'], r['Right'])
+            struct.pack_into('<hhh', table, 36, 0, 0, int(self.yaw) % 360)
+            struct.pack_into('<hh', table, 42, 0, 0)
+            return bytes(table[address:address + length])
+        if dev_id == POWER_BOARD_ID:
+            table = bytearray(50)
+            table[29] = 0   # on battery
+            table[31] = 1   # button not pressed
+            return bytes(table[address:address + length])
+        raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
+
+    def write_data(self, dev_id, address, data):
+        if dev_id not in self.positions and dev_id not in (HEAD_BOARD_ID, POWER_BOARD_ID):
+            raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
+
+    def sync_write_positions(self, servos):
+        for servo in servos:
+            position = servo.desired_position
+            if position is None or not 0 <= position <= 1023:
+                raise BusError(BusError.RANGE, 'SYNC_WRITE: servo {} desired position out of range: {}'.format(
+                    servo.id, position))
+        for servo in servos:
+            self.positions[servo.id] = servo.desired_position
+        self.sync_write_count += 1

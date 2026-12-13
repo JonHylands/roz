@@ -1,0 +1,187 @@
+"""Bioloid (Dynamixel protocol 1.0) bus interface.
+
+Talks to the AX-12 servos plus the head board (id 131) and power board (id 132)
+over the USB serial interface board.
+"""
+
+import struct
+import time
+
+from . import log as robot_log
+
+# Instructions
+PING = 0x01
+READ_DATA = 0x02
+WRITE_DATA = 0x03
+SYNC_WRITE = 0x83
+
+BROADCAST_ID = 0xFE
+
+# AX-12 control table
+AX_ID = 3
+AX_LED = 25
+AX_GOAL_POSITION = 30
+AX_MOVING_SPEED = 32
+AX_PRESENT_POSITION = 36
+AX_PRESENT_VOLTAGE = 42
+AX_PRESENT_TEMPERATURE = 43
+
+DEFAULT_PORT = '/dev/ttyACM0'
+
+
+class BusError(Exception):
+    TIMEOUT = -1        # short or missing response
+    RANGE = -3          # value we refused to send
+
+    def __init__(self, code, message=''):
+        super().__init__(message)
+        self.code = code
+
+    @property
+    def is_timeout(self):
+        return self.code == BusError.TIMEOUT
+
+    def __str__(self):
+        return 'BusError({}): {}'.format(self.code, super().__str__())
+
+
+def checksum(body):
+    return (~sum(body)) & 0xFF
+
+
+def build_packet(dev_id, instruction, params=b''):
+    body = bytes([dev_id, len(params) + 2, instruction]) + bytes(params)
+    return b'\xff\xff' + body + bytes([checksum(body)])
+
+
+class BioloidInterface:
+
+    def __init__(self, port_name=DEFAULT_PORT, baud=1_000_000, timeout_ms=10):
+        import serial
+        self.port_name = port_name
+        self.default_timeout = timeout_ms / 1000.0
+        self.port = serial.Serial(port=port_name, baudrate=baud, timeout=self.default_timeout)
+
+    def close(self):
+        if self.port is not None:
+            self.port.close()
+            self.port = None
+
+    # -- low level ------------------------------------------------------------
+
+    def _send(self, packet):
+        self.port.reset_input_buffer()  # drop any stale bytes before a new exchange
+        self.port.write(packet)
+
+    def _read_status(self, dev_id, param_count, timeout=None):
+        """Read a status packet and return its parameter bytes."""
+        expected = 6 + param_count
+        self.port.timeout = self.default_timeout if timeout is None else timeout
+        data = self.port.read(expected)
+        if len(data) < expected:
+            raise BusError(BusError.TIMEOUT, 'device {}: got {} of {} bytes'.format(dev_id, len(data), expected))
+        # Like the Smalltalk version, only the length and error byte are checked.
+        if data[4] != 0:
+            raise BusError(data[4], 'device {} reported error 0x{:02x}'.format(dev_id, data[4]))
+        return bytes(data[5:-1])
+
+    # -- commands -------------------------------------------------------------
+
+    def send_ping(self, dev_id):
+        self._send(build_packet(dev_id, PING))
+
+    def ping(self, dev_id):
+        """True if the device answers, False on timeout. Other errors raise."""
+        self.send_ping(dev_id)
+        time.sleep(0.01)
+        try:
+            self._read_status(dev_id, 0)
+        except BusError as e:
+            if e.is_timeout:
+                return False
+            raise
+        return True
+
+    def read_data(self, dev_id, address, length, timeout_ms=None):
+        self._send(build_packet(dev_id, READ_DATA, bytes([address, length])))
+        return self._read_status(dev_id, length, None if timeout_ms is None else timeout_ms / 1000.0)
+
+    def read_u8(self, dev_id, address):
+        return self.read_data(dev_id, address, 1)[0]
+
+    def read_u16(self, dev_id, address):
+        return struct.unpack('<H', self.read_data(dev_id, address, 2))[0]
+
+    def write_data(self, dev_id, address, data):
+        self._send(build_packet(dev_id, WRITE_DATA, bytes([address]) + bytes(data)))
+        self._read_status(dev_id, 0)
+
+    def write_u8(self, dev_id, address, value):
+        self.write_data(dev_id, address, bytes([value]))
+
+    def write_u16(self, dev_id, address, value):
+        self.write_data(dev_id, address, struct.pack('<H', value))
+
+    def sync_write_positions(self, servos):
+        """Write every servo's desired_position in one broadcast SYNC_WRITE."""
+        params = bytearray([AX_GOAL_POSITION, 2])
+        for servo in servos:
+            position = servo.desired_position
+            if position is None or not 0 <= position <= 1023:
+                raise BusError(BusError.RANGE, 'SYNC_WRITE: servo {} desired position out of range: {}'.format(
+                    servo.id, position))
+            params += bytes([servo.id]) + struct.pack('<H', position)
+        self.port.write(build_packet(BROADCAST_ID, SYNC_WRITE, params))
+
+    # -- utilities ------------------------------------------------------------
+
+    def flush(self):
+        """Wait for the line to go quiet."""
+        self.port.timeout = 0
+        while self.port.read(1000):
+            time.sleep(0.01)
+        self.port.timeout = self.default_timeout
+
+    def scan_bus(self, ids=range(1, 151)):
+        """Return {id: model_number} for every device that answers a ping."""
+        found = {}
+        for dev_id in ids:
+            if self.ping(dev_id):
+                try:
+                    found[dev_id] = struct.unpack('<H', self.read_data(dev_id, 0, 2))[0]
+                except BusError as e:
+                    found[dev_id] = e
+        return found
+
+    def transition(self, servos, new_positions, cycles, total_ms, update_positions):
+        """Slow-in/slow-out move of servos from where they are now to new_positions.
+
+        update_positions(servos) refreshes each servo.position from the bus.
+        """
+        from .support import s_curve_factors, st_round
+        self.flush()
+        robot_log.log('BioloidInterface transition')
+        update_positions(servos)
+        missing = [s.id for s in servos if s.position is None]
+        if missing:
+            time.sleep(0.5)
+            robot_log.log('Retrying servo position update')
+            update_positions(servos)
+            missing = [s.id for s in servos if s.position is None]
+            if missing:
+                raise BusError(BusError.TIMEOUT, 'servo position update failed for servo ids: {}'.format(missing))
+        current = [float(s.position) for s in servos]
+        robot_log.log('Transitioning to a new pose: {}'.format(list(new_positions)))
+        robot_log.log('Start positions: {}'.format([int(p) for p in current]))
+        deltas = [new - cur for new, cur in zip(new_positions, current)]
+        factors = s_curve_factors(cycles)[1:]
+        cycle_time = (total_ms // cycles) / 1000.0
+        for factor in factors:
+            start = time.monotonic()
+            for index, servo in enumerate(servos):
+                current[index] += deltas[index] * factor
+                servo.desired_position = st_round(current[index])
+            self.sync_write_positions(servos)
+            remaining = cycle_time - (time.monotonic() - start)
+            if remaining > 0:
+                time.sleep(remaining)

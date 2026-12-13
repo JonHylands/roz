@@ -1,0 +1,366 @@
+"""Navigators decide what the robot does each cycle, using a state machine."""
+
+from .fsm import FiniteStateMachine, State
+from .log import log
+from .support import Point, clamp
+
+
+class Navigator:
+    name = 'Navigator'
+    uses_ik = True
+
+    def __init__(self, robot):
+        self.robot = robot
+        self.finished = False
+        robot.run_ik = self.uses_ik
+        self.state_machine = None
+
+    @property
+    def target_location(self):
+        return Point(0, 0)
+
+    @property
+    def target_name(self):
+        return 'None'
+
+    @property
+    def telemetry_description(self):
+        return self.state_machine.current_state.telemetry_description
+
+    def update(self):
+        self.state_machine.update()
+
+
+def steer_towards(robot, target):
+    """Proportional heading correction towards target. Returns distance to target."""
+    desired_heading = (robot.location.bearing_to(target) - 90) % 360
+    delta_heading = robot.heading - desired_heading
+    if abs(delta_heading) < 2:
+        robot.rotation_speed = 0
+    else:
+        robot.rotation_speed = clamp(delta_heading / 180.0 * 0.75, -0.75, 0.75)
+    return robot.location.dist(target), delta_heading
+
+
+# =============================================================================
+
+class RandomWalkNavigator(Navigator):
+    """Wander forwards, veering away from side obstacles and turning in place at front ones.
+
+    A watchdog round-robins servos 1-12 every 2 seconds checking bus voltage and temperature.
+    """
+    name = 'Random Walk Navigator'
+    WATCHDOG_INTERVAL_MS = 2000
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.handling_side_obstacle = False
+        self.waiting_for_button_state = State('Waiting for button', 'WaitButton',
+                                              enter=robot.stop, update=self.handle_waiting_for_button)
+        self.waiting_for_no_button_state = State('Waiting for no button', 'WaitNoButton',
+                                                 update=self.handle_waiting_for_no_button)
+        self.walking_state = State('Walking', 'Walking', enter=self.enter_walking, update=self.handle_walking)
+        self.obstacle_avoidance_state = State('Obstacle Avoidance', 'Obstacle',
+                                              enter=self.enter_obstacle_avoidance,
+                                              update=self.handle_obstacle_avoidance)
+        self.shutdown_state = State('Shutdown', 'Shutdown', enter=self.enter_shutdown)
+        self.state_machine = FiniteStateMachine(self.walking_state, 'navigation')
+
+        self.watchdog_servo_id = 1
+        self.watchdog_state = State('Watchdog', 'Watchdog', update=self.handle_watchdog)
+        self.watchdog_wait_state = State('Watchdog Wait', 'WatchdogWait', update=self.handle_watchdog_wait)
+        self.watchdog_state_machine = FiniteStateMachine(self.watchdog_state, 'watchdog', log_changes=False)
+
+    def update(self):
+        self.watchdog_state_machine.update()
+        super().update()
+
+    def handle_waiting_for_button(self):
+        if self.robot.button_pressed():
+            self.state_machine.transition_to(self.waiting_for_no_button_state)
+
+    def handle_waiting_for_no_button(self):
+        if not self.robot.button_pressed():
+            self.state_machine.transition_to(self.walking_state)
+
+    def enter_walking(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
+        self.robot.rotation_speed = self.robot.FORWARD_ROT_Z
+        self.handling_side_obstacle = False
+
+    def handle_walking(self):
+        robot = self.robot
+        if not robot.is_full_speed_forward():
+            robot.increment_forward_speed(2)
+        if robot.button_pressed():
+            self.state_machine.transition_to(self.shutdown_state)
+
+        if robot.front_range < robot.FRONT_SENSOR_OBSTACLE:
+            log('Avoiding front obstacle', 'Navigator')
+            self.state_machine.transition_to(self.obstacle_avoidance_state)
+            self.handling_side_obstacle = False
+            return
+
+        if robot.right_range < robot.SIDE_SENSOR_OBSTACLE or robot.front_right_range < robot.SIDE_SENSOR_OBSTACLE:
+            robot.rotation_speed = robot.SIDE_OBSTACLE_TURN_LEFT_SPEED
+            if not self.handling_side_obstacle:
+                log('Avoiding right side obstacle', 'Navigator')
+                self.handling_side_obstacle = True
+            return
+
+        if robot.left_range < robot.SIDE_SENSOR_OBSTACLE or robot.front_left_range < robot.SIDE_SENSOR_OBSTACLE:
+            robot.rotation_speed = robot.SIDE_OBSTACLE_TURN_RIGHT_SPEED
+            if not self.handling_side_obstacle:
+                log('Avoiding left side obstacle', 'Navigator')
+                self.handling_side_obstacle = True
+            return
+
+        robot.rotation_speed = robot.FORWARD_ROT_Z
+        if self.handling_side_obstacle:
+            log('Done avoiding side obstacle', 'Navigator')
+            self.handling_side_obstacle = False
+
+    def enter_obstacle_avoidance(self):
+        robot = self.robot
+        robot.stop()
+        if robot.obstacle_left() and robot.obstacle_right():
+            robot.rotate_avoid_obstacle_random()
+        elif robot.obstacle_left():
+            robot.rotate_avoid_obstacle_right()
+        elif robot.obstacle_right():
+            robot.rotate_avoid_obstacle_left()
+        else:
+            robot.rotate_avoid_obstacle_random()
+
+    def handle_obstacle_avoidance(self):
+        robot = self.robot
+        if not (robot.obstacle_front() or robot.obstacle_left_front() or robot.obstacle_right_front()):
+            self.state_machine.transition_to(self.walking_state)
+        if robot.button_pressed():
+            self.state_machine.transition_to(self.shutdown_state)
+
+    def enter_shutdown(self):
+        self.robot.stop()
+        self.finished = True
+
+    def handle_watchdog(self):
+        result = self.robot.check_voltage_and_temperature(self.watchdog_servo_id)
+        if result is not None:
+            log('Shutting down due to {}'.format(result), 'Watchdog')
+            self.state_machine.transition_to(self.shutdown_state)
+            return
+        self.watchdog_servo_id = self.watchdog_servo_id % 12 + 1
+        self.watchdog_state_machine.transition_to(self.watchdog_wait_state)
+
+    def handle_watchdog_wait(self):
+        if self.watchdog_wait_state.elapsed_time() > self.WATCHDOG_INTERVAL_MS:
+            self.watchdog_state_machine.transition_to(self.watchdog_state)
+
+
+# =============================================================================
+
+class QuickTripNavigator(Navigator):
+    """Walk 4.63 m along the starting heading, turn around, and walk back to the start."""
+    name = 'Quick Trip Navigator'
+    TRIP_LENGTH = 4630   # mm
+    ARRIVED_DISTANCE = 100  # mm
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.start_heading = None
+        self.start_zone_location = Point(0, 0)
+        self.end_zone_location = None
+        self._target_location = Point(0, 0)
+        self._target_name = 'None'
+        self.start_state = State('Start', 'Start', enter=robot.stop, update=self.handle_start)
+        self.walk_to_end_zone_state = State('Walk To End Zone', 'W2EndZone',
+                                            enter=self.enter_walk_to_end_zone, update=self.handle_walk_to_end_zone)
+        self.reached_end_zone_state = State('Reached End Zone', '@EndZone',
+                                            enter=self.enter_reached_end_zone, update=self.handle_reached_end_zone)
+        self.turn_around_state = State('Turn Around', 'TurnAround',
+                                       enter=self.enter_turn_around, update=self.handle_turn_around)
+        self.walk_to_start_zone_state = State('Walk To Start Zone', 'W2StartZone',
+                                              enter=self.enter_walk_to_start_zone,
+                                              update=self.handle_walk_to_start_zone)
+        self.finished_state = State('Finished', 'Finished', enter=self.enter_finished)
+        self.state_machine = FiniteStateMachine(self.start_state, 'quick trip')
+
+    @property
+    def target_location(self):
+        return self._target_location
+
+    @property
+    def target_name(self):
+        return self._target_name
+
+    def handle_start(self):
+        if self.start_state.elapsed_time() > 600:
+            self.state_machine.transition_to(self.walk_to_end_zone_state)
+
+    def enter_walk_to_end_zone(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
+        self.start_heading = self.robot.heading
+        self.start_zone_location = Point(0, 0)
+        self.end_zone_location = Point.polar(self.TRIP_LENGTH, self.start_heading)
+        self._target_location = self.end_zone_location
+        self._target_name = 'End Zone'
+        log('Start Heading: {}'.format(self.start_heading), 'QuickTrip')
+        log('End Zone Location: {:.2f} @ {:.2f}'.format(self.end_zone_location.x, self.end_zone_location.y),
+            'QuickTrip')
+
+    def handle_walk_to_end_zone(self):
+        self._walk_towards(self.end_zone_location, self.reached_end_zone_state, self.walk_to_end_zone_state)
+
+    def enter_reached_end_zone(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
+
+    def handle_reached_end_zone(self):
+        if self.reached_end_zone_state.elapsed_time() > 1000:
+            self.state_machine.transition_to(self.turn_around_state)
+
+    def enter_turn_around(self):
+        self.robot.forward_speed = 0
+        self.robot.rotation_speed = 0.75
+
+    def handle_turn_around(self):
+        robot = self.robot
+        owner = self.turn_around_state.name
+        log('Robot heading: {}'.format(robot.direct_heading), owner)
+        desired_heading = (robot.location.bearing_to(self.start_zone_location) - 90) % 360
+        log('     desired heading: {}'.format(desired_heading), owner)
+        delta_heading = abs(robot.direct_heading - desired_heading)
+        log('     delta heading: {}'.format(delta_heading), owner)
+        # Slow the turn as we come round to face the start zone.
+        if delta_heading < 90:
+            robot.rotation_speed = 0.5
+            if delta_heading < 45:
+                robot.rotation_speed = 0.25
+            if delta_heading < 10:
+                robot.rotation_speed = 0.1
+            if delta_heading < 5:
+                robot.rotation_speed = 0
+                self.state_machine.transition_to(self.walk_to_start_zone_state)
+
+    def enter_walk_to_start_zone(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
+        self._target_location = self.start_zone_location
+        self._target_name = 'Start Zone'
+
+    def handle_walk_to_start_zone(self):
+        self._walk_towards(self.start_zone_location, self.finished_state, self.walk_to_start_zone_state)
+
+    def enter_finished(self):
+        # The navigator keeps running (standing still) until the URC ends the mission.
+        self.robot.stop()
+        self._target_name = 'None'
+
+    def _walk_towards(self, target, arrived_state, current_state):
+        robot = self.robot
+        if not robot.is_full_speed_forward():
+            robot.increment_forward_speed(2)
+        distance, delta_heading = steer_towards(robot, target)
+        if distance < self.ARRIVED_DISTANCE:
+            self.state_machine.transition_to(arrived_state)
+        log('heading: {} delta heading: {}'.format(robot.heading, delta_heading), current_state.name)
+        log('distance to zone: {}'.format(distance), current_state.name)
+
+
+# =============================================================================
+
+class SimpleNavigator(Navigator):
+    """Turn in place (handy for checking the gait and IMU)."""
+    name = 'Simple Navigator'
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.walking_state = State('Walking', 'Walking', enter=self.enter_walking, update=self.handle_walking)
+        self.state_machine = FiniteStateMachine(self.walking_state, 'navigation')
+
+    def enter_walking(self):
+        self.robot.forward_speed = 0
+        self.robot.rotation_speed = 0.75
+
+    def handle_walking(self):
+        if self.robot.forward_speed > 0 and not self.robot.is_full_speed_forward():
+            self.robot.increment_forward_speed(2)
+
+
+# =============================================================================
+
+class LidarScanNavigator(Navigator):
+    """Stand, then shift the body back while turning the head to one side.
+
+    Unfinished in the Smalltalk version too: the scan and recover states were never
+    written, so it finishes once the body is shifted.
+    """
+    name = 'Lidar Scan Navigator'
+    uses_ik = False
+    HALF_HEAD_YAW_OFFSET = 153  # 45 degrees in servo units (1024 units over 300 degrees)
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.poser = None
+        self.transition_to_stand_state = State('Transition to Stand', 'Transition',
+                                               enter=self.enter_transition_to_stand,
+                                               update=self.handle_transition_to_stand)
+        self.prepare_for_scan_state = State('Prepare for Scan', 'ScanPrep',
+                                            enter=self.enter_prepare_for_scan, update=self.handle_prepare_for_scan)
+        self.state_machine = FiniteStateMachine(self.transition_to_stand_state, 'lidarScan')
+
+    def enter_transition_to_stand(self):
+        from .robot import PoseTransition
+        self.robot.stop()
+        self.poser = PoseTransition(self.robot, self.robot.STANDING_POSE, 25)
+
+    def handle_transition_to_stand(self):
+        if self.poser.finished:
+            self.state_machine.transition_to(self.prepare_for_scan_state)
+        self.poser.execute()
+
+    def enter_prepare_for_scan(self):
+        self.forward_offset = 0
+        self.goal_offset = -75
+        self.head_current = 511
+        self.head_finish = self.head_current - self.HALF_HEAD_YAW_OFFSET
+        self.robot.run_ik = True
+
+    def handle_prepare_for_scan(self):
+        robot = self.robot
+        self.forward_offset -= 3
+        self.head_current = max(self.head_current - 7, self.head_finish)
+        robot.orientation.forward_offset = self.forward_offset
+        robot.head.joint_named('Head Yaw').servo.desired_position = self.head_current
+        robot.sync_servos(robot.servos)
+        if self.forward_offset <= self.goal_offset:
+            robot.run_ik = False
+            self.finished = True
+
+
+# =============================================================================
+
+class RozIMUCalibrationNavigator(Navigator):
+    """Start the head board's IMU calibration. In progress in the Smalltalk version."""
+    name = 'Roz IMU Calibration Navigator'
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.start_state = State('Start', 'Start', enter=robot.stop, update=self.handle_start)
+        self.calibrating_state = State('Calibrating', 'Calibrating', enter=self.enter_calibrating)
+        self.finished_state = State('Finished', 'Finished')
+        self.state_machine = FiniteStateMachine(self.start_state, 'calibrate')
+
+    def handle_start(self):
+        if self.start_state.elapsed_time() > 1000:
+            self.state_machine.transition_to(self.calibrating_state)
+
+    def enter_calibrating(self):
+        self.robot.sensor_manager.imu.start_calibration()
+
+
+# Mission names sent by the URC in MISSION-STARTED packets.
+MISSIONS = {
+    'Wander': RandomWalkNavigator,
+    'Quick Trip': QuickTripNavigator,
+    'Simple': SimpleNavigator,
+    'Lidar Scan': LidarScanNavigator,
+}

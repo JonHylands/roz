@@ -1,0 +1,785 @@
+"""Robot model: servos, joints, legs, gait, kinematics and the main run loop."""
+
+import math
+import random
+import time
+
+from . import interface as bus
+from .interface import BioloidInterface, BusError
+from .log import log, log_exception
+from .sensors import HEAD_BOARD_ID, SensorManager
+from .support import (IKSolution, Metro, Motion, Orientation, Point3D, clamp,
+                      round_to, s_curve_factors, st_round)
+
+
+# =============================================================================
+#   Servos and joints
+# =============================================================================
+
+class Servo:
+    """A physical Robotis servo (AX-12)."""
+
+    def __init__(self, servo_id, resolution=1024):
+        self.id = servo_id
+        self.position = None           # last read present position
+        self.desired_position = None   # goal position for the next sync write
+        self.temperature = None
+        self.set_resolution(resolution)
+
+    def set_resolution(self, resolution):
+        self.resolution = resolution
+        servo_full_degrees = 300
+        # radians -> servo units
+        self.conversion_ratio = 180 / math.pi * (resolution - 1) / servo_full_degrees
+
+    def angle_to_position(self, angle):
+        return int(angle * self.conversion_ratio)
+
+    def position_to_angle(self, position):
+        return position / self.conversion_ratio
+
+    def update_position(self, interface):
+        try:
+            self.position = interface.read_u16(self.id, bus.AX_PRESENT_POSITION)
+        except BusError as e:
+            log('ERROR Updating servo position {} - {}'.format(self.id, e))
+
+    def set_led(self, interface, on):
+        try:
+            interface.write_u8(self.id, bus.AX_LED, 1 if on else 0)
+        except BusError as e:
+            log('ERROR setting LED for {} - {}'.format(self.id, e))
+
+    def flash_led(self, interface):
+        self.set_led(interface, True)
+        time.sleep(0.5)
+        self.set_led(interface, False)
+
+    def __repr__(self):
+        return 'Servo({})'.format(self.id)
+
+
+class RobotJoint:
+    """The robot's view of a joint; maps body angles to servo positions."""
+
+    def __init__(self, name, servo_id, min_position, max_position, resolution, neutral_position, sign):
+        self.name = name
+        self.servo = Servo(servo_id, resolution)
+        self.min = min_position
+        self.max = max_position
+        # neutral is defined in servo units, but kept in (servo-space) radians
+        self.neutral = self.servo.position_to_angle(neutral_position)
+        self.sign = sign
+        self.length = 0
+
+    def angle_to_position(self, angle):
+        """Neutral-relative body angle (radians) to a clamped absolute servo position."""
+        servo_position = self.servo.angle_to_position(self.sign * angle + self.neutral)
+        return clamp(servo_position, self.min, self.max)
+
+    def position_to_angle(self, position):
+        return (self.servo.position_to_angle(position) - self.neutral) * self.sign
+
+    def set_next_position(self, position):
+        self.servo.desired_position = st_round(position)
+
+    def __repr__(self):
+        return 'RobotJoint({})'.format(self.name)
+
+
+# =============================================================================
+#   Appendages
+# =============================================================================
+
+class RobotAppendage:
+
+    def __init__(self, name, joints, robot=None):
+        self.name = name
+        self.joints = list(joints)
+        self.robot = robot
+        self.end_position = Point3D()
+        self.x_sign = None
+        self.y_sign = None
+
+    def joint_named(self, name):
+        for joint in self.joints:
+            if joint.name == name:
+                return joint
+        return None
+
+    def do_ik(self):
+        pass
+
+
+class RobotHead(RobotAppendage):
+
+    def do_ik(self):
+        for joint in self.joints:
+            joint.servo.desired_position = 511
+
+
+class RobotTail(RobotAppendage):
+
+    def do_ik(self):
+        for joint in self.joints:
+            joint.servo.desired_position = 511
+
+
+class RozLeg(RobotAppendage):
+    """A 3DOF coxa/femur/tibia leg."""
+
+    def __init__(self, name, joints, x_sign, y_sign, end_position):
+        super().__init__(name, joints)
+        self.x_sign = x_sign
+        self.y_sign = y_sign
+        self.end_position = end_position
+        self.gait = None
+        self.gait_generator = None
+
+    @property
+    def coxa_joint(self):
+        return self.joint_named(self.name + ' Coxa')
+
+    @property
+    def femur_joint(self):
+        return self.joint_named(self.name + ' Femur')
+
+    @property
+    def tibia_joint(self):
+        return self.joint_named(self.name + ' Tibia')
+
+    def do_ik(self):
+        self.gait_generator.do_step()
+        request = self.robot.do_body_ik(self)
+        solution = self.do_leg_ik(request)
+        self.coxa_joint.set_next_position(solution.coxa)
+        self.femur_joint.set_next_position(solution.femur)
+        self.tibia_joint.set_next_position(solution.tibia)
+
+    def do_leg_ik(self, request):
+        gait_end = self.gait_generator.end_position
+        x = self.x_sign * (self.end_position.x + gait_end.x + request.x)
+        y = self.y_sign * (self.end_position.y + gait_end.y + request.y)
+        z = self.end_position.z + gait_end.z + request.z
+        coxa, femur, tibia = self.coxa_joint, self.femur_joint, self.tibia_joint
+
+        # First, make this a 2DOF problem by solving the coxa.
+        answer = IKSolution()
+        answer.coxa = coxa.angle_to_position(math.atan2(x, y))
+        true_x = st_round(math.sqrt(x * x + y * y)) - coxa.length
+        im = st_round(math.sqrt(true_x * true_x + z * z))  # length of the imaginary leg
+
+        # Femur angle above the horizon...
+        q1 = -math.atan2(z, true_x)
+        d1 = femur.length ** 2 - tibia.length ** 2 + im ** 2
+        d2 = 2 * femur.length * im
+        q2 = math.acos(clamp(d1 / d2, -1.0, 1.0))
+        answer.femur = femur.angle_to_position(q1 + q2)
+
+        # ...and tibia angle from the femur (Nov 2025 Smalltalk version).
+        answer.tibia = tibia.angle_to_position(q2 - math.pi / 2)
+        return answer
+
+    def __repr__(self):
+        return 'RozLeg({})'.format(self.name)
+
+
+# =============================================================================
+#   Gait
+# =============================================================================
+
+def generate_step_positions(length, height, count):
+    """Foot path for one gait cycle, as (x, y) pairs with x in [-length/2, length/2].
+
+    The foot lifts along a half ellipse from full back to full forward (equal
+    arc-length spacing), then pushes straight back along the ground in `count` steps.
+    """
+    half_length = length / 2
+    ts = [i * 0.01 for i in range(int((math.pi / 2) / 0.01) + 1)]
+
+    def arc(t):
+        return math.sqrt((half_length * math.sin(t)) ** 2 + (height * math.cos(t)) ** 2)
+
+    circumference = sum(arc(t) for t in ts)
+    points = []
+    next_point = 0
+    half_step_count = count / 2
+    run = 0.0
+    for t in ts:
+        if half_step_count * run / circumference >= next_point:
+            points.append((round_to(-half_length * math.cos(t), 0.01), round_to(height * math.sin(t), 0.01)))
+            next_point += 1
+        run += arc(t)
+    points += [(-x, y) for x, y in reversed(points)]
+    step_length = length / count
+    x = points[-1][0]
+    for _ in range(count):
+        x -= step_length
+        points.append((round_to(x, 0.01), 0))
+    return points
+
+
+class GaitGenerator:
+
+    def __init__(self, name, gait):
+        self.name = name
+        self.gait = gait
+        self.first_step = 0
+        self.step_index = 0
+        self.end_position = Point3D()
+        self.generated_steps = generate_step_positions(2.0, 1.0, gait.step_count // 2)
+
+    def do_step(self):
+        gait = self.gait
+        motion = gait.robot.motion
+        self.step_index = (gait.step + self.first_step) % gait.step_count
+        end = self.end_position
+        if motion.is_moving():
+            sx, sy = self.generated_steps[self.step_index]
+            end.x = sx * motion.forward_speed / 2
+            end.y = sx * motion.side_speed / 2
+            end.z = sy * -gait.lift_height
+            end.r = sx * motion.rotation_speed / 2
+        else:
+            end.x = end.y = end.z = end.r = 0
+
+    def __repr__(self):
+        return 'GaitGenerator({})'.format(self.name)
+
+
+class Gait:
+
+    def __init__(self, robot, name, step_count, lift_height):
+        self.robot = robot
+        self.name = name
+        self.step_count = step_count
+        self.push_step_count = step_count // 2
+        self.lift_height = lift_height
+        self.step = 0
+        self.generators = {leg_name: GaitGenerator(leg_name, self) for leg_name in robot.leg_names}
+
+    def generator_named(self, name):
+        return self.generators[name]
+
+    def do_step(self):
+        self.step = (self.step + 1) % self.step_count
+
+    def do_step_back(self):
+        self.step = (self.step - 1) % self.step_count
+
+    def __repr__(self):
+        return 'Gait({})'.format(self.name)
+
+
+# =============================================================================
+#   Pose transitions
+# =============================================================================
+
+class PoseTransition:
+    """A slow-in/slow-out move to a pose, run one step per navigator cycle."""
+
+    def __init__(self, robot, end_pose, cycle_count):
+        self.robot = robot
+        self.end_pose = list(end_pose)
+        self.cycles_left = cycle_count
+        self.servos = robot.servos
+        robot.update_servo_positions()
+        self.slice_factors = s_curve_factors(cycle_count)[:-1]
+        self.current_pose = [float(s.position) for s in self.servos]
+        self.deltas = [end - cur for end, cur in zip(self.end_pose, self.current_pose)]
+        self.cycle_index = 0
+
+    @property
+    def finished(self):
+        return self.cycles_left == 0
+
+    def execute(self):
+        if self.finished:
+            return
+        factor = self.slice_factors[self.cycle_index]
+        for index, servo in enumerate(self.servos):
+            self.current_pose[index] += self.deltas[index] * factor
+            servo.desired_position = st_round(self.current_pose[index])
+        self.robot.sync_servos(self.servos)
+        self.cycle_index += 1
+        self.cycles_left -= 1
+
+
+# =============================================================================
+#   Robot
+# =============================================================================
+
+class Robot:
+    # Navigation constants
+    MAX_FORWARD_SPEED = 120
+    START_FORWARD_SPEED = MAX_FORWARD_SPEED * 0.2
+    FORWARD_ROT_Z = 0.0  # offsets any tendency to turn while walking straight
+    FRONT_OBSTACLE_TURN_LEFT_SPEED = 0.5
+    FRONT_OBSTACLE_TURN_RIGHT_SPEED = -FRONT_OBSTACLE_TURN_LEFT_SPEED
+    SIDE_OBSTACLE_TURN_LEFT_SPEED = 0.15
+    SIDE_OBSTACLE_TURN_RIGHT_SPEED = -SIDE_OBSTACLE_TURN_LEFT_SPEED
+    FRONT_SENSOR_OBSTACLE = 250
+    FRONT_SENSOR_CLEAR_OBSTACLE = 300
+    SIDE_SENSOR_OBSTACLE = 250
+    MIN_VOLTAGE = 9.6
+    MAX_TEMPERATURE = 85
+
+    CYCLE_TIME_MS = 20
+    TELEMETRY_INTERVAL_MS = 100
+    BASIC_TRANSITION_MS = 2000
+
+    # Subclass definition
+    SERVO_COUNT = 0
+    JOINT_DEFINITIONS = {}
+    STANDING_POSE = ()
+
+    def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None):
+        self.port_name = port_name
+        self.urc_port_name = urc_port_name
+        self.interface = interface
+        self.urc_interface = None
+        self.joints = {name: RobotJoint(name, *definition) for name, definition in self.JOINT_DEFINITIONS.items()}
+        self.motion = Motion()
+        self.orientation = Orientation()
+        self.run_ik = True
+        self.paused = False
+        self.voltage = None
+        self.navigator = None
+        self.navigator_class = self.default_navigator_class()
+        self.mission_started = False
+        self.build()
+        self.sensor_manager = SensorManager(self)
+
+    def build(self):
+        raise NotImplementedError
+
+    def default_navigator_class(self):
+        from .navigators import RandomWalkNavigator
+        return RandomWalkNavigator
+
+    # -- structure ------------------------------------------------------------
+
+    @property
+    def leg_names(self):
+        return [leg.name for leg in self.legs]
+
+    def leg_named(self, name):
+        for leg in self.legs:
+            if leg.name == name:
+                return leg
+        raise KeyError(name)
+
+    @property
+    def all_joints(self):
+        joints = list(self.head.joints) + list(self.tail.joints)
+        for leg in self.legs:
+            joints += leg.joints
+        return joints
+
+    def servo_with_id(self, servo_id):
+        for joint in self.joints.values():
+            if joint.servo.id == servo_id:
+                return joint.servo
+        return None
+
+    @property
+    def servos(self):
+        return [self.servo_with_id(i) for i in range(1, self.SERVO_COUNT + 1)]
+
+    # -- connection -----------------------------------------------------------
+
+    def connect(self):
+        if self.interface is None:
+            self.interface = BioloidInterface(self.port_name)
+
+    def disconnect(self):
+        if self.interface is not None:
+            self.interface.close()
+            self.interface = None
+
+    def setup_urc_interface(self):
+        from .urc import URCInterface
+        if self.urc_port_name is None:
+            return
+        self.urc_interface = URCInterface(self)
+        self.urc_interface.open(self.urc_port_name)
+
+    # -- movement -------------------------------------------------------------
+
+    @property
+    def forward_speed(self):
+        return self.motion.forward_speed
+
+    @forward_speed.setter
+    def forward_speed(self, value):
+        self.motion.forward_speed = value
+
+    @property
+    def rotation_speed(self):
+        return self.motion.rotation_speed
+
+    @rotation_speed.setter
+    def rotation_speed(self, value):
+        self.motion.rotation_speed = value
+
+    @property
+    def side_speed(self):
+        return self.motion.side_speed
+
+    def increment_forward_speed(self, amount):
+        self.forward_speed = min(self.forward_speed + amount, self.MAX_FORWARD_SPEED)
+
+    def is_full_speed_forward(self):
+        return self.forward_speed >= self.MAX_FORWARD_SPEED
+
+    def is_moving(self):
+        return self.motion.is_moving()
+
+    def stop(self):
+        self.forward_speed = 0
+        self.rotation_speed = 0.0
+
+    def rotate_avoid_obstacle_left(self):
+        self.rotation_speed = self.FRONT_OBSTACLE_TURN_LEFT_SPEED
+
+    def rotate_avoid_obstacle_right(self):
+        self.rotation_speed = self.FRONT_OBSTACLE_TURN_RIGHT_SPEED
+
+    def rotate_avoid_obstacle_random(self):
+        if random.random() < 0.5:
+            self.rotate_avoid_obstacle_left()
+        else:
+            self.rotate_avoid_obstacle_right()
+
+    def transition_to(self, pose):
+        """Blocking slow-in/slow-out move to a pose (used for standing up)."""
+        self.interface.transition(self.servos, pose, 60, self.BASIC_TRANSITION_MS, self._update_positions_once)
+
+    def sync_servos(self, servos):
+        try:
+            self.interface.sync_write_positions(servos)
+        except BusError as e:
+            log('ERROR performing SYNC_WRITE - {}'.format(e))
+
+    # -- sensors --------------------------------------------------------------
+
+    def _range(self, sensor):
+        return math.inf if sensor.range is None else sensor.range
+
+    @property
+    def front_range(self):
+        return self._range(self.sensor_manager.front_range)
+
+    @property
+    def front_left_range(self):
+        return self._range(self.sensor_manager.front_left_range)
+
+    @property
+    def front_right_range(self):
+        return self._range(self.sensor_manager.front_right_range)
+
+    @property
+    def left_range(self):
+        return self._range(self.sensor_manager.left_range)
+
+    @property
+    def right_range(self):
+        return self._range(self.sensor_manager.right_range)
+
+    def obstacle_front(self):
+        return self.front_range < self.FRONT_SENSOR_OBSTACLE
+
+    def obstacle_left(self):
+        return self.left_range < self.SIDE_SENSOR_OBSTACLE
+
+    def obstacle_left_front(self):
+        return self.front_left_range < self.SIDE_SENSOR_OBSTACLE
+
+    def obstacle_right(self):
+        return self.right_range < self.SIDE_SENSOR_OBSTACLE
+
+    def obstacle_right_front(self):
+        return self.front_right_range < self.SIDE_SENSOR_OBSTACLE
+
+    def button_pressed(self):
+        return self.sensor_manager.button.pressed
+
+    @property
+    def direct_heading(self):
+        """Latest raw IMU yaw (degrees), or None before the first reading."""
+        return self.sensor_manager.imu.yaw
+
+    @property
+    def heading(self):
+        """Averaged IMU yaw (degrees)."""
+        return self.sensor_manager.imu.average_yaw()
+
+    @property
+    def location(self):
+        return self.sensor_manager.location_manager.position
+
+    def check_voltage_and_temperature(self, servo_id):
+        """Returns None if all is well, else 'lowVoltage' or 'highTemperature'."""
+        try:
+            data = self.interface.read_data(servo_id, bus.AX_PRESENT_VOLTAGE, 2)
+        except BusError as e:
+            log('Error - failed to read voltage/temperature on servo {}: {}'.format(servo_id, e))
+            return None
+        self.voltage = data[0] / 10.0
+        log('Bus voltage {} volts'.format(self.voltage))
+        temperature = data[1]
+        self.servo_with_id(servo_id).temperature = temperature
+        if self.voltage < self.MIN_VOLTAGE:
+            return 'lowVoltage'
+        if temperature > self.MAX_TEMPERATURE:
+            log('Error - high temperature found on servo {} - {} degrees C'.format(servo_id, temperature))
+            return 'highTemperature'
+        return None
+
+    def send_ping_to_head(self):
+        self.interface.send_ping(HEAD_BOARD_ID)
+
+    def _update_positions_once(self, servos):
+        for servo in servos:
+            servo.update_position(self.interface)
+            time.sleep(0.002)
+
+    def update_servo_positions(self):
+        """Read present position of every servo, retrying; raises BusError if some never answer."""
+        needing_update = self.servos
+        for _ in range(10):
+            if not needing_update:
+                break
+            self._update_positions_once(needing_update)
+            needing_update = [s for s in needing_update if s.position is None]
+            if needing_update:
+                time.sleep(0.01)
+        if needing_update:
+            raise BusError(BusError.TIMEOUT, 'Error updating position of {} servo(s): {}'.format(
+                len(needing_update), [s.id for s in needing_update]))
+
+    # -- kinematics -----------------------------------------------------------
+
+    def do_body_ik(self, leg):
+        raise NotImplementedError
+
+    def do_ik(self):
+        for leg in self.legs:
+            leg.do_ik()
+        self.head.do_ik()
+        self.tail.do_ik()
+        self.sync_servos(self.servos)
+
+    def update(self):
+        self.sensor_manager.update()
+        if self.run_ik:
+            self.do_ik()
+            self.gait.do_step()
+
+    # -- URC ------------------------------------------------------------------
+
+    def process_urc_packet(self, packet):
+        log('Got URC packet: {}'.format(packet))
+        packet_type = packet.get('type')
+        if packet_type == 'MISSION-STATUS':
+            self.set_mission_status(packet.get('paused'))
+        elif packet_type == 'MISSION-ENDED':
+            if self.navigator is not None:
+                self.navigator.finished = True
+            self.mission_started = False
+        elif packet_type == 'MISSION-STARTED':
+            self.set_navigator_from(packet.get('mission_name'))
+            self.mission_started = True
+
+    def set_mission_status(self, paused):
+        if paused:
+            log('Got URC command - pausing')
+            self.paused = True
+        else:
+            log('Got URC command - resuming')
+            self.paused = False
+
+    def set_navigator_from(self, mission_name):
+        from .navigators import MISSIONS, RandomWalkNavigator
+        self.navigator_class = MISSIONS.get(mission_name, RandomWalkNavigator)
+
+    def telemetry_packet(self):
+        """Telemetry for the URC. Kept small: it travels over ESP-NOW (250 byte limit)."""
+        location = self.location
+        target = self.navigator.target_location
+        packet = {
+            'heading': self.heading,
+            'pos': [round(location.x, 1), round(location.y, 1)],
+            't_pos': [round(target.x, 1), round(target.y, 1)],
+            't_name': self.navigator.target_name,
+            'nav': self.navigator.telemetry_description,
+            'obstacle': self.sensor_manager.obstacle_description(),
+        }
+        if self.voltage is not None:
+            packet['rv'] = self.voltage
+        return packet
+
+    def send_telemetry_packet(self):
+        if self.urc_interface is not None:
+            self.urc_interface.send_packet(self.telemetry_packet())
+
+    # -- running --------------------------------------------------------------
+
+    def setup_to_run(self):
+        log('#########################################')
+        log('ROZ - Starting run.')
+        try:
+            self.connect()
+            if self.urc_interface is None:
+                self.setup_urc_interface()
+            time.sleep(0.5)
+            log('About to stand')
+            self.transition_to(self.STANDING_POSE)
+            log('Standing')
+            self.sensor_manager.location_manager.reset()
+            self.paused = True
+        except Exception as e:
+            log_exception(e)
+
+    def run(self):
+        """Main loop: stand, wait for the URC to start a mission, run it, repeat."""
+        try:
+            while True:
+                self.setup_to_run()
+                self.mission_started = False
+                log('Waiting for mission start')
+                while not self.mission_started:
+                    time.sleep(0.1)
+                self.run_with(self.navigator_class(self))
+        except KeyboardInterrupt:
+            log('Interrupted')
+        except Exception as e:
+            log_exception(e)
+        finally:
+            self.finish()
+
+    def run_with(self, navigator):
+        telemetry = Metro(self.TELEMETRY_INTERVAL_MS)
+        cycle_time = self.CYCLE_TIME_MS / 1000.0
+        self.navigator = navigator
+        log('Starting mission: {}'.format(navigator.name))
+        while not navigator.finished:
+            start = time.monotonic()
+            if not self.paused:
+                self.update()
+                navigator.update()
+                if telemetry.check():
+                    self.send_telemetry_packet()
+            time.sleep(max(0.0, cycle_time - (time.monotonic() - start)))
+        log('Finished mission: {}'.format(navigator.telemetry_description))
+
+    def finish(self):
+        try:
+            log('Done navigation')
+            self.disconnect()
+            if self.urc_interface is not None:
+                self.urc_interface.close()
+        except Exception as e:
+            log_exception(e)
+
+
+# =============================================================================
+#   Roz
+# =============================================================================
+
+class Roz(Robot):
+    SERVO_COUNT = 16
+    BODY_HALF_LENGTH = 84  # X offset of the coxa pivots from body center (mm)
+    BODY_HALF_WIDTH = 49   # Y offset of the coxa pivots from body center (mm)
+    COXA_LENGTH = 52
+    FEMUR_LENGTH = 68
+    TIBIA_LENGTH = 82
+
+    # servo_id, min, max, resolution, neutral, sign
+    JOINT_DEFINITIONS = {
+        'LF Coxa': (1, 411, 807, 1024, 673, -1),
+        'RF Coxa': (2, 215, 611, 1024, 350, 1),
+        'LF Femur': (3, 170, 852, 1024, 431, -1),
+        'RF Femur': (4, 170, 852, 1024, 591, 1),
+        'LF Tibia': (5, 237, 785, 1024, 431, 1),
+        'RF Tibia': (6, 237, 785, 1024, 591, -1),
+        'LR Coxa': (7, 252, 672, 1024, 350, 1),
+        'RR Coxa': (8, 350, 828, 1024, 673, -1),
+        'LR Femur': (9, 170, 852, 1024, 431, -1),
+        'RR Femur': (10, 170, 852, 1024, 591, 1),
+        'LR Tibia': (11, 237, 785, 1024, 431, 1),
+        'RR Tibia': (12, 237, 785, 1024, 591, -1),
+        'Head Yaw': (13, 0, 1023, 1024, 511, 1),
+        'Tail Base': (14, 0, 1023, 1024, 511, 1),
+        'Tail End': (15, 0, 1023, 1024, 511, 1),
+        'Head Pitch': (16, 0, 1023, 1024, 511, 1),
+    }
+
+    # Goal positions for servo ids 1..16
+    STANDING_POSE = (623, 402, 447, 578, 446, 567, 446, 649, 456, 571, 445, 566, 511, 511, 511, 511)
+
+    LEG_DEFINITIONS = {
+        # name: (x_sign, y_sign, neutral foot position)
+        'LF': (1, -1, (40, -100, 90)),
+        'RF': (1, 1, (40, 100, 90)),
+        'LR': (-1, -1, (-40, -100, 90)),
+        'RR': (-1, 1, (-40, 100, 90)),
+    }
+
+    def default_navigator_class(self):
+        from .navigators import QuickTripNavigator
+        return QuickTripNavigator
+
+    def build(self):
+        joints = self.joints
+        for joint in joints.values():
+            if joint.name.endswith('Coxa'):
+                joint.length = self.COXA_LENGTH
+            elif joint.name.endswith('Femur'):
+                joint.length = self.FEMUR_LENGTH
+            elif joint.name.endswith('Tibia'):
+                joint.length = self.TIBIA_LENGTH
+
+        self.head = RobotHead('Head', [joints['Head Yaw'], joints['Head Pitch']], self)
+        self.tail = RobotTail('Tail', [joints['Tail Base'], joints['Tail End']], self)
+        self.legs = []
+        for name, (x_sign, y_sign, end) in self.LEG_DEFINITIONS.items():
+            leg = RozLeg(name, [joints[name + ' Coxa'], joints[name + ' Femur'], joints[name + ' Tibia']],
+                         x_sign, y_sign, Point3D(*end))
+            leg.robot = self
+            self.legs.append(leg)
+        self.setup_gait()
+
+    def setup_gait(self):
+        """The 'Amble' gait: diagonal pairs RF+LR and LF+RR half a cycle apart."""
+        self.gait = Gait(self, 'Amble', step_count=40, lift_height=25)
+        half = self.gait.step_count // 2
+        for name, first_step in (('RF', 0), ('LR', 0), ('LF', half), ('RR', half)):
+            leg = self.leg_named(name)
+            leg.gait = self.gait
+            leg.gait_generator = self.gait.generator_named(name)
+            leg.gait_generator.first_step = first_step
+
+    def do_body_ik(self, leg):
+        """Offsets for a leg from body position and orientation (BodyIK after Xan)."""
+        gait_end = leg.gait_generator.end_position
+        o = self.orientation
+        x = leg.end_position.x + gait_end.x
+        y = leg.end_position.y + gait_end.y
+        z = leg.end_position.z + gait_end.z
+        x_offset = self.BODY_HALF_LENGTH * leg.x_sign
+        y_offset = self.BODY_HALF_WIDTH * leg.y_sign
+        cos_b, sin_b = math.cos(o.roll), math.sin(o.roll)
+        cos_g, sin_g = math.cos(o.pitch), math.sin(o.pitch)
+        cos_a, sin_a = math.cos(o.yaw + gait_end.r), math.sin(o.yaw + gait_end.r)
+        total_x = st_round(x + x_offset + o.forward_offset)
+        total_y = st_round(y + y_offset + o.side_offset)
+        answer = Point3D()
+        answer.x = st_round(total_x - (total_x * cos_g * cos_a + total_y * sin_b * sin_g * cos_a
+                                       + z * cos_b * sin_g * cos_a - total_y * cos_b * sin_a
+                                       + z * sin_b * sin_a) + o.forward_offset)
+        answer.y = st_round(total_y - (total_x * cos_g * sin_a + total_y * sin_b * sin_g * sin_a
+                                       + z * cos_b * sin_g * sin_a + total_y * cos_b * cos_a
+                                       - z * sin_b * cos_a) + o.side_offset)
+        answer.z = st_round(z - (-total_x * sin_g + total_y * sin_b * cos_g + z * cos_b * cos_g))
+        return answer
