@@ -1,0 +1,36 @@
+# Roz: notes for Claude
+
+Roz is Jon's quadruped robot. See README.md for the system overview. The main code is `python/`
+(package `roz`), a Dec 2026 port of the Squeak Smalltalk version. Jon works on this alone, from
+two Linux machines that share this folder through Dropbox.
+
+## Ground rules
+
+- **The Smalltalk is authoritative.** Where the old Python (`rPiZeroCode/`, local only) and the
+  Smalltalk differ, the Smalltalk is right. That includes the Nov 2025 image-only edits in
+  `smalltalk/nov-2025-image-edits.st`. Port its behaviour as it is; flag suspected bugs rather than
+  silently fixing them. Robustness-only deviations are listed in `python/README.md`.
+- Only allow-listed top-level folders are in git (see `.gitignore`). `squeak/`, `oldStuff/`,
+  `Cabra/`, `MicroRaptor/`, `monticello/`, `logs/` and `rPiZeroCode/` stay local. Ignore Cabra and
+  MicroRaptor unless asked.
+- The URC remote's code is in `../urc` (its own project). The robot-side bridge is `../urc/urc_peer`.
+
+## Checking changes
+
+- `cd python && python3 -m unittest discover -s tests`. The kinematics test holds goal positions
+  dumped from the Smalltalk image; the Python must match them exactly.
+- `python3 -m roz --sim --mission "Quick Trip" --echo` runs everything on a fake bus.
+- To get new reference values from the Smalltalk, run a **copy** of
+  `squeak/shared/Roz-64bit.image` (never the original) headless:
+  `squeak/bin/squeak -vm-display-null copy.image script.st`. Build the robot with `Roz build`. There
+  is no `gait` accessor (use `instVarNamed: 'gait'`). Wrap the script in `on: Error do:` and end it
+  with `Smalltalk quitPrimitive`, or the VM hangs.
+- Squeak files (`source.st`, `.changes`) use CR line endings: `tr '\r' '\n'` before reading them.
+
+## Conventions that matter
+
+- Squeak `rounded` rounds half away from zero: use `support.st_round`, not `round()`.
+- Headings are IMU yaw in degrees. `Point.bearing_to` is Squeak's `bearingToPoint:` (0 = -y);
+  navigators use `(bearing - 90) % 360`. A positive `rotation_speed` decreases yaw.
+- Servo lists are ordered by servo id 1..16. `STANDING_POSE` uses that order.
+- Telemetry to the URC must stay under the 250-byte ESP-NOW limit.
