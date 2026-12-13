@@ -1,0 +1,1850 @@
+EESchema Schematic File Version 4
+EELAYER 30 0
+EELAYER END
+$Descr A4 11693 8268
+encoding utf-8
+Sheet 1 1
+Title ""
+Date ""
+Rev ""
+Comp ""
+Comment1 ""
+Comment2 ""
+Comment3 ""
+Comment4 ""
+$EndDescr
+$Comp
+L Connector_Generic:Conn_01x12 J7
+U 1 1 5FE217A3
+P 6900 3650
+F 0 "J7" H 6818 4367 50  0000 C CNN
+F 1 "Feather Plug 1" H 6818 4276 50  0000 C CNN
+F 2 "Connector_PinHeader_2.54mm:PinHeader_1x12_P2.54mm_Vertical" H 6900 3650 50  0001 C CNN
+F 3 "~" H 6900 3650 50  0001 C CNN
+	1    6900 3650
+	-1   0    0    -1  
+$EndComp
+$Comp
+L Connector_Generic:Conn_01x16 J8
+U 1 1 5FE22257
+P 6900 5400
+F 0 "J8" H 6818 6317 50  0000 C CNN
+F 1 "Feather Plug 2" H 6818 6226 50  0000 C CNN
+F 2 "Connector_PinHeader_2.54mm:PinHeader_1x16_P2.54mm_Vertical" H 6900 5400 50  0001 C CNN
+F 3 "~" H 6900 5400 50  0001 C CNN
+	1    6900 5400
+	-1   0    0    -1  
+$EndComp
+Text GLabel 7450 5500 2    39   Input ~ 0
+SPI_CS_2
+Text GLabel 7450 5600 2    39   Input ~ 0
+SPI_CS_1
+Text GLabel 7450 5700 2    39   Input ~ 0
+SPI_2_SCK
+Text GLabel 7450 5800 2    39   Input ~ 0
+SPI_2_MOSI
+Text GLabel 7450 5900 2    39   Input ~ 0
+SPI_2_MISO
+Text GLabel 7450 6000 2    39   Input ~ 0
+BIOLOID_RX
+Text GLabel 7450 6100 2    39   Input ~ 0
+BIOLOID_TX
+Text GLabel 7450 6200 2    39   Input ~ 0
+BOOT0
+Text GLabel 7450 3450 2    39   Input ~ 0
+13
+Text GLabel 7450 3550 2    39   Input ~ 0
+12
+Text GLabel 7450 3650 2    39   Input ~ 0
+11
+Text GLabel 8300 3750 2    39   Input ~ 0
+CONTROL
+Text GLabel 7450 4150 2    39   Input ~ 0
+I2C_1_SCL
+Text GLabel 7450 4250 2    39   Input ~ 0
+I2C_1_SDA
+Wire Wire Line
+	7100 3450 7450 3450
+Wire Wire Line
+	7100 3550 7450 3550
+Wire Wire Line
+	7100 3650 7450 3650
+Wire Wire Line
+	7100 3750 8200 3750
+Wire Wire Line
+	7100 3850 7450 3850
+Wire Wire Line
+	7100 3950 7450 3950
+Wire Wire Line
+	7100 4050 7450 4050
+Wire Wire Line
+	7450 4150 7100 4150
+Wire Wire Line
+	7100 4250 7450 4250
+Wire Wire Line
+	7100 5100 7450 5100
+Wire Wire Line
+	7100 5200 7450 5200
+Wire Wire Line
+	7100 5300 7450 5300
+Wire Wire Line
+	7100 5400 7450 5400
+Wire Wire Line
+	7100 5500 7450 5500
+Wire Wire Line
+	7100 5600 7450 5600
+Wire Wire Line
+	7100 5700 7450 5700
+Wire Wire Line
+	7100 5800 7450 5800
+Wire Wire Line
+	7100 5900 7450 5900
+Wire Wire Line
+	7100 6000 7450 6000
+Wire Wire Line
+	7100 6200 7450 6200
+$Comp
+L roz-power-board-rescue:R_Small R1
+U 1 1 5683E262
+P 1400 6300
+F 0 "R1" H 1430 6320 50  0000 L CNN
+F 1 "10K" H 1430 6260 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 1400 6300 50  0001 C CNN
+F 3 "" H 1400 6300 50  0000 C CNN
+	1    1400 6300
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R2
+U 1 1 5683E2D5
+P 1200 6100
+F 0 "R2" H 1230 6120 50  0000 L CNN
+F 1 "100" H 1230 6060 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 1200 6100 50  0001 C CNN
+F 3 "" H 1200 6100 50  0000 C CNN
+	1    1200 6100
+	0    1    1    0   
+$EndComp
+Text GLabel 1000 6100 0    47   Input ~ 0
+GATE_PIN
+$Comp
+L roz-power-board-rescue:CONN_01X02 P2
+U 1 1 5683F179
+P 1000 2750
+F 0 "P2" H 1000 2900 50  0000 C CNN
+F 1 "Battery" V 1100 2750 50  0000 C CNN
+F 2 "power-r2:TerminalBlock" H 1000 2750 50  0001 C CNN
+F 3 "" H 1000 2750 50  0000 C CNN
+	1    1000 2750
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR01
+U 1 1 5684C4F6
+P 1350 2900
+F 0 "#PWR01" H 1350 2650 50  0001 C CNN
+F 1 "GND" H 1350 2750 50  0000 C CNN
+F 2 "" H 1350 2900 50  0000 C CNN
+F 3 "" H 1350 2900 50  0000 C CNN
+	1    1350 2900
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR02
+U 1 1 5684C529
+P 1950 6600
+F 0 "#PWR02" H 1950 6350 50  0001 C CNN
+F 1 "GND" H 1950 6450 50  0000 C CNN
+F 2 "" H 1950 6600 50  0000 C CNN
+F 3 "" H 1950 6600 50  0000 C CNN
+	1    1950 6600
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R10
+U 1 1 5684C801
+P 1950 5500
+F 0 "R10" H 1980 5520 50  0000 L CNN
+F 1 "10K" H 1980 5460 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 1950 5500 50  0001 C CNN
+F 3 "" H 1950 5500 50  0000 C CNN
+	1    1950 5500
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R6
+U 1 1 5684CB51
+P 1600 5100
+F 0 "R6" H 1630 5120 50  0000 L CNN
+F 1 "22K" H 1630 5060 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 1600 5100 50  0001 C CNN
+F 3 "" H 1600 5100 50  0000 C CNN
+	1    1600 5100
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:Q_PMOS_GDS Q2
+U 1 1 5684CBBD
+P 1950 5000
+F 0 "Q2" V 1900 4850 50  0000 R CNN
+F 1 "STD30PF03LT4" V 2200 5250 50  0000 R CNN
+F 2 "Package_TO_SOT_SMD:TO-252-2" H 2150 5100 50  0001 C CNN
+F 3 "" H 1950 5000 50  0000 C CNN
+	1    1950 5000
+	0    1    -1   0   
+$EndComp
+$Comp
+L roz-power-board-rescue:+12V #PWR03
+U 1 1 5684CCB3
+P 2400 4800
+F 0 "#PWR03" H 2400 4650 50  0001 C CNN
+F 1 "+12V" H 2400 4940 50  0000 C CNN
+F 2 "" H 2400 4800 50  0000 C CNN
+F 3 "" H 2400 4800 50  0000 C CNN
+	1    2400 4800
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+WALL #PWR04
+U 1 1 5684CDE3
+P 2200 2600
+F 0 "#PWR04" H 2200 2450 50  0001 C CNN
+F 1 "+WALL" H 2200 2740 50  0000 C CNN
+F 2 "" H 2200 2600 50  0000 C CNN
+F 3 "" H 2200 2600 50  0000 C CNN
+	1    2200 2600
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR05
+U 1 1 5684CEC2
+P 2200 2900
+F 0 "#PWR05" H 2200 2650 50  0001 C CNN
+F 1 "GND" H 2200 2750 50  0000 C CNN
+F 2 "" H 2200 2900 50  0000 C CNN
+F 3 "" H 2200 2900 50  0000 C CNN
+	1    2200 2900
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+BATT #PWR06
+U 1 1 5684CEE1
+P 1350 2600
+F 0 "#PWR06" H 1350 2450 50  0001 C CNN
+F 1 "+BATT" H 1350 2740 50  0000 C CNN
+F 2 "" H 1350 2600 50  0000 C CNN
+F 3 "" H 1350 2600 50  0000 C CNN
+	1    1350 2600
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+POWER #PWR07
+U 1 1 5684D14D
+P 900 4100
+F 0 "#PWR07" H 900 3950 50  0001 C CNN
+F 1 "+POWER" H 900 4240 50  0000 C CNN
+F 2 "" H 900 4100 50  0000 C CNN
+F 3 "" H 900 4100 50  0000 C CNN
+	1    900  4100
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Q_PMOS_GDS Q3
+U 1 1 5684D48F
+P 2450 1200
+F 0 "Q3" V 2400 1100 50  0000 R CNN
+F 1 "STD30PF03LT4" V 2650 1550 50  0000 R CNN
+F 2 "Package_TO_SOT_SMD:TO-252-2" H 2650 1300 50  0001 C CNN
+F 3 "" H 2450 1200 50  0000 C CNN
+	1    2450 1200
+	0    -1   -1   0   
+$EndComp
+$Comp
+L roz-power-board-rescue:Q_NMOS_GSD Q1
+U 1 1 5684D655
+P 1850 6100
+F 0 "Q1" H 1850 5950 50  0000 R CNN
+F 1 "BS-170" H 1850 6250 50  0000 R CNN
+F 2 "Package_TO_SOT_SMD:SOT-23" H 2050 6200 50  0001 C CNN
+F 3 "" H 1850 6100 50  0000 C CNN
+	1    1850 6100
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:LTC4412 U2
+U 1 1 5684D7FF
+P 1850 1550
+F 0 "U2" H 1850 1800 60  0000 C CNN
+F 1 "LTC4412" H 1850 1300 60  0000 C CNN
+F 2 "Package_TO_SOT_SMD:SOT-23-6" H 1850 1350 60  0001 C CNN
+F 3 "" H 1850 1350 60  0000 C CNN
+	1    1850 1550
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+BATT #PWR08
+U 1 1 5684DB2D
+P 1250 1000
+F 0 "#PWR08" H 1250 850 50  0001 C CNN
+F 1 "+BATT" H 1250 1140 50  0000 C CNN
+F 2 "" H 1250 1000 50  0000 C CNN
+F 3 "" H 1250 1000 50  0000 C CNN
+	1    1250 1000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+WALL #PWR09
+U 1 1 5684DBFC
+P 2800 1000
+F 0 "#PWR09" H 2800 850 50  0001 C CNN
+F 1 "+WALL" H 2800 1140 50  0000 C CNN
+F 2 "" H 2800 1000 50  0000 C CNN
+F 3 "" H 2800 1000 50  0000 C CNN
+	1    2800 1000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CP_Small C3
+U 1 1 5684DC62
+P 3100 1300
+F 0 "C3" H 3110 1370 50  0000 L CNN
+F 1 "22uF" H 3110 1220 50  0000 L CNN
+F 2 "Capacitor_SMD:CP_Elec_4x5.3" H 3100 1300 50  0001 C CNN
+F 3 "" H 3100 1300 50  0000 C CNN
+	1    3100 1300
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR010
+U 1 1 5684DCDB
+P 3100 1500
+F 0 "#PWR010" H 3100 1250 50  0001 C CNN
+F 1 "GND" H 3100 1350 50  0000 C CNN
+F 2 "" H 3100 1500 50  0000 C CNN
+F 3 "" H 3100 1500 50  0000 C CNN
+	1    3100 1500
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+POWER #PWR011
+U 1 1 5684DD45
+P 3100 1000
+F 0 "#PWR011" H 3100 850 50  0001 C CNN
+F 1 "+POWER" H 3100 1140 50  0000 C CNN
+F 2 "" H 3100 1000 50  0000 C CNN
+F 3 "" H 3100 1000 50  0000 C CNN
+	1    3100 1000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR012
+U 1 1 5684DFBE
+P 1250 1750
+F 0 "#PWR012" H 1250 1500 50  0001 C CNN
+F 1 "GND" H 1250 1600 50  0000 C CNN
+F 2 "" H 1250 1750 50  0000 C CNN
+F 3 "" H 1250 1750 50  0000 C CNN
+	1    1250 1750
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R11
+U 1 1 5684E09B
+P 3500 1300
+F 0 "R11" H 3530 1320 50  0000 L CNN
+F 1 "470K" H 3530 1260 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 3500 1300 50  0001 C CNN
+F 3 "" H 3500 1300 50  0000 C CNN
+	1    3500 1300
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR013
+U 1 1 5684E172
+P 3500 1000
+F 0 "#PWR013" H 3500 850 50  0001 C CNN
+F 1 "+3V3" H 3500 1140 50  0000 C CNN
+F 2 "" H 3500 1000 50  0000 C CNN
+F 3 "" H 3500 1000 50  0000 C CNN
+	1    3500 1000
+	1    0    0    -1  
+$EndComp
+Text GLabel 3600 1800 2    47   Input ~ 0
+STAT_PIN
+$Comp
+L roz-power-board-rescue:Switch_DPST SW2
+U 1 1 5684E393
+P 2800 6100
+F 0 "SW2" H 3100 6150 50  0000 C CNN
+F 1 "PowerSwitch" H 3100 6050 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-04P-1.25DSA_1x04_P1.25mm_Vertical" H 2800 6100 50  0001 C CNN
+F 3 "" H 2800 6100 50  0000 C CNN
+	1    2800 6100
+	0    1    1    0   
+$EndComp
+Text GLabel 3100 6500 2    47   Input ~ 0
+SWITCH_PIN
+$Comp
+L roz-power-board-rescue:+3V3 #PWR014
+U 1 1 5684E5B6
+P 3000 5700
+F 0 "#PWR014" H 3000 5550 50  0001 C CNN
+F 1 "+3V3" H 3000 5840 50  0000 C CNN
+F 2 "" H 3000 5700 50  0000 C CNN
+F 3 "" H 3000 5700 50  0000 C CNN
+	1    3000 5700
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X05 P8
+U 1 1 5685A939
+P 9650 2700
+F 0 "P8" H 9650 3000 50  0000 C CNN
+F 1 "5V Regulator" V 9750 2700 50  0000 C CNN
+F 2 "power-r2:5V_5A_VReg" H 9650 2700 50  0001 C CNN
+F 3 "" H 9650 2700 50  0000 C CNN
+	1    9650 2700
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+12V #PWR017
+U 1 1 5685AA9C
+P 10050 2500
+F 0 "#PWR017" H 10050 2350 50  0001 C CNN
+F 1 "+12V" H 10050 2640 50  0000 C CNN
+F 2 "" H 10050 2500 50  0000 C CNN
+F 3 "" H 10050 2500 50  0000 C CNN
+	1    10050 2500
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR018
+U 1 1 5685ABAB
+P 10050 2900
+F 0 "#PWR018" H 10050 2650 50  0001 C CNN
+F 1 "GND" H 10050 2750 50  0000 C CNN
+F 2 "" H 10050 2900 50  0000 C CNN
+F 3 "" H 10050 2900 50  0000 C CNN
+	1    10050 2900
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+5V #PWR019
+U 1 1 5685AC48
+P 10300 2500
+F 0 "#PWR019" H 10300 2350 50  0001 C CNN
+F 1 "+5V" H 10300 2640 50  0000 C CNN
+F 2 "" H 10300 2500 50  0000 C CNN
+F 3 "" H 10300 2500 50  0000 C CNN
+	1    10300 2500
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P4
+U 1 1 5685C6FB
+P 8850 1700
+F 0 "P4" H 8850 1850 50  0000 C CNN
+F 1 "ALT_3.3" V 8950 1700 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-02P-1.25DSA_1x02_P1.25mm_Vertical" H 8850 1700 50  0001 C CNN
+F 3 "" H 8850 1700 50  0000 C CNN
+	1    8850 1700
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR022
+U 1 1 5685CABF
+P 9150 1550
+F 0 "#PWR022" H 9150 1400 50  0001 C CNN
+F 1 "+3V3" H 9150 1690 50  0000 C CNN
+F 2 "" H 9150 1550 50  0000 C CNN
+F 3 "" H 9150 1550 50  0000 C CNN
+	1    9150 1550
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR023
+U 1 1 5685CB93
+P 9150 1850
+F 0 "#PWR023" H 9150 1600 50  0001 C CNN
+F 1 "GND" H 9150 1700 50  0000 C CNN
+F 2 "" H 9150 1850 50  0000 C CNN
+F 3 "" H 9150 1850 50  0000 C CNN
+	1    9150 1850
+	1    0    0    -1  
+$EndComp
+Text GLabel 8450 5400 0    39   Input ~ 0
+BIOLOID_TX
+$Comp
+L roz-power-board-rescue:CONN_01X04 P6
+U 1 1 56862A28
+P 4700 3000
+F 0 "P6" H 4700 3250 50  0000 C CNN
+F 1 "I2C_2" V 4800 3000 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-04P-1.25DSA_1x04_P1.25mm_Vertical" H 4700 3000 50  0001 C CNN
+F 3 "" H 4700 3000 50  0000 C CNN
+	1    4700 3000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR025
+U 1 1 56862C5B
+P 6250 2850
+F 0 "#PWR025" H 6250 2700 50  0001 C CNN
+F 1 "+3V3" H 6250 2990 50  0000 C CNN
+F 2 "" H 6250 2850 50  0000 C CNN
+F 3 "" H 6250 2850 50  0000 C CNN
+	1    6250 2850
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR026
+U 1 1 56862D43
+P 5000 3250
+F 0 "#PWR026" H 5000 3000 50  0001 C CNN
+F 1 "GND" H 5000 3100 50  0000 C CNN
+F 2 "" H 5000 3250 50  0000 C CNN
+F 3 "" H 5000 3250 50  0000 C CNN
+	1    5000 3250
+	1    0    0    -1  
+$EndComp
+Text GLabel 5000 2950 2    47   Input ~ 0
+I2C_1_SDA
+Text GLabel 5000 2850 2    47   Input ~ 0
+I2C_1_SCL
+$Comp
+L roz-power-board-rescue:+5V #PWR027
+U 1 1 5686418B
+P 6050 2850
+F 0 "#PWR027" H 6050 2700 50  0001 C CNN
+F 1 "+5V" H 6050 2990 50  0000 C CNN
+F 2 "" H 6050 2850 50  0000 C CNN
+F 3 "" H 6050 2850 50  0000 C CNN
+	1    6050 2850
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J1
+U 1 1 56864672
+P 5650 3050
+F 0 "J1" H 5650 3250 60  0000 C CNN
+F 1 "Jumper_Switch" H 5650 2850 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5650 3000 60  0001 C CNN
+F 3 "" H 5650 3000 60  0000 C CNN
+	1    5650 3050
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X07 P7
+U 1 1 56864F04
+P 4700 4000
+F 0 "P7" H 4700 4400 50  0000 C CNN
+F 1 "SPI_2" V 4800 4000 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-07P-1.25DSA_1x07_P1.25mm_Vertical" H 4700 4000 50  0001 C CNN
+F 3 "" H 4700 4000 50  0000 C CNN
+	1    4700 4000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR028
+U 1 1 56865416
+P 5000 4400
+F 0 "#PWR028" H 5000 4150 50  0001 C CNN
+F 1 "GND" H 5000 4250 50  0000 C CNN
+F 2 "" H 5000 4400 50  0000 C CNN
+F 3 "" H 5000 4400 50  0000 C CNN
+	1    5000 4400
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J2
+U 1 1 56865488
+P 5650 4200
+F 0 "J2" H 5650 4400 60  0000 C CNN
+F 1 "Jumper_Switch" H 5650 4000 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5650 4150 60  0001 C CNN
+F 3 "" H 5650 4150 60  0000 C CNN
+	1    5650 4200
+	-1   0    0    -1  
+$EndComp
+Text GLabel 5000 3700 2    47   Input ~ 0
+SPI_2_MOSI
+Text GLabel 5000 3800 2    47   Input ~ 0
+SPI_2_MISO
+Text GLabel 5000 3900 2    47   Input ~ 0
+SPI_2_SCK
+Text GLabel 5000 4000 2    47   Input ~ 0
+SPI_CS_1
+Text GLabel 5000 4100 2    47   Input ~ 0
+SPI_CS_2
+$Comp
+L roz-power-board-rescue:+5V #PWR029
+U 1 1 56865AE1
+P 6050 4000
+F 0 "#PWR029" H 6050 3850 50  0001 C CNN
+F 1 "+5V" H 6050 4140 50  0000 C CNN
+F 2 "" H 6050 4000 50  0000 C CNN
+F 3 "" H 6050 4000 50  0000 C CNN
+	1    6050 4000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR030
+U 1 1 56865BDD
+P 6250 4000
+F 0 "#PWR030" H 6250 3850 50  0001 C CNN
+F 1 "+3V3" H 6250 4140 50  0000 C CNN
+F 2 "" H 6250 4000 50  0000 C CNN
+F 3 "" H 6250 4000 50  0000 C CNN
+	1    6250 4000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P17
+U 1 1 5686EB38
+P 6400 1000
+F 0 "P17" H 6400 1200 50  0000 C CNN
+F 1 "BIOLOID_BUS_3" H 6400 800 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 6400 1000 50  0001 C CNN
+F 3 "" H 6400 1000 50  0000 C CNN
+	1    6400 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P13
+U 1 1 5686ED7E
+P 5400 1000
+F 0 "P13" H 5400 1200 50  0000 C CNN
+F 1 "BIOLOID_BUS_1" H 5400 800 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 5400 1000 50  0001 C CNN
+F 3 "" H 5400 1000 50  0000 C CNN
+	1    5400 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P16
+U 1 1 5686EF61
+P 5900 1000
+F 0 "P16" H 5900 800 50  0000 C CNN
+F 1 "BIOLOID_BUS_2" H 5900 1200 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 5900 1000 50  0001 C CNN
+F 3 "" H 5900 1000 50  0000 C CNN
+	1    5900 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P18
+U 1 1 5686F2EC
+P 6900 1000
+F 0 "P18" H 6900 800 50  0000 C CNN
+F 1 "BIOLOID_BUS_4" H 6900 1200 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 6900 1000 50  0001 C CNN
+F 3 "" H 6900 1000 50  0000 C CNN
+	1    6900 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P19
+U 1 1 5686F378
+P 7400 1000
+F 0 "P19" H 7400 1200 50  0000 C CNN
+F 1 "BIOLOID_BUS_5" H 7400 800 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 7400 1000 50  0001 C CNN
+F 3 "" H 7400 1000 50  0000 C CNN
+	1    7400 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P20
+U 1 1 5686F413
+P 7900 1000
+F 0 "P20" H 7900 800 50  0000 C CNN
+F 1 "BIOLOID_BUS_6" H 7900 1200 50  0000 C CNN
+F 2 "Connector_Molex:Molex_SPOX_5267-03A_1x03_P2.50mm_Vertical" H 7900 1000 50  0001 C CNN
+F 3 "" H 7900 1000 50  0000 C CNN
+	1    7900 1000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR031
+U 1 1 56871030
+P 8250 1200
+F 0 "#PWR031" H 8250 950 50  0001 C CNN
+F 1 "GND" H 8250 1050 50  0000 C CNN
+F 2 "" H 8250 1200 50  0000 C CNN
+F 3 "" H 8250 1200 50  0000 C CNN
+	1    8250 1200
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+SW_12V #PWR032
+U 1 1 568722B0
+P 6150 1700
+F 0 "#PWR032" H 6150 1550 50  0001 C CNN
+F 1 "+SW_12V" H 6150 1840 50  0000 C CNN
+F 2 "" H 6150 1700 50  0000 C CNN
+F 3 "" H 6150 1700 50  0000 C CNN
+	1    6150 1700
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+12V #PWR033
+U 1 1 56872401
+P 5850 1700
+F 0 "#PWR033" H 5850 1550 50  0001 C CNN
+F 1 "+12V" H 5850 1840 50  0000 C CNN
+F 2 "" H 5850 1700 50  0000 C CNN
+F 3 "" H 5850 1700 50  0000 C CNN
+	1    5850 1700
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+SW_12V #PWR034
+U 1 1 568724C4
+P 8850 900
+F 0 "#PWR034" H 8850 750 50  0001 C CNN
+F 1 "+SW_12V" H 8850 1040 50  0000 C CNN
+F 2 "" H 8850 900 50  0000 C CNN
+F 3 "" H 8850 900 50  0000 C CNN
+	1    8850 900 
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+F_POWER #PWR045
+U 1 1 56882982
+P 1400 4800
+F 0 "#PWR045" H 1400 4650 50  0001 C CNN
+F 1 "+F_POWER" H 1400 4940 50  0000 C CNN
+F 2 "" H 1400 4800 50  0000 C CNN
+F 3 "" H 1400 4800 50  0000 C CNN
+	1    1400 4800
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+F_POWER #PWR046
+U 1 1 56882DC6
+P 2150 4100
+F 0 "#PWR046" H 2150 3950 50  0001 C CNN
+F 1 "+F_POWER" H 2150 4240 50  0000 C CNN
+F 2 "" H 2150 4100 50  0000 C CNN
+F 3 "" H 2150 4100 50  0000 C CNN
+	1    2150 4100
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:FUSE F1
+U 1 1 56882EF5
+P 1500 4200
+F 0 "F1" H 1600 4250 50  0000 C CNN
+F 1 "FUSE" H 1400 4150 50  0000 C CNN
+F 2 "power-r2:Blade_Fuse" H 1500 4200 50  0001 C CNN
+F 3 "" H 1500 4200 50  0000 C CNN
+	1    1500 4200
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P9
+U 1 1 5688C06A
+P 4700 4900
+F 0 "P9" H 4700 5100 50  0000 C CNN
+F 1 "GPIO_A4" V 4800 4900 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-03P-1.25DSA_1x03_P1.25mm_Vertical" H 4700 4900 50  0001 C CNN
+F 3 "" H 4700 4900 50  0000 C CNN
+	1    4700 4900
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P10
+U 1 1 5688C35E
+P 4700 5600
+F 0 "P10" H 4700 5800 50  0000 C CNN
+F 1 "GPIO_A5" V 4800 5600 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-03P-1.25DSA_1x03_P1.25mm_Vertical" H 4700 5600 50  0001 C CNN
+F 3 "" H 4700 5600 50  0000 C CNN
+	1    4700 5600
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P11
+U 1 1 5688C447
+P 4700 6300
+F 0 "P11" H 4700 6500 50  0000 C CNN
+F 1 "GPIO_A6" V 4800 6300 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-03P-1.25DSA_1x03_P1.25mm_Vertical" H 4700 6300 50  0001 C CNN
+F 3 "" H 4700 6300 50  0000 C CNN
+	1    4700 6300
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X03 P12
+U 1 1 5688C52B
+P 4700 7000
+F 0 "P12" H 4700 7200 50  0000 C CNN
+F 1 "GPIO_A7" V 4800 7000 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-03P-1.25DSA_1x03_P1.25mm_Vertical" H 4700 7000 50  0001 C CNN
+F 3 "" H 4700 7000 50  0000 C CNN
+	1    4700 7000
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J3
+U 1 1 5688C877
+P 5600 4900
+F 0 "J3" H 5600 5100 60  0000 C CNN
+F 1 "Jumper_Switch" H 5600 4700 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5600 4850 60  0001 C CNN
+F 3 "" H 5600 4850 60  0000 C CNN
+	1    5600 4900
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR052
+U 1 1 5688CA77
+P 5000 5050
+F 0 "#PWR052" H 5000 4800 50  0001 C CNN
+F 1 "GND" H 5000 4900 50  0000 C CNN
+F 2 "" H 5000 5050 50  0000 C CNN
+F 3 "" H 5000 5050 50  0000 C CNN
+	1    5000 5050
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR053
+U 1 1 5688CB54
+P 5000 5750
+F 0 "#PWR053" H 5000 5500 50  0001 C CNN
+F 1 "GND" H 5000 5600 50  0000 C CNN
+F 2 "" H 5000 5750 50  0000 C CNN
+F 3 "" H 5000 5750 50  0000 C CNN
+	1    5000 5750
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR054
+U 1 1 5688CC31
+P 5000 6450
+F 0 "#PWR054" H 5000 6200 50  0001 C CNN
+F 1 "GND" H 5000 6300 50  0000 C CNN
+F 2 "" H 5000 6450 50  0000 C CNN
+F 3 "" H 5000 6450 50  0000 C CNN
+	1    5000 6450
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR055
+U 1 1 5688CF02
+P 5000 7150
+F 0 "#PWR055" H 5000 6900 50  0001 C CNN
+F 1 "GND" H 5000 7000 50  0000 C CNN
+F 2 "" H 5000 7150 50  0000 C CNN
+F 3 "" H 5000 7150 50  0000 C CNN
+	1    5000 7150
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J4
+U 1 1 5688D34B
+P 5600 5600
+F 0 "J4" H 5600 5800 60  0000 C CNN
+F 1 "Jumper_Switch" H 5600 5400 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5600 5550 60  0001 C CNN
+F 3 "" H 5600 5550 60  0000 C CNN
+	1    5600 5600
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J5
+U 1 1 5688D48D
+P 5600 6300
+F 0 "J5" H 5600 6500 60  0000 C CNN
+F 1 "Jumper_Switch" H 5600 6100 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5600 6250 60  0001 C CNN
+F 3 "" H 5600 6250 60  0000 C CNN
+	1    5600 6300
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:Jumper_Switch J6
+U 1 1 5688D587
+P 5600 7000
+F 0 "J6" H 5600 7200 60  0000 C CNN
+F 1 "Jumper_Switch" H 5600 6800 60  0000 C CNN
+F 2 "power-r2:Jumper-Switch" H 5600 6950 60  0001 C CNN
+F 3 "" H 5600 6950 60  0000 C CNN
+	1    5600 7000
+	-1   0    0    -1  
+$EndComp
+Text GLabel 5000 4800 2    47   Input ~ 0
+GPIO_A4
+Text GLabel 5000 5500 2    47   Input ~ 0
+GPIO_A5
+Text GLabel 5000 6200 2    47   Input ~ 0
+GPIO_A6
+Text GLabel 5000 6900 2    47   Input ~ 0
+GPIO_A7
+$Comp
+L roz-power-board-rescue:+5V #PWR056
+U 1 1 5688FB4D
+P 6000 4800
+F 0 "#PWR056" H 6000 4650 50  0001 C CNN
+F 1 "+5V" H 6000 4940 50  0000 C CNN
+F 2 "" H 6000 4800 50  0000 C CNN
+F 3 "" H 6000 4800 50  0000 C CNN
+	1    6000 4800
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR057
+U 1 1 5688FC39
+P 6100 5000
+F 0 "#PWR057" H 6100 4850 50  0001 C CNN
+F 1 "+3V3" H 6100 5140 50  0000 C CNN
+F 2 "" H 6100 5000 50  0000 C CNN
+F 3 "" H 6100 5000 50  0000 C CNN
+	1    6100 5000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+5V #PWR058
+U 1 1 5688FD70
+P 6000 5500
+F 0 "#PWR058" H 6000 5350 50  0001 C CNN
+F 1 "+5V" H 6000 5640 50  0000 C CNN
+F 2 "" H 6000 5500 50  0000 C CNN
+F 3 "" H 6000 5500 50  0000 C CNN
+	1    6000 5500
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+5V #PWR059
+U 1 1 5688FE5C
+P 6000 6200
+F 0 "#PWR059" H 6000 6050 50  0001 C CNN
+F 1 "+5V" H 6000 6340 50  0000 C CNN
+F 2 "" H 6000 6200 50  0000 C CNN
+F 3 "" H 6000 6200 50  0000 C CNN
+	1    6000 6200
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+5V #PWR060
+U 1 1 5688FF48
+P 6000 6900
+F 0 "#PWR060" H 6000 6750 50  0001 C CNN
+F 1 "+5V" H 6000 7040 50  0000 C CNN
+F 2 "" H 6000 6900 50  0000 C CNN
+F 3 "" H 6000 6900 50  0000 C CNN
+	1    6000 6900
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR061
+U 1 1 56890034
+P 6100 5700
+F 0 "#PWR061" H 6100 5550 50  0001 C CNN
+F 1 "+3V3" H 6100 5840 50  0000 C CNN
+F 2 "" H 6100 5700 50  0000 C CNN
+F 3 "" H 6100 5700 50  0000 C CNN
+	1    6100 5700
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR062
+U 1 1 56890120
+P 6100 6400
+F 0 "#PWR062" H 6100 6250 50  0001 C CNN
+F 1 "+3V3" H 6100 6540 50  0000 C CNN
+F 2 "" H 6100 6400 50  0000 C CNN
+F 3 "" H 6100 6400 50  0000 C CNN
+	1    6100 6400
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+3V3 #PWR063
+U 1 1 5689020C
+P 6100 7100
+F 0 "#PWR063" H 6100 6950 50  0001 C CNN
+F 1 "+3V3" H 6100 7240 50  0000 C CNN
+F 2 "" H 6100 7100 50  0000 C CNN
+F 3 "" H 6100 7100 50  0000 C CNN
+	1    6100 7100
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P26
+U 1 1 5688F5B7
+P 5000 950
+F 0 "P26" H 5000 1100 50  0000 C CNN
+F 1 "BUS" V 5100 950 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-02P-1.25DSA_1x02_P1.25mm_Vertical" H 5000 950 50  0001 C CNN
+F 3 "" H 5000 950 50  0000 C CNN
+	1    5000 950 
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P21
+U 1 1 5689F6AE
+P 9800 1700
+F 0 "P21" H 9800 1850 50  0000 C CNN
+F 1 "rPi" V 9900 1700 50  0000 C CNN
+F 2 "Connector_Hirose:Hirose_DF13-02P-1.25DSA_1x02_P1.25mm_Vertical" H 9800 1700 50  0001 C CNN
+F 3 "" H 9800 1700 50  0000 C CNN
+	1    9800 1700
+	-1   0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR071
+U 1 1 5689FB18
+P 10100 1850
+F 0 "#PWR071" H 10100 1600 50  0001 C CNN
+F 1 "GND" H 10100 1700 50  0000 C CNN
+F 2 "" H 10100 1850 50  0000 C CNN
+F 3 "" H 10100 1850 50  0000 C CNN
+	1    10100 1850
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+5V #PWR072
+U 1 1 5689FEEB
+P 10100 1550
+F 0 "#PWR072" H 10100 1400 50  0001 C CNN
+F 1 "+5V" H 10100 1690 50  0000 C CNN
+F 2 "" H 10100 1550 50  0000 C CNN
+F 3 "" H 10100 1550 50  0000 C CNN
+	1    10100 1550
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P15
+U 1 1 56884B51
+P 5550 1750
+F 0 "P15" H 5550 1900 50  0000 C CNN
+F 1 "Bus Switch" V 5650 1750 50  0000 C CNN
+F 2 "power-r2:TerminalBlock" H 5550 1750 50  0001 C CNN
+F 3 "" H 5550 1750 50  0000 C CNN
+	1    5550 1750
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P1
+U 1 1 568866CA
+P 1850 2750
+F 0 "P1" H 1850 2900 50  0000 C CNN
+F 1 "Wall Power" V 1950 2750 50  0000 C CNN
+F 2 "power-r2:TerminalBlock" H 1850 2750 50  0001 C CNN
+F 3 "" H 1850 2750 50  0000 C CNN
+	1    1850 2750
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:CP_Small C14
+U 1 1 5688B41D
+P 4300 1200
+F 0 "C14" H 4310 1270 50  0000 L CNN
+F 1 "680uF" H 4310 1120 50  0000 L CNN
+F 2 "Capacitor_THT:CP_Radial_D8.0mm_P3.80mm" H 4300 1200 50  0001 C CNN
+F 3 "" H 4300 1200 50  0000 C CNN
+	1    4300 1200
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:+12V #PWR074
+U 1 1 5688D247
+P 4300 1000
+F 0 "#PWR074" H 4300 850 50  0001 C CNN
+F 1 "+12V" H 4300 1140 50  0000 C CNN
+F 2 "" H 4300 1000 50  0000 C CNN
+F 3 "" H 4300 1000 50  0000 C CNN
+	1    4300 1000
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:GND #PWR075
+U 1 1 5688D4B5
+P 4300 1400
+F 0 "#PWR075" H 4300 1150 50  0001 C CNN
+F 1 "GND" H 4300 1250 50  0000 C CNN
+F 2 "" H 4300 1400 50  0000 C CNN
+F 3 "" H 4300 1400 50  0000 C CNN
+	1    4300 1400
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:CONN_01X02 P22
+U 1 1 56A0380D
+P 2250 6100
+F 0 "P22" H 2250 5950 50  0000 C CNN
+F 1 "P_JUMP" V 2350 6100 50  0000 C CNN
+F 2 "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" H 2250 6100 50  0001 C CNN
+F 3 "" H 2250 6100 50  0000 C CNN
+	1    2250 6100
+	-1   0    0    1   
+$EndComp
+Wire Wire Line
+	1400 6400 1400 6500
+Wire Wire Line
+	1400 6500 1950 6500
+Connection ~ 1950 6500
+Wire Wire Line
+	1200 2700 1350 2700
+Wire Wire Line
+	1350 2700 1350 2600
+Wire Wire Line
+	1200 2800 1350 2800
+Wire Wire Line
+	1350 2800 1350 2900
+Wire Wire Line
+	1300 6100 1400 6100
+Connection ~ 1400 6100
+Wire Wire Line
+	2050 2700 2200 2700
+Wire Wire Line
+	2200 2700 2200 2600
+Wire Wire Line
+	2050 2800 2200 2800
+Wire Wire Line
+	2200 2800 2200 2900
+Wire Wire Line
+	2600 5700 2600 5800
+Connection ~ 1950 5700
+Wire Wire Line
+	2600 6500 2600 6400
+Wire Wire Line
+	1950 5600 1950 5700
+Wire Wire Line
+	1950 6300 1950 6500
+Wire Wire Line
+	3100 1400 3100 1500
+Wire Wire Line
+	1350 1550 1250 1550
+Wire Wire Line
+	1250 1550 1250 1650
+Wire Wire Line
+	1350 1650 1250 1650
+Connection ~ 1250 1650
+Wire Wire Line
+	3500 1800 3500 1400
+Connection ~ 3500 1800
+Wire Wire Line
+	3000 6400 3000 6500
+Wire Wire Line
+	3000 6500 3100 6500
+Wire Wire Line
+	3000 5800 3000 5700
+Wire Wire Line
+	1000 6100 1100 6100
+Wire Wire Line
+	1400 6100 1400 6200
+Wire Wire Line
+	1950 5200 1950 5300
+Wire Wire Line
+	1400 4900 1600 4900
+Wire Wire Line
+	1400 4900 1400 4800
+Connection ~ 1600 4900
+Wire Wire Line
+	1600 4900 1600 5000
+Wire Wire Line
+	1600 5200 1600 5300
+Wire Wire Line
+	1600 5300 1950 5300
+Connection ~ 1950 5300
+Wire Wire Line
+	900  1450 1350 1450
+Wire Wire Line
+	1250 1000 1250 1100
+Wire Wire Line
+	2800 1450 2350 1450
+Wire Wire Line
+	2800 1000 2800 1100
+Wire Wire Line
+	2650 1100 2800 1100
+Wire Wire Line
+	2350 1550 2450 1550
+Wire Wire Line
+	2450 1800 3500 1800
+Connection ~ 2800 1100
+Wire Wire Line
+	2450 1550 2450 1400
+Wire Wire Line
+	1250 1100 2250 1100
+Wire Wire Line
+	3100 1000 3100 1100
+Connection ~ 3100 1100
+Wire Wire Line
+	3500 1000 3500 1200
+Wire Wire Line
+	2350 1650 2450 1650
+Wire Wire Line
+	2450 1650 2450 1800
+Wire Wire Line
+	2400 4800 2400 4900
+Wire Wire Line
+	2400 4900 2150 4900
+Wire Wire Line
+	9850 2600 10050 2600
+Wire Wire Line
+	10050 2600 10050 2500
+Wire Wire Line
+	9850 2700 10050 2700
+Wire Wire Line
+	10050 2700 10050 2800
+Wire Wire Line
+	9850 2800 10050 2800
+Connection ~ 10050 2800
+Wire Wire Line
+	9850 2900 9850 3150
+Wire Wire Line
+	9850 3150 10300 3150
+Wire Wire Line
+	10300 3150 10300 2500
+Wire Wire Line
+	9050 1650 9150 1650
+Wire Wire Line
+	9150 1650 9150 1550
+Wire Wire Line
+	9050 1750 9150 1750
+Wire Wire Line
+	9150 1750 9150 1850
+Wire Wire Line
+	4900 3150 5000 3150
+Wire Wire Line
+	5000 3150 5000 3250
+Wire Wire Line
+	4900 2850 5000 2850
+Wire Wire Line
+	5000 2950 4900 2950
+Wire Wire Line
+	4900 3050 5250 3050
+Wire Wire Line
+	5950 2950 6050 2950
+Wire Wire Line
+	6050 2950 6050 2850
+Wire Wire Line
+	5950 3150 6000 3150
+Wire Wire Line
+	6250 3150 6250 2850
+Wire Wire Line
+	4900 4300 5000 4300
+Wire Wire Line
+	5000 4300 5000 4400
+Wire Wire Line
+	5950 4100 6050 4100
+Wire Wire Line
+	6050 4100 6050 4000
+Wire Wire Line
+	5950 4300 6000 4300
+Wire Wire Line
+	6250 4300 6250 4000
+Wire Wire Line
+	4900 3700 5000 3700
+Wire Wire Line
+	4900 3800 5000 3800
+Wire Wire Line
+	4900 3900 5000 3900
+Wire Wire Line
+	4900 4000 5000 4000
+Wire Wire Line
+	4900 4100 5000 4100
+Wire Wire Line
+	4900 4200 5250 4200
+Connection ~ 6100 900 
+Connection ~ 6600 900 
+Connection ~ 7100 900 
+Connection ~ 7600 900 
+Connection ~ 8100 900 
+Connection ~ 6100 1000
+Connection ~ 6600 1000
+Connection ~ 7100 1000
+Connection ~ 7600 1000
+Connection ~ 8100 1000
+Connection ~ 6100 1100
+Connection ~ 6600 1100
+Connection ~ 7100 1100
+Connection ~ 7600 1100
+Connection ~ 8100 1100
+Wire Wire Line
+	8850 1000 8850 900 
+Wire Wire Line
+	900  4100 900  4200
+Wire Wire Line
+	900  4200 1250 4200
+Wire Wire Line
+	1750 4200 2150 4200
+Wire Wire Line
+	2150 4200 2150 4100
+Wire Wire Line
+	4900 4800 5000 4800
+Wire Wire Line
+	4900 4900 5200 4900
+Wire Wire Line
+	4900 5000 5000 5000
+Wire Wire Line
+	5000 5000 5000 5050
+Wire Wire Line
+	4900 5500 5000 5500
+Wire Wire Line
+	4900 5600 5200 5600
+Wire Wire Line
+	4900 5700 5000 5700
+Wire Wire Line
+	5000 5700 5000 5750
+Wire Wire Line
+	4900 6200 5000 6200
+Wire Wire Line
+	4900 6300 5200 6300
+Wire Wire Line
+	4900 6400 5000 6400
+Wire Wire Line
+	5000 6400 5000 6450
+Wire Wire Line
+	4900 6900 5000 6900
+Wire Wire Line
+	4900 7000 5200 7000
+Wire Wire Line
+	4900 7100 5000 7100
+Wire Wire Line
+	5000 7100 5000 7150
+Wire Wire Line
+	5900 4800 6000 4800
+Wire Wire Line
+	5900 5000 5950 5000
+Wire Wire Line
+	5900 5500 6000 5500
+Wire Wire Line
+	5900 5700 5950 5700
+Wire Wire Line
+	5900 6200 6000 6200
+Wire Wire Line
+	5900 6400 5950 6400
+Wire Wire Line
+	5900 6900 6000 6900
+Wire Wire Line
+	5900 7100 5950 7100
+Connection ~ 5600 900 
+Connection ~ 5600 1100
+Wire Wire Line
+	5200 900  5600 900 
+Wire Wire Line
+	5600 1000 6100 1000
+Wire Wire Line
+	5200 1000 5200 1100
+Wire Wire Line
+	10000 1750 10100 1750
+Wire Wire Line
+	10100 1750 10100 1850
+Wire Wire Line
+	10000 1650 10100 1650
+Wire Wire Line
+	10100 1650 10100 1550
+Wire Wire Line
+	5750 1700 5850 1700
+Wire Wire Line
+	5750 1800 6150 1800
+Wire Wire Line
+	6150 1800 6150 1700
+Wire Wire Line
+	5200 1100 5600 1100
+Wire Wire Line
+	8250 1100 8250 1200
+Wire Wire Line
+	4300 1100 4300 1000
+Wire Wire Line
+	4300 1300 4300 1400
+Wire Wire Line
+	2600 5700 2450 5700
+Wire Wire Line
+	2450 6050 2450 5700
+Connection ~ 2450 5700
+Wire Wire Line
+	2450 6150 2450 6500
+Connection ~ 2450 6500
+Wire Wire Line
+	1950 6500 2450 6500
+Wire Wire Line
+	1950 6500 1950 6600
+Wire Wire Line
+	1400 6100 1650 6100
+Wire Wire Line
+	1950 5700 1950 5900
+Wire Wire Line
+	1250 1650 1250 1750
+Wire Wire Line
+	3500 1800 3600 1800
+Wire Wire Line
+	1600 4900 1750 4900
+Wire Wire Line
+	1950 5300 1950 5400
+Wire Wire Line
+	2800 1100 2800 1450
+Wire Wire Line
+	2800 1100 3100 1100
+Wire Wire Line
+	3100 1100 3100 1200
+Wire Wire Line
+	10050 2800 10050 2900
+Wire Wire Line
+	6100 900  6600 900 
+Wire Wire Line
+	6600 900  7100 900 
+Wire Wire Line
+	7100 900  7600 900 
+Wire Wire Line
+	7600 900  8100 900 
+Wire Wire Line
+	8100 900  8250 900 
+Wire Wire Line
+	6100 1000 6600 1000
+Wire Wire Line
+	6600 1000 7100 1000
+Wire Wire Line
+	7100 1000 7600 1000
+Wire Wire Line
+	7600 1000 8100 1000
+Wire Wire Line
+	8100 1000 8850 1000
+Wire Wire Line
+	6100 1100 6600 1100
+Wire Wire Line
+	6600 1100 7100 1100
+Wire Wire Line
+	7100 1100 7600 1100
+Wire Wire Line
+	7600 1100 8100 1100
+Wire Wire Line
+	8100 1100 8250 1100
+Wire Wire Line
+	5600 900  6100 900 
+Wire Wire Line
+	5600 1100 6100 1100
+Wire Wire Line
+	2450 5700 1950 5700
+Wire Wire Line
+	2450 6500 2600 6500
+Wire Wire Line
+	7100 4800 7250 4800
+Wire Wire Line
+	7250 4800 7250 4900
+Wire Wire Line
+	7250 4900 7100 4900
+Text GLabel 7450 3850 2    47   Input ~ 0
+SWITCH_PIN
+Text GLabel 7450 3950 2    47   Input ~ 0
+STAT_PIN
+Text GLabel 7450 4050 2    47   Input ~ 0
+GATE_PIN
+Text GLabel 7450 5100 2    47   Input ~ 0
+GPIO_A4
+Text GLabel 7450 5200 2    47   Input ~ 0
+GPIO_A5
+Text GLabel 7450 5300 2    47   Input ~ 0
+GPIO_A6
+Text GLabel 7450 5400 2    47   Input ~ 0
+GPIO_A7
+Wire Wire Line
+	7250 4900 7550 4900
+Wire Wire Line
+	7550 4900 7550 4800
+Connection ~ 7250 4900
+$Comp
+L power:+3V3 #PWR0101
+U 1 1 601A12BF
+P 7550 4800
+F 0 "#PWR0101" H 7550 4650 50  0001 C CNN
+F 1 "+3V3" H 7565 4973 50  0000 C CNN
+F 2 "" H 7550 4800 50  0001 C CNN
+F 3 "" H 7550 4800 50  0001 C CNN
+	1    7550 4800
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	7100 5000 7950 5000
+Wire Wire Line
+	7950 5000 7950 5100
+$Comp
+L power:GND #PWR0102
+U 1 1 601AD0CF
+P 7950 5100
+F 0 "#PWR0102" H 7950 4850 50  0001 C CNN
+F 1 "GND" H 7955 4927 50  0000 C CNN
+F 2 "" H 7950 5100 50  0001 C CNN
+F 3 "" H 7950 5100 50  0001 C CNN
+	1    7950 5100
+	1    0    0    -1  
+$EndComp
+$Comp
+L Switch:SW_Push SW1
+U 1 1 601E0E4A
+P 7150 2200
+F 0 "SW1" H 7150 2485 50  0000 C CNN
+F 1 "SW_Push" H 7150 2394 50  0000 C CNN
+F 2 "power-r2:PUSH_SMT" H 7150 2400 50  0001 C CNN
+F 3 "~" H 7150 2400 50  0001 C CNN
+	1    7150 2200
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	7350 2200 7500 2200
+Wire Wire Line
+	7500 2200 7500 2100
+$Comp
+L power:+3V3 #PWR0103
+U 1 1 601ECE25
+P 7500 2100
+F 0 "#PWR0103" H 7500 1950 50  0001 C CNN
+F 1 "+3V3" H 7515 2273 50  0000 C CNN
+F 2 "" H 7500 2100 50  0001 C CNN
+F 3 "" H 7500 2100 50  0001 C CNN
+	1    7500 2100
+	1    0    0    -1  
+$EndComp
+Text GLabel 6800 2200 0    39   Input ~ 0
+BOOT0
+Wire Wire Line
+	6800 2200 6950 2200
+Wire Wire Line
+	5200 7300 5200 7000
+Connection ~ 5200 7000
+Wire Wire Line
+	5200 7000 5300 7000
+Wire Wire Line
+	5200 6300 5200 6600
+Wire Wire Line
+	5200 6600 5950 6600
+Wire Wire Line
+	5950 6600 5950 6400
+Connection ~ 5200 6300
+Wire Wire Line
+	5200 6300 5300 6300
+Connection ~ 5950 6400
+Wire Wire Line
+	5950 6400 6100 6400
+Wire Wire Line
+	5200 7300 5950 7300
+Wire Wire Line
+	5950 7300 5950 7100
+Connection ~ 5950 7100
+Wire Wire Line
+	5950 7100 6100 7100
+Wire Wire Line
+	5200 5600 5200 5900
+Wire Wire Line
+	5200 5900 5950 5900
+Wire Wire Line
+	5950 5900 5950 5700
+Connection ~ 5200 5600
+Wire Wire Line
+	5200 5600 5300 5600
+Connection ~ 5950 5700
+Wire Wire Line
+	5950 5700 6100 5700
+Wire Wire Line
+	5200 4900 5200 5200
+Wire Wire Line
+	5200 5200 5950 5200
+Wire Wire Line
+	5950 5200 5950 5000
+Connection ~ 5200 4900
+Wire Wire Line
+	5200 4900 5300 4900
+Connection ~ 5950 5000
+Wire Wire Line
+	5950 5000 6100 5000
+Wire Wire Line
+	5250 3050 5250 3350
+Wire Wire Line
+	5250 3350 6000 3350
+Wire Wire Line
+	6000 3350 6000 3150
+Connection ~ 5250 3050
+Wire Wire Line
+	5250 3050 5350 3050
+Connection ~ 6000 3150
+Wire Wire Line
+	6000 3150 6250 3150
+Wire Wire Line
+	5250 4200 5250 4500
+Wire Wire Line
+	5250 4500 6000 4500
+Wire Wire Line
+	6000 4500 6000 4300
+Connection ~ 5250 4200
+Wire Wire Line
+	5250 4200 5350 4200
+Connection ~ 6000 4300
+Wire Wire Line
+	6000 4300 6250 4300
+$Comp
+L roz-power-board-rescue:R_Small R3
+U 1 1 60113736
+P 900 1300
+F 0 "R3" H 930 1320 50  0000 L CNN
+F 1 "100K" H 930 1260 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 900 1300 50  0001 C CNN
+F 3 "" H 900 1300 50  0000 C CNN
+	1    900  1300
+	-1   0    0    1   
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R4
+U 1 1 60119008
+P 900 1600
+F 0 "R4" H 930 1620 50  0000 L CNN
+F 1 "100K" H 930 1560 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 900 1600 50  0001 C CNN
+F 3 "" H 900 1600 50  0000 C CNN
+	1    900  1600
+	-1   0    0    1   
+$EndComp
+Wire Wire Line
+	1250 1100 900  1100
+Wire Wire Line
+	900  1100 900  1200
+Connection ~ 1250 1100
+Wire Wire Line
+	900  1400 900  1450
+Connection ~ 900  1450
+Wire Wire Line
+	900  1450 900  1500
+Wire Wire Line
+	900  1700 900  1750
+$Comp
+L roz-power-board-rescue:GND #PWR0104
+U 1 1 60183EC6
+P 900 1750
+F 0 "#PWR0104" H 900 1500 50  0001 C CNN
+F 1 "GND" H 900 1600 50  0000 C CNN
+F 2 "" H 900 1750 50  0000 C CNN
+F 3 "" H 900 1750 50  0000 C CNN
+	1    900  1750
+	1    0    0    -1  
+$EndComp
+$Comp
+L Connector_Generic:Conn_01x02 J9
+U 1 1 60349E04
+P 8200 2600
+F 0 "J9" H 8280 2592 50  0000 L CNN
+F 1 "Feather Power" H 8280 2501 50  0000 L CNN
+F 2 "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" H 8200 2600 50  0001 C CNN
+F 3 "~" H 8200 2600 50  0001 C CNN
+	1    8200 2600
+	-1   0    0    -1  
+$EndComp
+Wire Wire Line
+	8400 2600 8500 2600
+Wire Wire Line
+	8500 2600 8500 2500
+$Comp
+L power:+5V #PWR0105
+U 1 1 6035D3D5
+P 8500 2500
+F 0 "#PWR0105" H 8500 2350 50  0001 C CNN
+F 1 "+5V" H 8515 2673 50  0000 C CNN
+F 2 "" H 8500 2500 50  0001 C CNN
+F 3 "" H 8500 2500 50  0001 C CNN
+	1    8500 2500
+	-1   0    0    -1  
+$EndComp
+Wire Wire Line
+	8400 2700 8500 2700
+$Comp
+L MicroPython-Parts:74HC125 U1
+U 1 1 603F0DA6
+P 9550 4700
+F 0 "U1" H 9550 5065 50  0000 C CNN
+F 1 "74HC125" H 9550 4974 50  0000 C CNN
+F 2 "Package_TO_SOT_SMD:SOT-23-5" H 9100 5050 50  0001 C CNN
+F 3 "" H 9100 5050 50  0001 C CNN
+	1    9550 4700
+	1    0    0    -1  
+$EndComp
+$Comp
+L MicroPython-Parts:74HC126 U3
+U 1 1 603F2832
+P 9550 5400
+F 0 "U3" H 9550 5765 50  0000 C CNN
+F 1 "74HC126" H 9550 5674 50  0000 C CNN
+F 2 "Package_TO_SOT_SMD:SOT-23-5" H 9100 5750 50  0001 C CNN
+F 3 "" H 9100 5750 50  0001 C CNN
+	1    9550 5400
+	1    0    0    -1  
+$EndComp
+Text GLabel 10150 4600 2    39   Input ~ 0
+BIOLOID_RX
+Wire Wire Line
+	9900 5500 10700 5500
+Wire Wire Line
+	10700 5500 10700 5400
+$Comp
+L power:+5V #PWR0106
+U 1 1 604381C9
+P 10700 5400
+F 0 "#PWR0106" H 10700 5250 50  0001 C CNN
+F 1 "+5V" H 10715 5573 50  0000 C CNN
+F 2 "" H 10700 5400 50  0001 C CNN
+F 3 "" H 10700 5400 50  0001 C CNN
+	1    10700 5400
+	1    0    0    -1  
+$EndComp
+Text GLabel 9000 4600 0    39   Input ~ 0
+CONTROL
+Text GLabel 9000 5300 0    39   Input ~ 0
+CONTROL
+Text GLabel 8250 900  2    39   Input ~ 0
+BIOLOID_BUS
+Text GLabel 8450 4700 0    39   Input ~ 0
+BIOLOID_BUS
+Text GLabel 10150 5300 2    39   Input ~ 0
+BIOLOID_BUS
+Wire Wire Line
+	9200 5500 9000 5500
+Wire Wire Line
+	9000 5500 9000 5550
+$Comp
+L power:GND #PWR0107
+U 1 1 6045E1E8
+P 9000 5550
+F 0 "#PWR0107" H 9000 5300 50  0001 C CNN
+F 1 "GND" H 9005 5377 50  0000 C CNN
+F 2 "" H 9000 5550 50  0001 C CNN
+F 3 "" H 9000 5550 50  0001 C CNN
+	1    9000 5550
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	9200 4800 9000 4800
+Wire Wire Line
+	9000 4800 9000 4900
+$Comp
+L power:GND #PWR0108
+U 1 1 6046DAE2
+P 9000 4900
+F 0 "#PWR0108" H 9000 4650 50  0001 C CNN
+F 1 "GND" H 9005 4727 50  0000 C CNN
+F 2 "" H 9000 4900 50  0001 C CNN
+F 3 "" H 9000 4900 50  0001 C CNN
+	1    9000 4900
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	9900 4800 10700 4800
+Wire Wire Line
+	10700 4800 10700 4700
+$Comp
+L power:+5V #PWR0109
+U 1 1 60492E81
+P 10700 4700
+F 0 "#PWR0109" H 10700 4550 50  0001 C CNN
+F 1 "+5V" H 10715 4873 50  0000 C CNN
+F 2 "" H 10700 4700 50  0001 C CNN
+F 3 "" H 10700 4700 50  0001 C CNN
+	1    10700 4700
+	1    0    0    -1  
+$EndComp
+$Comp
+L roz-power-board-rescue:R_Small R5
+U 1 1 604AEAF3
+P 8200 3900
+F 0 "R5" H 8230 3920 50  0000 L CNN
+F 1 "10K" H 8230 3860 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 8200 3900 50  0001 C CNN
+F 3 "" H 8200 3900 50  0000 C CNN
+	1    8200 3900
+	-1   0    0    1   
+$EndComp
+Wire Wire Line
+	8200 3800 8200 3750
+Connection ~ 8200 3750
+Wire Wire Line
+	8200 3750 8300 3750
+Wire Wire Line
+	8200 4000 8200 4050
+$Comp
+L power:GND #PWR0110
+U 1 1 604E1AE8
+P 8200 4050
+F 0 "#PWR0110" H 8200 3800 50  0001 C CNN
+F 1 "GND" H 8205 3877 50  0000 C CNN
+F 2 "" H 8200 4050 50  0001 C CNN
+F 3 "" H 8200 4050 50  0001 C CNN
+	1    8200 4050
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	9900 5300 10150 5300
+Wire Wire Line
+	10150 4600 9900 4600
+Wire Wire Line
+	9200 4600 9000 4600
+Wire Wire Line
+	8450 4700 8550 4700
+Wire Wire Line
+	9200 5300 9000 5300
+Wire Wire Line
+	8450 5400 8550 5400
+$Comp
+L roz-power-board-rescue:R_Small R8
+U 1 1 6054EB5E
+P 8550 5250
+F 0 "R8" H 8580 5270 50  0000 L CNN
+F 1 "470K" H 8580 5210 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 8550 5250 50  0001 C CNN
+F 3 "" H 8550 5250 50  0000 C CNN
+	1    8550 5250
+	-1   0    0    1   
+$EndComp
+Wire Wire Line
+	8550 5150 8550 5100
+$Comp
+L power:+3V3 #PWR0111
+U 1 1 6059E88C
+P 8550 5100
+F 0 "#PWR0111" H 8550 4950 50  0001 C CNN
+F 1 "+3V3" H 8565 5273 50  0000 C CNN
+F 2 "" H 8550 5100 50  0001 C CNN
+F 3 "" H 8550 5100 50  0001 C CNN
+	1    8550 5100
+	1    0    0    -1  
+$EndComp
+Text GLabel 8500 2700 2    39   Input ~ 0
+USB_POWER
+Text GLabel 7450 3350 2    39   Input ~ 0
+USB_POWER
+Wire Wire Line
+	7450 3350 7100 3350
+$Comp
+L roz-power-board-rescue:R_Small R7
+U 1 1 6066B574
+P 8550 4550
+F 0 "R7" H 8580 4570 50  0000 L CNN
+F 1 "470K" H 8580 4510 50  0000 L CNN
+F 2 "Resistor_SMD:R_0603_1608Metric" H 8550 4550 50  0001 C CNN
+F 3 "" H 8550 4550 50  0000 C CNN
+	1    8550 4550
+	-1   0    0    1   
+$EndComp
+Wire Wire Line
+	8550 4650 8550 4700
+Connection ~ 8550 4700
+Wire Wire Line
+	8550 4700 9200 4700
+Wire Wire Line
+	8550 4450 8550 4400
+$Comp
+L power:+5V #PWR0112
+U 1 1 606A2BDB
+P 8550 4400
+F 0 "#PWR0112" H 8550 4250 50  0001 C CNN
+F 1 "+5V" H 8565 4573 50  0000 C CNN
+F 2 "" H 8550 4400 50  0001 C CNN
+F 3 "" H 8550 4400 50  0001 C CNN
+	1    8550 4400
+	1    0    0    -1  
+$EndComp
+Wire Wire Line
+	8550 5350 8550 5400
+Connection ~ 8550 5400
+Wire Wire Line
+	8550 5400 9200 5400
+Wire Wire Line
+	7450 6100 7100 6100
+$EndSCHEMATC

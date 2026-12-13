@@ -1,0 +1,4 @@
+(fp_lib_table
+  (lib (name kicad)(type KiCad)(uri /home/jon/dev/roz/kicad)(options "")(descr "")(disabled))
+  (lib (name power-r2)(type KiCad)(uri /home/jon/dev/roz/kicad/power-r2)(options "")(descr ""))
+)
