@@ -1,0 +1,28 @@
+# Allow-list: only these top-level paths are part of the repo.
+# Everything else in this folder (Squeak VM/images, oldStuff, Cabra, MicroRaptor,
+# Monticello packages, run logs, other experiments) stays local only.
+/*
+!/.gitignore
+!/README.md
+!/CLAUDE.md
+!/Roz-Standing.jpg
+!/CAD-Model-NewBody-Head.png
+!/python/
+!/head/
+!/powerBoard/
+!/kicad/
+!/smalltalk/
+!/legacy/
+
+# Generated and local-only files anywhere in the tree
+__pycache__/
+*.pyc
+logs/
+*.log
+fp-info-cache
+*.kicad_prl
+*-bak
+*-backups/
+*.lck
+*Case Conflict*
+*conflicted copy*
