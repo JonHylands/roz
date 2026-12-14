@@ -319,7 +319,7 @@ class LidarScanNavigator(Navigator):
     def enter_transition_to_stand(self):
         from .robot import PoseTransition
         self.robot.stop()
-        self.poser = PoseTransition(self.robot, self.robot.STANDING_POSE, 25)
+        self.poser = PoseTransition(self.robot, self.robot.standing_pose(), 25)
 
     def handle_transition_to_stand(self):
         if self.poser.finished:

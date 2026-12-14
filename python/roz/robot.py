@@ -334,7 +334,6 @@ class Robot:
     # Subclass definition
     SERVO_COUNT = 0
     JOINT_DEFINITIONS = {}
-    STANDING_POSE = ()
 
     def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None):
         self.port_name = port_name
@@ -457,6 +456,24 @@ class Robot:
     def transition_to(self, pose):
         """Blocking slow-in/slow-out move to a pose (used for standing up)."""
         self.interface.transition(self.servos, pose, 60, self.BASIC_TRANSITION_MS, self._update_positions_once)
+
+    def standing_pose(self):
+        """Servo positions (ids 1..16) for standing: what the IK gives with the robot not moving
+        and the body level and centred. That is exactly where the gait starts, so a mission starts
+        without a jump. (The Smalltalk used a hand-set pose that was up to ~50 servo units away.)"""
+        saved_speeds = (self.forward_speed, self.motion.side_speed, self.rotation_speed)
+        saved_orientation = self.orientation
+        self.forward_speed, self.motion.side_speed, self.rotation_speed = 0, 0, 0
+        self.orientation = Orientation()
+        try:
+            for leg in self.legs:
+                leg.do_ik()
+            self.head.do_ik()
+            self.tail.do_ik()
+            return [servo.desired_position for servo in self.servos]
+        finally:
+            self.forward_speed, self.motion.side_speed, self.rotation_speed = saved_speeds
+            self.orientation = saved_orientation
 
     def sync_servos(self, servos):
         try:
@@ -637,7 +654,7 @@ class Robot:
                 self.setup_urc_interface()
             time.sleep(0.5)
             log('About to stand')
-            self.transition_to(self.STANDING_POSE)
+            self.transition_to(self.standing_pose())
             log('Standing')
             self.sensor_manager.location_manager.reset()
             self.paused = True
@@ -718,8 +735,6 @@ class Roz(Robot):
         'Head Pitch': (16, 0, 1023, 1024, 511, 1),
     }
 
-    # Goal positions for servo ids 1..16
-    STANDING_POSE = (623, 402, 447, 578, 446, 567, 446, 649, 456, 571, 445, 566, 511, 511, 511, 511)
 
     LEG_DEFINITIONS = {
         # name: (x_sign, y_sign, neutral foot position)

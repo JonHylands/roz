@@ -34,5 +34,6 @@ two Linux machines that share this folder through Dropbox.
 - Squeak `rounded` rounds half away from zero: use `support.st_round`, not `round()`.
 - Headings are IMU yaw in degrees. `Point.bearing_to` is Squeak's `bearingToPoint:` (0 = -y);
   navigators use `(bearing - 90) % 360`. A positive `rotation_speed` decreases yaw.
-- Servo lists are ordered by servo id 1..16. `STANDING_POSE` uses that order.
+- Servo lists are ordered by servo id 1..16. The standing pose is computed by `standing_pose()`
+  (the IK at rest), so it always matches where the gait starts.
 - Telemetry to the URC must stay under the 250-byte ESP-NOW limit.

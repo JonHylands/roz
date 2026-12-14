@@ -38,7 +38,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Run flow
 
-1. Connect, open the URC link, stand up (2 s slow-in/slow-out to `STANDING_POSE`), then pause.
+1. Connect, open the URC link, stand up (2 s slow-in/slow-out to `standing_pose()`), then pause.
 2. Wait for `MISSION-STARTED` from the URC, which picks the navigator by mission name.
 3. A 20 ms cycle runs sensors, IK and gait, then the navigator, while unpaused. `MISSION-STATUS`
    pauses and resumes. Telemetry goes out every 100 ms.
@@ -66,8 +66,12 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Deliberate differences from the Smalltalk
 
-These are robustness fixes only; none changes the kinematics or navigation logic.
+These are robustness and smoothness fixes; none changes the kinematics or navigation logic.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
+- The standing pose is computed: it is the IK pose with the robot not moving and the body level
+  and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose
+  (`623 402 447 578 446 567 446 649 456 571 445 566`) and jumped from it into the gait in one
+  20 ms frame, by up to ~50 servo units.
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.

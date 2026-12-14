@@ -99,6 +99,22 @@ class GaitAndIKTests(unittest.TestCase):
         ((80, 30, -0.4, 21, 10), '700 426 449 545 494 461 307 599 457 578 425 562 511 511 511 511'),
     ]
 
+    def test_standing_pose_is_first_gait_frame(self):
+        # Standing must be exactly where the first IK frame puts the servos, and computing it must
+        # leave the commanded speeds and body orientation alone.
+        robot = make_robot()
+        robot.forward_speed, robot.rotation_speed = 50, 0.2
+        robot.orientation.forward_offset = -40
+        standing = robot.standing_pose()
+        self.assertEqual((robot.forward_speed, robot.rotation_speed), (50, 0.2))
+        self.assertEqual(robot.orientation.forward_offset, -40)
+        robot.forward_speed, robot.rotation_speed = 0, 0
+        robot.orientation.forward_offset = 0
+        robot.do_ik()
+        self.assertEqual(standing, [s.desired_position for s in robot.servos])
+        self.assertEqual(standing, [598, 424, 456, 565, 429, 592, 424, 598, 456, 565, 429, 592,
+                                    511, 511, 511, 511])
+
     def test_matches_smalltalk_kinematics(self):
         robot = make_robot()
         for (forward, side, rotation, step, offset), expected in self.SMALLTALK_REFERENCE:
