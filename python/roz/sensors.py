@@ -148,9 +148,6 @@ class SensorGroup(RobotSensor):
     device_id = HEAD_BOARD_ID
     control_table_address = 26
     control_table_size = 20
-    # Smalltalk uses the bus default of 10 ms. Python on the Pi Zero sometimes takes just over that
-    # to get the head board's reply (~1% of reads timed out); 30 ms gave no failures, worst ~15 ms.
-    read_timeout_ms = 30
 
     def __init__(self, robot, name, sensors=()):
         super().__init__(robot, name)
@@ -158,8 +155,7 @@ class SensorGroup(RobotSensor):
 
     def update(self):
         try:
-            data = self.robot.interface.read_data(self.id, self.offset, self.control_table_size,
-                                                  timeout_ms=self.read_timeout_ms)
+            data = self.robot.interface.read_data(self.id, self.offset, self.control_table_size)
         except BusError as e:
             log('ERROR reading sensor group data - {}'.format(e), 'Sensor')
             return

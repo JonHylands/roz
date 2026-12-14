@@ -71,6 +71,22 @@ class PMW3901():
       value |= 0b00100000
     self._write(REG_ORIENTATION, value)
 
+  def get_motion_once(self):
+    """One burst read, without waiting. Returns (delta_x, delta_y), or None if the
+    surface quality is too low for the reading to be trusted."""
+    self.spi_cs_pin.value(0)
+    data = bytearray(13)
+    self.spi_dev.write_readinto(bytearray([REG_MOTION_BURST] + [0 for x in range(12)]), data)
+    self.spi_cs_pin.value(1)
+    (_, dr, obs,
+     x, y, quality,
+     raw_sum, raw_max, raw_min,
+     shutter_upper,
+     shutter_lower) = struct.unpack("<BBBhhBBBBBB", bytearray(data))
+    if quality > 0x19:
+      return x, y
+    return None
+
   def get_motion(self, timeout=5000):
     """Get motion data from PMW3901 using burst read.
     Reads 12 bytes sequentially from the PMW3901 and validates

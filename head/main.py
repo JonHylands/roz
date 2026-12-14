@@ -8,9 +8,9 @@ from em7180 import EM7180_Master
 from pmw3901 import *
 import sys
 import math
+import struct
 import gc
 import os
-import logging
 
 
 #================================================
@@ -39,6 +39,29 @@ class Metro:
 
   def reset(self):
     self.previous = pyb.millis()
+
+
+#================================================
+#
+#       Class NullLogger
+#
+# The board used to log to a file on its SD card. Each flushed SD write takes 11-29 ms, and the
+# bus isn't serviced meanwhile, so the Pi's reads timed out (Dec 2026). Logging is off; to turn it
+# back on, have HeadBoard.initialize_logging() create a real logger again.
+
+class NullLogger:
+
+  def debug(self, message):
+    pass
+
+  def info(self, message):
+    pass
+
+  def warning(self, message):
+    pass
+
+  def error(self, message):
+    pass
 
 
 #================================================
@@ -141,7 +164,7 @@ class FiniteStateMachine:
       self.currentState.exit()
       self.currentState = self.nextState
       self.currentState.enter()
-      self.cycleCount = True
+      self.cycleCount = 0
     self.currentState.update()
 
 
@@ -247,10 +270,10 @@ class BioloidDevice:
 
   def handlePing(self, packet):
     # print('Got ping')
-    self.head_board.logger.info('BIOLOID_HEAD - Got ping')
     # pyb.udelay(self.controlTable[CONTROL_RETURN_DELAY_TIME] * 2)
     response_buffer = bytearray([0xFF, 0xFF, HEAD_BOARD_ID, 0x02, 0, ((HEAD_BOARD_ID + 2) ^ 255)])
     self.port.write_packet(response_buffer)
+    self.head_board.logger.info('BIOLOID_HEAD - Got ping')
 
   def handleRead(self, packet):
     # self.head_board.logger.info('BIOLOID_HEAD - Got read')
@@ -272,23 +295,24 @@ class BioloidDevice:
 
   def sendErrorResponse(self, packet, error):
     response_buffer = bytearray([0xFF, 0xFF, HEAD_BOARD_ID, 2, error])
-    crc = HEAD_BOARD_ID + 2
+    crc = HEAD_BOARD_ID + 2 + error
     response_buffer.append((crc & 255) ^ 255)
     self.port.write_packet(response_buffer)
 
   def handleWrite(self, packet):
     # self.head_board.logger.info('BIOLOID_HEAD - Got write')
+    # WRITE parameters are [address, data...]; there is no length byte.
     start = packet.parameters[0]
-    length = packet.parameters[1]
-    if start < 0 or start + length > CONTROL_TABLE_SIZE:
+    length = packet.parameter_count - 1
+    if start < 0 or length < 1 or start + length > CONTROL_TABLE_SIZE:
       self.head_board.logger.error('handleWrite out of range: {}: {}'.format(start, length))
       return self.sendErrorResponse(packet, PACKET_ERROR_RANGE)
     # pyb.udelay(self.controlTable[CONTROL_RETURN_DELAY_TIME] * 2)
     response_buffer = bytearray([0xFF, 0xFF, HEAD_BOARD_ID, 2, 0])
     crc = HEAD_BOARD_ID + 2
     response_buffer.append((crc & 255) ^ 255)
-    for index in range(start, start + length):
-      self.controlTable[index] = packet.parameters[index + 1]
+    for offset in range(length):
+      self.controlTable[start + offset] = packet.parameters[1 + offset]
     self.port.write_packet(response_buffer)
     # print('{} handleWrite {} bytes at {}'.format(HEAD_BOARD_ID, length, start))
 
@@ -342,7 +366,6 @@ class HeadBoard:
     self.device = BioloidDevice(self)
     self.range_timer = Metro(50)
     self.mem_timer = Metro(100)
-    self.log_timer = Metro(1000)
     self.i2c = I2C(HEAD_I2C_BUS)
     self.initializeRangeSensors()
     self.initializeImuSensor()
@@ -350,37 +373,27 @@ class HeadBoard:
     self.logger.info('Sensors Initialized')
     redPin = pyb.Pin(pyb.Pin.cpu.C1, pyb.Pin.OUT_PP)
     self.heartbeat = HeartbeatLED(redPin)
+    self.led_override = False  # True while the LED register (25) is non-zero
     self.word_buffer = bytearray(2)
     self.updateSensors()  # call it once
     self.logger.info('Roz Head - Initialized')
 
   def initialize_logging(self):
-    log_files = [filename for filename in os.listdir('.')
-      if filename.endswith('.log')]
-    print('{} log files found'.format(len(log_files)))
-    max = 0
-    for filename in log_files:
-      head = filename.split('.')[0]
-      number = int(head.split('_')[1])
-      if number > max:
-        max = number
-    filename = 'roz_{:03d}.log'.format(max + 1)
-    print('Log filename: {}'.format(filename))
-    self.logger = logging.getLogger('Roz')
-    self.logger.setLevel(logging.DEBUG)
-    self.file_handler = logging.FileHandler(filename, mode="w")
-    self.file_handler.setLevel(logging.DEBUG)
-    formatter = logging.Formatter("%(msecs)08d|%(name)s|%(levelname)s|%(message)s")
-    self.file_handler.setFormatter(formatter)
-    self.logger.addHandler(self.file_handler)
+    self.logger = NullLogger()
 
   def update(self):
-    self.heartbeat.update()
+    led_requested = self.device.controlTable[CONTROL_LED] != 0
+    if led_requested != self.led_override:
+      self.led_override = led_requested
+      if led_requested:
+        self.heartbeat.led.value(1)
+      else:
+        self.heartbeat.set(100, 900)  # back to the heartbeat, starting with the LED off
+    if not self.led_override:
+      self.heartbeat.update()
     if self.range_timer.check():
       self.updateSensors()
       self.updateControlTable()
-    if self.log_timer.check():
-      self.print_sensors()
     #if self.mem_timer.check():
       #print('Free memory: {}'.format(gc.mem_free()))
 
@@ -492,21 +505,32 @@ class HeadBoard:
 
   def updateSensors(self):
     # self.logger.debug('#updateSensors')
+    # Service the bus between each sensor read, so a request never waits for the whole update.
     self.frontRange = self.front_lidar.get_distance()
+    self.device.update()
     self.frontLeftRange = self.front_left_lidar.get_distance()
+    self.device.update()
     self.frontRightRange = self.front_right_lidar.get_distance()
+    self.device.update()
     self.leftRange = self.left_lidar.get_distance()
+    self.device.update()
     self.rightRange = self.right_lidar.get_distance()
+    self.device.update()
     if self.check_flow:
+      # One read, no waiting: a low-quality reading is just skipped. (get_motion(100) used to
+      # retry for up to 100 ms, blocking the bus.) Give up on the sensor if it keeps failing.
       try:
-        x, y = self.flow.get_motion(100)
-        self.flow_x += x
-        self.flow_y += y
-      except RuntimeError as ex:
+        motion = self.flow.get_motion_once()
+        if motion is not None:
+          self.flow_x += motion[0]
+          self.flow_y += motion[1]
+        self.flow_timeout_count = 0
+      except Exception as ex:
         self.flow_timeout_count += 1
         if self.flow_timeout_count > 20:
           self.check_flow = False
-        self.logger.error('Flow sensor timeout: {}'.format(ex))
+        self.logger.error('Flow sensor error: {}'.format(ex))
+      self.device.update()
     if self.em7180 is not None:
       self.em7180.checkEventStatus()
       if self.em7180.gotError():

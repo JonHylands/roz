@@ -69,7 +69,5 @@ Tests, which include goal positions dumped from the Smalltalk image:
 These are robustness fixes only; none changes the kinematics or navigation logic.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
-- The head sensor read waits up to 30 ms, not 10 ms. Under Python on the Pi Zero about 1% of
-  head board replies arrived just after 10 ms.
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.

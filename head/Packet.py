@@ -89,11 +89,20 @@ class Packet:
         print('state_parameters -> state_crc')
       self.state = self.state_crc
 
+  def checksum_ok(self):
+    total = self.id + self.length + self.command
+    for index in range(max(self.parameter_count, 0)):
+      total += self.parameters[index]
+    return ((~total) & 255) == self.crc
+
   def state_crc(self, next_byte):
     self.crc = next_byte
-    if self.log:
-      print('packet received - performing callback')
-    self.callback(self)
+    if self.checksum_ok():
+      if self.log:
+        print('packet received - performing callback')
+      self.callback(self)
+    elif self.log:
+      print('packet checksum mismatch - dropped')
     if self.log:
       print('state_crc({}) -> state_idle\n'.format(next_byte))
     self.state = self.state_idle
