@@ -176,8 +176,11 @@ class RozLeg(RobotAppendage):
         q2 = math.acos(clamp(d1 / d2, -1.0, 1.0))
         answer.femur = femur.angle_to_position(q1 + q2)
 
-        # ...and tibia angle from the femur (Nov 2025 Smalltalk version).
-        answer.tibia = tibia.angle_to_position(q2 - math.pi / 2)
+        # ...and tibia angle from the femur (the committed Roz-Jon.105 formula). The Nov 2025
+        # image edit used q2 - pi/2 here, which put every tibia ~150 units out on the real robot.
+        d1 = femur.length ** 2 - im ** 2 + tibia.length ** 2
+        d2 = 2 * tibia.length * femur.length
+        answer.tibia = tibia.angle_to_position(math.acos(clamp(d1 / d2, -1.0, 1.0)) - math.pi / 2)
         return answer
 
     def __repr__(self):

@@ -86,15 +86,17 @@ class GaitAndIKTests(unittest.TestCase):
             self.assertAlmostEqual(positions[left - 1] + positions[right - 1], 1022, delta=4)
 
 
-    # Goal positions for servos 1..16 produced by the Smalltalk image itself (Roz build, then
-    # legs/head/tail doIK) for (forward, side, rotation, gait step, forward offset).
+    # Goal positions for servos 1..16 produced by the Smalltalk image (Roz build, then
+    # legs/head/tail doIK) for (forward, side, rotation, gait step, forward offset), with the
+    # committed Roz-Jon.105 tibia formula (plus the acos clamp) filed in. The Nov 2025 tibia
+    # edit was wrong on the real robot.
     SMALLTALK_REFERENCE = [
-        ((0, 0, 0, 0, 0), '598 424 456 565 296 725 424 598 456 565 296 725 511 511 511 511'),
-        ((120, 0, 0, 5, 0), '561 346 453 611 283 684 484 642 405 563 296 716 511 511 511 511'),
-        ((60, 0, 0.5, 13, 0), '585 502 460 626 305 697 445 543 404 566 345 727 511 511 511 511'),
-        ((0, 0, 0.75, 27, 0), '540 451 392 565 339 720 451 540 456 629 301 682 511 511 511 511'),
-        ((120, 0, 0.3, 33, -40), '633 289 396 564 324 727 487 616 469 627 237 701 511 511 511 511'),
-        ((80, 30, -0.4, 21, 10), '700 426 449 545 259 785 307 599 457 578 299 743 511 511 511 511'),
+        ((0, 0, 0, 0, 0), '598 424 456 565 429 592 424 598 456 565 429 592 511 511 511 511'),
+        ((120, 0, 0, 5, 0), '561 346 453 611 451 658 484 642 405 563 429 607 511 511 511 511'),
+        ((60, 0, 0.5, 13, 0), '585 502 460 626 414 638 445 543 404 566 350 589 511 511 511 511'),
+        ((0, 0, 0.75, 27, 0), '540 451 392 565 360 600 451 540 456 629 421 661 511 511 511 511'),
+        ((120, 0, 0.3, 33, -40), '633 289 396 564 383 589 487 616 469 627 538 631 511 511 511 511'),
+        ((80, 30, -0.4, 21, 10), '700 426 449 545 494 461 307 599 457 578 425 562 511 511 511 511'),
     ]
 
     def test_matches_smalltalk_kinematics(self):
@@ -129,7 +131,7 @@ class URCTests(unittest.TestCase):
         robot = make_robot()
         robot.set_navigator_from('No Such Mission')
         self.assertIs(robot.navigator_class, RandomWalkNavigator)
-        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Lidar Scan'})
+        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Lidar Scan'})
 
     def test_telemetry_fits_espnow(self):
         robot = make_robot()

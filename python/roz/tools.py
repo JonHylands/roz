@@ -51,7 +51,7 @@ def main():
             robot = Roz(interface=interface)
             while True:
                 robot.sensor_manager.sensor_group.update()
-                print(robot.sensor_manager.sensor_summary())
+                print(robot.sensor_manager.sensor_summary(), flush=True)
                 time.sleep(1)
         elif args.command == 'led':
             interface.write_u8(args.servo_id, bus.AX_LED, 1)

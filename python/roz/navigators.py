@@ -285,6 +285,15 @@ class SimpleNavigator(Navigator):
             self.robot.increment_forward_speed(2)
 
 
+class StraightNavigator(SimpleNavigator):
+    """Walk straight ahead, ramping up to full speed. A bench test; not in the Smalltalk."""
+    name = 'Straight Navigator'
+
+    def enter_walking(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
+        self.robot.rotation_speed = 0
+
+
 # =============================================================================
 
 class LidarScanNavigator(Navigator):
@@ -362,5 +371,6 @@ MISSIONS = {
     'Wander': RandomWalkNavigator,
     'Quick Trip': QuickTripNavigator,
     'Simple': SimpleNavigator,
+    'Straight': StraightNavigator,
     'Lidar Scan': LidarScanNavigator,
 }

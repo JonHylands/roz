@@ -6,9 +6,11 @@ two Linux machines that share this folder through Dropbox.
 
 ## Ground rules
 
-- **The Smalltalk is authoritative.** Where the old Python (`rPiZeroCode/`, local only) and the
-  Smalltalk differ, the Smalltalk is right. That includes the Nov 2025 image-only edits in
-  `smalltalk/nov-2025-image-edits.st`. Port its behaviour as it is; flag suspected bugs rather than
+- **The Smalltalk is authoritative.** It ran the robot fine for years. Where the old Python
+  (`rPiZeroCode/`, local only) and the Smalltalk differ, the Smalltalk is right. The robot ran the
+  committed Monticello packages (`smalltalk/Roz-Jon.105.st`). The Nov 2025 edits in
+  `smalltalk/nov-2025-image-edits.st` exist only in the desktop image and never ran on the robot.
+  Their tibia formula is wrong (it puts every tibia ~150 units out), so the committed one is used. Port its behaviour as it is; flag suspected bugs rather than
   silently fixing them. Robustness-only deviations are listed in `python/README.md`.
 - Only allow-listed top-level folders are in git (see `.gitignore`). `squeak/`, `oldStuff/`,
   `Cabra/`, `MicroRaptor/`, `monticello/`, `logs/` and `rPiZeroCode/` stay local. Ignore Cabra and

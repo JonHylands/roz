@@ -1,8 +1,8 @@
 # Roz (Python)
 
 Python port of the Squeak Smalltalk Roz code: the `Roz-Jon.105` Monticello package (31 May 2024)
-plus the two uncommitted Nov 2025 edits in `Roz-64bit.image` (`Robot>>setupToRun` and
-`RozLeg>>doLegIK:`). It started from `../rPiZeroCode`, which is kept unchanged for reference.
+plus the uncommitted Nov 2025 edits in `Roz-64bit.image`: `Robot>>setupToRun` and the `acos` clamp
+in `RozLeg>>doLegIK:`. That edit's new tibia formula is *not* used; see below. It started from `../rPiZeroCode`, which is kept unchanged for reference.
 Where the two differed, the Smalltalk version was taken as correct.
 
 Needs Python 3.9+ and `pyserial`. Nothing else: the button is read over the bus now, so `RPi.GPIO`
@@ -30,7 +30,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `interface.py` | BioloidInterface, BusError (also replaces rPi bus/packet/serial_port) |
 | `robot.py` | Robot, Roz, Servo, RobotJoint, RobotHead/Tail, RozLeg, Gait, GaitGenerator, PoseTransition |
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
-| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple, LidarScan, RozIMUCalibration |
+| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration |
 | `fsm.py` | FSMState, FiniteStateMachine |
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`) |
 | `support.py` | Point3D, Metro, RingBuffer, Orientation, Motion, IKSolution, Squeak `rounded`/`bearingToPoint:` |
@@ -53,9 +53,14 @@ Tests, which include goal positions dumped from the Smalltalk image:
 - No servo interpolation. IK goal positions are sync-written every cycle.
 - Gait: lift height is 25, the step table has a different shape, and diagonal leg pairs are
   half a cycle apart.
-- IK: Smalltalk rounding, a clamped `acos`, and the Nov 2025 tibia formula.
+- IK: Smalltalk rounding, a clamped `acos`, and the committed (Roz-Jon.105) tibia formula. The
+  Nov 2025 image edit changed the tibia to `q2 - pi/2`, which put every tibia about 150 units out
+  on the real robot (seen on the stand, 14 Dec 2026). That edit never ran on the robot: every
+  package on the Pi uses the committed formula. So it was dropped.
 - New standing pose. Position comes from the dead-reckoning LocationManager (it replaces the old
   Odometer). Missions run from the URC.
+- Added: a "Straight" mission (`StraightNavigator`) that walks straight ahead, for bench tests.
+  The Smalltalk has no equivalent; "Simple" turns in place.
 - Removed: KeyedNavigator, DeadReckoningNavigator, TestNavigator, ReactionNavigator, and the
   camera/apriltag experiments (all still in `../rPiZeroCode`).
 
@@ -64,5 +69,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 These are robustness fixes only; none changes the kinematics or navigation logic.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
+- The head sensor read waits up to 30 ms, not 10 ms. Under Python on the Pi Zero about 1% of
+  head board replies arrived just after 10 ms.
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.
