@@ -373,10 +373,14 @@ class StraightNavigator(SimpleNavigator):
 # =============================================================================
 
 class LidarScanNavigator(Navigator):
-    """Stand, then shift the body back while turning the head to one side.
+    """Stand, then shift the body 75 mm forward while turning the head to one side.
 
+    The shift puts the head out ahead of the front legs, so the side sensors don't see them while
+    the head sweeps. (forward_offset -75 moves the feet back under the body: the body goes forward.)
     Unfinished in the Smalltalk version too: the scan and recover states were never
-    written, so it finishes once the body is shifted.
+    written, so it finishes once the body is shifted. The scan it was heading for is the old rPi
+    Python's TestNavigator (rPiZeroCode/roz.py): sweep the head yaw 511 +- 153 (+-45 degrees),
+    recording the front, left and right sensors, for a 270 degree scan.
     """
     name = 'Lidar Scan Navigator'
     uses_ik = False
