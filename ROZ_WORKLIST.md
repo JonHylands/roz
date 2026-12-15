@@ -80,6 +80,16 @@ Only accumulated flow X/Y is published today. Add the PMW3901 surface quality (S
 ### 6. Quick power check (no code)
 Run Roz on battery with nothing plugged into the wall input. Watch the power board heartbeat NeoPixel: blue means STAT reads "wall" on battery (confirms the suspected LTC4412 behaviour, see the hardware notes), red means it works as intended.
 **Done when:** result recorded in the hardware notes.
+**Result (2026-12-15): heartbeat stays blue on battery. Cause found: a design error in the v0.4 power board.** The LTC4412's VIN (U2 pin 1) is fed from the midpoint of R3/R4 (100K/100K from `+BATT` to GND), so it sees half the battery voltage. Measured on battery, wall unplugged:
+- the R3/R4 midpoint was 5.887 V;
+- `+BATT` minus `+POWER` was +0.675 V (Q3's body diode);
+- Q3's gate was 11.1 V, equal to its source, so Q3 was off;
+- STAT at D6 was 0.14 V (asserted).
+
+On wall: STAT 0.14 V, and `+BATT` minus `+POWER` was −0.114 V (normal).
+
+The LTC sees SENSE (11.1 V) above VIN (5.9 V), so it decides another supply is carrying the load. It holds Q3 off and asserts STAT. The battery reaches the load only through Q3's body diode: a 0.7 V loss, and about 0.7 W of heat in Q3 per amp. The netlist `power-r2.net` (Dec 2020) predates R3/R4; the PCB (Jan 2021) has them. They were probably meant as a battery-voltage sense for an ADC pin.
+**Rework:** replace R3 with 0 Ω and remove R4 (removing R4 alone leaves VIN sagging through 100K). Then re-check: heartbeat red on battery, `+BATT` minus `+POWER` about 20 mV. For battery voltage, add a divider to a Feather ADC pin (the cell-voltage registers are unused). Until the rework, keep battery runs short. No firmware change is needed.
 
 ### 6a. Heading wrap-around bugs (Python)
 Headings run 0–360, but several places treat them as plain numbers:
