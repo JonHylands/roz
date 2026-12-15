@@ -2273,7 +2273,7 @@ function startLive(url) {
   live.es.onopen = liveStatus;
   live.es.onerror = liveStatus;            // EventSource reconnects by itself
   live.es.onmessage = ev => { try { liveRecord(JSON.parse(ev.data)); } catch (e) { /* skip a bad record */ } };
-  live.timer = setInterval(liveRefresh, 500);
+  liveTick();
   document.getElementById('liveBtn').textContent = 'Stop live';
   document.getElementById('followBox').style.display = '';
   document.getElementById('empty').style.display = 'none';
@@ -2282,7 +2282,7 @@ function startLive(url) {
 
 function stopLive() {
   if (live.es) live.es.close();
-  if (live.timer) clearInterval(live.timer);
+  if (live.timer) clearTimeout(live.timer);
   live.es = null; live.timer = null;
   document.getElementById('liveBtn').textContent = 'Live';
   document.getElementById('followBox').style.display = 'none';
@@ -2314,6 +2314,18 @@ function liveRecord(r) {
     return;
   }
   if (r.k === 'end' && live.cur) live.cur.end = r;
+}
+
+// Live redraws at up to LIVE_FPS. A refresh rebuilds the whole run, so it gets slower as the run
+// grows (about 15 ms at 8,000 cycles): the next one waits at least LIVE_SPARE times as long as the
+// last took, which keeps the page responsive on long runs.
+const LIVE_FPS = 10, LIVE_SPARE = 3;
+function liveTick() {
+  const t0 = performance.now();
+  try { liveRefresh(); } finally {
+    const took = performance.now() - t0;
+    if (live.es) live.timer = setTimeout(liveTick, Math.max(1000 / LIVE_FPS, LIVE_SPARE * took));
+  }
 }
 
 function liveRefresh() {

@@ -67,8 +67,9 @@ the robot, `roz-pi-zero.local`, by default), or skip it and let the sim serve th
 
     cd python && python3 -m roz --sim --live --mission Wander    # then open http://localhost:8765/
 
-The viewer connects straight away and follows the run as it happens. It refreshes twice a second
-and keeps the newest second in view ("follow"); scrolling up stops following, and scrolling back to
+The viewer connects straight away and follows the run as it happens. It refreshes up to 10 times
+a second (`LIVE_FPS`), slowing down on long runs so a refresh never takes more than a third of the
+time (`LIVE_SPARE`), and keeps the newest second in view ("follow"); scrolling up stops following, and scrolling back to
 the bottom starts it again. Joining mid-run loads the run so far. The status line says whether the
 robot link is up. The receiver still saves every run to `logs/runs/`, so finished runs can be opened
 later as files. A page opened from `file://` can go live too: press **Live** and give the
