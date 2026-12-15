@@ -26,7 +26,7 @@ def main():
                         help='run this mission immediately, without the URC')
     parser.add_argument('--sim', action='store_true', help='use a simulated bus (no hardware)')
     parser.add_argument('--world', default='room',
-                        help='with --sim: a built-in world (room, chairs, corridor), a world JSON file, '
+                        help='with --sim: a built-in world (room, chairs, house, corridor), a world JSON file, '
                              'or "none" for the plain fake bus')
     parser.add_argument('--sim-seed', type=int, help='with --sim: random seed for the world model')
     parser.add_argument('--log-dir', default=os.getenv('ROZ_LOG_DIR', 'logs'), help='log directory')

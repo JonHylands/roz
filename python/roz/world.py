@@ -98,6 +98,43 @@ def _chair(x, y, size=420, leg=15):
     return [[x - h, y - h, leg], [x + h, y - h, leg], [x - h, y + h, leg], [x + h, y + h, leg]]
 
 
+def _table(x, y, length, width, leg=20):
+    """A table's (or desk's) four legs, centred on (x, y), length along x."""
+    hx, hy = length / 2 - 40, width / 2 - 40       # legs set 40 mm in from the edges
+    return [[x - hx, y - hy, leg], [x + hx, y - hy, leg], [x - hx, y + hy, leg], [x + hx, y + hy, leg]]
+
+
+def house_world():
+    """8 m x 6 m: a living room in the top-left corner (4.5 x 3.5 m), and an L-shaped room that wraps
+    round it, with a 900 mm doorway in each leg of the L.
+
+    - Living room: a sofa against the left wall, a coffee table (four legs), an armchair in the
+      corner, a floor lamp.
+    - The L's right leg (x 4.5-8 m): a dining table with four chairs, a kitchen counter along the
+      right wall, a plant pot.
+    - The L's bottom leg (y 3.5-6 m): a bookshelf along the bottom wall, a desk (four legs) with a
+      desk chair, a waste bin.
+    """
+    walls = _box(0, 0, 8000, 6000)
+    # The living room's right wall (x 4500), a doorway at y 1200-2100, and its bottom wall (y 3500),
+    # a doorway at x 1800-2700.
+    walls += [[4500, 0, 4500, 1200], [4500, 2100, 4500, 3500],
+              [0, 3500, 1800, 3500], [2700, 3500, 4500, 3500]]
+    walls += _box(200, 800, 1000, 2600)          # sofa
+    walls += _box(3400, 250, 4250, 1000)         # armchair
+    walls += _box(7400, 2600, 7950, 5000)        # kitchen counter
+    walls += _box(500, 5600, 2500, 5950)         # bookshelf
+    posts = _table(2150, 1550, 900, 500, leg=18)          # coffee table
+    posts += [[4100, 3150, 120]]                          # floor lamp base
+    posts += _table(6300, 1500, 1600, 900)                # dining table
+    posts += _chair(5900, 750) + _chair(6700, 750) + _chair(5900, 2250) + _chair(6700, 2250)
+    posts += [[5200, 5300, 160]]                          # plant pot
+    posts += _table(3400, 4600, 1400, 700)                # desk
+    posts += _chair(3400, 5250, size=450)                 # desk chair
+    posts += [[800, 4200, 130]]                           # waste bin
+    return {'name': 'house', 'start': [2600, 2700, 0], 'walls': walls, 'posts': posts}
+
+
 WORLDS = {
     'room': {
         'name': 'room', 'start': [900, 2400, -60],
@@ -112,6 +149,7 @@ WORLDS = {
         'posts': [[1800, 1300, 25], [2900, 1300, 25], [1800, 2100, 25], [2900, 2100, 25]]
                  + _chair(2350, 800) + _chair(2350, 2600) + _chair(1300, 1700) + _chair(3400, 1700),
     },
+    'house': house_world(),
     'corridor': {
         # 6 m straight, 1.2 m wide: for heading drift and Straight runs.
         'name': 'corridor', 'start': [500, 600, 0],

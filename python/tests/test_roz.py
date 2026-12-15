@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import math
+import random
 import tempfile
 import unittest
 from unittest import mock
@@ -20,7 +21,7 @@ from roz.robot import RobotTail, Roz, generate_step_positions
 from roz.scan import Scanner
 from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
-from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit
+from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit, load_world
 from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
 
 log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
@@ -773,6 +774,37 @@ class StuckTests(unittest.TestCase):
         # Turned left (the near end, yaw 180, is 300 mm away). After backing up Roz stands nearer one
         # wall, so the open run's middle leans towards the far wall: about 20 degrees off the axis.
         self.assertLess(abs(heading_difference(sim.yaw, 0)), 30)
+
+
+class HouseWorldTests(unittest.TestCase):
+    """The house: a living room and an L-shaped room round it, a doorway in each leg of the L."""
+
+    def test_both_doorways_are_open(self):
+        from roz.world import ray_distance
+        world = load_world('house')
+        self.assertGreater(ray_distance(world, 4000, 1650, 0), 2000)      # through the right doorway
+        self.assertGreater(ray_distance(world, 2250, 3000, 90), 1500)     # through the bottom doorway
+        self.assertLess(ray_distance(world, 4000, 2800, 0), 600)          # the wall beside it
+
+    def test_wander_leaves_the_living_room(self):
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, 'house', seed=3, step_seconds=0.02)
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        clock = [0]
+        left = False
+        random.seed(3)
+        with mock.patch('roz.fsm.millis', lambda: clock[0]):
+            for i in range(50 * 45):
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                if i % 25 == 0:
+                    self.assertIsNone(footprint_hit(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet, sim.tail_curl))
+                if sim.x > 4700 or sim.y > 3700:
+                    left = True
+                    break
+        self.assertTrue(left)
 
 
 class CornerTurnTests(unittest.TestCase):
