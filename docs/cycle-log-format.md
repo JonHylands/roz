@@ -47,6 +47,10 @@ The control loop publishes each record to a separate logger process (pinned to c
 - serves the same lines over TCP port 5555 to any client: `python3 -m roz.receiver` on a desktop
   saves them into the same file names under `logs/runs/`, and `nc roz-pi-zero.local 5555` shows them
   live. A client that connects mid-run gets the `run` header first.
+- `python3 -m roz.receiver --live` also serves the timeline viewer at `http://localhost:8765/` and
+  re-sends the stream to it as server-sent events (`/stream`, one record per `data:` line). A viewer
+  that connects mid-run gets the whole run so far. The receiver adds one record kind of its own,
+  `{"k": "link", "up": true, "at": "09:47:34"}`, when its link to the robot comes up or goes down.
 
 Records outside a mission run (events while standing or waiting) are sent to clients, but not
 written to any run file. They are still in the text log.

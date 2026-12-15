@@ -13,7 +13,7 @@ import time
 from roz import cyclelog, log
 from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator
-from roz.receiver import RunWriter
+from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
 from roz.sim import SimInterface
 from roz.support import Point, s_curve_factors, st_round
@@ -275,6 +275,74 @@ class CycleLogTests(unittest.TestCase):
         with open(os.path.join(out, '2026-12-15_09-30-12_wander.jsonl'), 'rb') as f:
             kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
+
+
+class LiveViewerTests(unittest.TestCase):
+    """The receiver's live side (--live): the hub and its web server for viewer/timeline.html."""
+
+    RUN = b'{"k":"run","start":"2026-12-15T09:30:12","ms":100,"mission":"Wander"}'
+
+    def feed(self, hub, lines):
+        for data in lines:
+            hub.publish(data, json.loads(data))
+
+    def drain(self, q):
+        out = []
+        while not q.empty():
+            out.append(json.loads(q.get_nowait())['k'])
+        return out
+
+    def test_a_late_viewer_gets_the_run_so_far(self):
+        hub = LiveHub()
+        self.feed(hub, [b'{"k":"ev","ms":90,"src":"Robot","msg":"Standing"}', self.RUN,
+                        b'{"k":"c","ms":120,"n":0}', b'{"k":"c","ms":140,"n":1}'])
+        q = hub.subscribe()
+        self.assertEqual(self.drain(q), ['link', 'run', 'c', 'c'])   # not the event from before the run
+        self.feed(hub, [b'{"k":"c","ms":160,"n":2}'])
+        self.assertEqual(self.drain(q), ['c'])
+
+    def test_a_reconnect_keeps_the_run_and_end_clears_it(self):
+        hub = LiveHub()
+        self.feed(hub, [self.RUN, b'{"k":"c","ms":120,"n":0}'])
+        self.feed(hub, [self.RUN, b'{"k":"c","ms":140,"n":1}'])   # the Pi re-sends the header on reconnect
+        self.assertEqual([json.loads(d)['k'] for d in hub.run_lines], ['run', 'c', 'c'])
+        self.feed(hub, [b'{"k":"end","ms":200,"cycles":2,"dropped":0}'])
+        self.assertEqual(hub.run_lines, [])
+        self.assertEqual(self.drain(hub.subscribe()), ['link'])
+
+    def test_a_viewer_that_falls_behind_is_dropped(self):
+        hub = LiveHub()
+        hub.MAX_QUEUE = 3
+        q = hub.subscribe()
+        self.feed(hub, [self.RUN] + [b'{"k":"c","ms":%d,"n":%d}' % (120 + i, i) for i in range(5)])
+        self.assertEqual(hub.viewers, [])
+        self.assertIsNone(q.get_nowait())   # its stream ends; the browser reconnects
+
+    def test_web_server_serves_the_viewer_and_the_stream(self):
+        import urllib.request
+        hub = LiveHub()
+        self.feed(hub, [self.RUN, b'{"k":"c","ms":120,"n":0}'])
+        page = tempfile.NamedTemporaryFile('wb', suffix='.html', delete=False)
+        page.write(b'<!DOCTYPE html><title>viewer</title>')
+        page.close()
+        server = serve_live(hub, '127.0.0.1', 0, viewer_path=page.name)
+        port = server.server_address[1]
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:{}/'.format(port), timeout=5) as r:
+                self.assertIn(b'<title>viewer</title>', r.read())
+            with urllib.request.urlopen('http://127.0.0.1:{}/stream'.format(port), timeout=5) as r:
+                self.assertEqual(r.headers['Content-Type'], 'text/event-stream')
+                self.assertEqual(r.headers['Access-Control-Allow-Origin'], '*')
+                kinds = []
+                while len(kinds) < 3:
+                    line = r.readline().strip()
+                    if line.startswith(b'data: '):
+                        kinds.append(json.loads(line[6:])['k'])
+                self.assertEqual(kinds, ['link', 'run', 'c'])
+        finally:
+            server.shutdown()
+            server.server_close()
+            os.unlink(page.name)
 
 
 class MissionEndTests(unittest.TestCase):

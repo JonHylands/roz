@@ -31,7 +31,8 @@ every text log entry as an event. The format is `../docs/cycle-log-format.md`.
   serves the live stream on TCP port 5555 (`--log-port`; `--no-cycle-log` turns it off).
 - On a desktop or laptop, `python3 -m roz.receiver` connects to `roz-pi-zero.local:5555`,
   reconnects whenever the Pi comes back, and saves each run under `logs/runs/` (`--host`, `--dir`).
-  `nc roz-pi-zero.local 5555` shows the raw stream.
+  `nc roz-pi-zero.local 5555` shows the raw stream. With `--live` it also serves the timeline
+  viewer at `http://localhost:8765/`, which follows the run as it happens (see `viewer/README.md`).
 - Cores (Pi Zero 2 W): logger on 0 (with Linux, WiFi and SSH), control loop on 1. Cores 2 and 3
   are kept for perception and planning, which can subscribe to the same records
   (`cyclelog.Publisher`).

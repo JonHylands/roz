@@ -79,6 +79,9 @@
   <button id="collapse" title="Collapse every expanded second">Collapse all</button>
   <button id="summaryBtn" title="This run's figures">Summary</button>
   <button id="compareBtn" title="Every loaded run's figures side by side, to copy as a baseline">Compare runs</button>
+  <button id="liveBtn" title="Follow a run as it happens, from python3 -m roz.receiver --live">Live</button>
+  <label id="followBox" style="display:none" title="Keep the newest second in view (scrolling up turns this off)"><input type="checkbox" id="follow" checked> follow</label>
+  <span id="liveStatus" class="mono" style="color:var(--muted)"></span>
   <span id="status" style="color:var(--muted)"></span>
 </header>
 <div id="summary"></div>
@@ -544,7 +547,7 @@ function runFigures(r) {
     let skipped = 0;
     for (let i = 1; i < c.length; i++) if (c[i].n != null && c[i - 1].n != null && c[i].n - c[i - 1].n > 1) skipped += c[i].n - c[i - 1].n - 1;
     add('cycles skipped (n gaps)', skipped);
-    add('records dropped', r.end ? r.end.dropped : 'no end record');
+    add('records dropped', r.end ? r.end.dropped : r.src && r.src === live.cur && live.es ? 'running' : 'no end record');
     const dts = [];
     for (let i = 1; i < c.length; i++) dts.push(c[i].ms - c[i - 1].ms);
     let maxDt = 0, maxDtI = -1;
@@ -596,10 +599,7 @@ function runFigures(r) {
 const loaded = { cycleRuns: [], textRuns: [], files: [] };
 let runs = [];
 
-function buildRunList() {
-  const list = [];
-  const used = new Set();
-  for (const cr of loaded.cycleRuns) {
+function cycleRunObject(cr, used) {
     const cyc = cr.cycles;
     const h = cr.header;
     const startMs = h ? h.ms : (cyc[0] ? cyc[0].ms : (cr.events[0] || {}).ms);
@@ -627,9 +627,17 @@ function buildRunList() {
         events.push(Object.assign({}, e));
       }
     }
-    const title = (h ? (h.mission || h.navigator) : 'run') + ' · ' + (h && h.start ? h.start.replace('T', ' ') : cr.file);
-    list.push(new Run({ title, kind: 'cycle', header: h, cycles: cyc, events, end: cr.end, wallOffset, files, pseudo: null }));
-  }
+    const title = (cr.live && !cr.end ? '● LIVE ' : '') + (h ? (h.mission || h.navigator) : 'run') + ' · ' +
+                  (h && h.start ? h.start.replace('T', ' ') : cr.file);
+    const r = new Run({ title, kind: 'cycle', header: h, cycles: cyc.slice(), events, end: cr.end, wallOffset, files, pseudo: null });
+    r.src = cr;
+    return r;
+}
+
+function buildRunList() {
+  const list = [];
+  const used = new Set();
+  for (const cr of loaded.cycleRuns) list.push(cycleRunObject(cr, used));
   for (const tr of loaded.textRuns) {
     if (!tr.events.length && !tr.pseudo.length) continue;
     const missions = [...new Set(tr.events.map(e => (/^Starting mission: (.+)$/.exec(e.msg) || [])[1]).filter(Boolean))];
@@ -644,6 +652,19 @@ function buildRunList() {
   // restart at the same time on every boot, so their wall times don't sort).
   const cyc = list.filter(r => r.kind === 'cycle').sort((a, b) => (a.wall(a.t0) || 0) - (b.wall(b.t0) || 0));
   return cyc.concat(list.filter(r => r.kind !== 'cycle'));
+}
+
+function runLabel(r) { return r.title + ' · ' + fmtDur(r.t1 - r.t0) + (r.kind === 'cycle' ? ' · ' + r.cycles.length + ' cycles' : ''); }
+function fillRunMenu() {
+  const sel = document.getElementById('runSelect');
+  sel.innerHTML = '';
+  runs.forEach((r, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = runLabel(r);
+    sel.appendChild(o);
+  });
+  if (run && runs.includes(run)) sel.value = runs.indexOf(run);
 }
 
 async function loadFiles(fileList) {
@@ -663,22 +684,14 @@ async function loadFiles(fileList) {
     loaded.files.push(f.name);
   }
   runs = buildRunList();
-  const sel = document.getElementById('runSelect');
-  sel.innerHTML = '';
-  runs.forEach((r, i) => {
-    const o = document.createElement('option');
-    o.value = i;
-    const dur = fmtDur(r.t1 - r.t0);
-    o.textContent = r.title + ' · ' + dur + (r.kind === 'cycle' ? ' · ' + r.cycles.length + ' cycles' : '');
-    sel.appendChild(o);
-  });
+  fillRunMenu();
   document.getElementById('status').textContent = notes.join('; ');
   // Show the newest cycle-log run if there is one, else the first text run with a mission.
   let pick = runs.findIndex(r => r.kind === 'cycle' && r.files.some(f => fileList[0] && f === fileList[0].name));
   if (pick < 0) pick = runs.findIndex(r => r.kind === 'cycle');
   if (pick < 0) pick = runs.findIndex(r => r.missionSpans.length);
   if (pick < 0) pick = 0;
-  if (runs.length) { sel.value = pick; selectRun(runs[pick]); }
+  if (runs.length) { document.getElementById('runSelect').value = pick; selectRun(runs[pick]); }
 }
 
 // =============================================================================
@@ -1180,7 +1193,11 @@ function isSelected(r) {
 let hoverRow = -1;
 const tip = document.getElementById('tip');
 
-scroller.addEventListener('scroll', requestDraw);
+scroller.addEventListener('scroll', () => {
+  requestDraw();
+  // Live: scrolling up stops following; scrolling back to the bottom starts it again.
+  if (live.es) document.getElementById('follow').checked = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 60;
+});
 // Resize the canvases whenever the timeline area changes size (window resize, maximise,
 // the header wrapping), not only on window resize.
 new ResizeObserver(() => { if (run) layout(); }).observe(viewport);
@@ -1423,6 +1440,7 @@ function showSummary() {
   if (r.kind === 'cycle') {
     parts.push(r.cycles.length + ' cycles');
     if (r.end) parts.push('ended cleanly, ' + r.end.dropped + ' dropped');
+    else if (r.src && r.src === live.cur && live.es) parts.push('<span style="color:#2e7d4f">running</span>');
     else parts.push('<span style="color:#c03636">no end record (crash or still running)</span>');
   } else if (r.cycles.length) parts.push(r.cycles.length + ' per-cycle text lines');
   parts.push(r.events.length + ' events');
@@ -1565,7 +1583,137 @@ document.getElementById('detail').addEventListener('click', ev => {
   else if (t.dataset.ev != null) selectEvent(Number(t.dataset.ev));
 });
 
+// =============================================================================
+//   Live: follow a run as it happens (python3 -m roz.receiver --live)
+// =============================================================================
+
+const live = { es: null, url: null, cur: null, link: null, dirty: false, count: 0, rateT: 0, rateN: 0, rate: 0,
+               lastOutside: '', timer: null };
+
+function liveStatus() {
+  const el = document.getElementById('liveStatus');
+  if (!live.es) { el.textContent = ''; return; }
+  const open = live.es.readyState === 1;
+  let t = open ? '● live' : '○ connecting to ' + live.url;
+  if (open) {
+    t += live.link === false ? ' · robot link down' : live.link ? ' · robot connected' : '';
+    if (live.cur && !live.cur.end) t += ' · ' + live.cur.cycles.length + ' cycles · ' + live.rate + '/s';
+    else if (live.cur && live.cur.end) t += ' · run ended, waiting for the next';
+    else t += ' · waiting for a run';
+    if (live.lastOutside) t += ' · ' + live.lastOutside;
+  }
+  el.textContent = t;
+  el.style.color = open ? (live.link === false ? '#c03636' : '#2e7d4f') : '#9aa0a6';
+}
+
+function startLive(url) {
+  stopLive();
+  live.url = url.replace(/\/+$/, '');
+  localStorage.setItem('roz.liveUrl', live.url);
+  live.es = new EventSource(live.url + '/stream');
+  live.es.onopen = liveStatus;
+  live.es.onerror = liveStatus;            // EventSource reconnects by itself
+  live.es.onmessage = ev => { try { liveRecord(JSON.parse(ev.data)); } catch (e) { /* skip a bad record */ } };
+  live.timer = setInterval(liveRefresh, 500);
+  document.getElementById('liveBtn').textContent = 'Stop live';
+  document.getElementById('followBox').style.display = '';
+  document.getElementById('empty').style.display = 'none';
+  liveStatus();
+}
+
+function stopLive() {
+  if (live.es) live.es.close();
+  if (live.timer) clearInterval(live.timer);
+  live.es = null; live.timer = null;
+  document.getElementById('liveBtn').textContent = 'Live';
+  document.getElementById('followBox').style.display = 'none';
+  liveStatus();
+}
+
+function liveRecord(r) {
+  live.dirty = true;
+  if (r.k === 'link') { live.link = r.up; return; }
+  if (r.k === 'run') {
+    const same = live.cur && live.cur.header && live.cur.header.start === r.start && live.cur.header.ms === r.ms;
+    if (same) {   // the receiver re-sent the whole run (we reconnected): start it again
+      live.cur.cycles = []; live.cur.events = []; live.cur.end = null;
+    } else {
+      live.cur = { file: 'live stream', header: r, cycles: [], events: [], end: null, live: true };
+      loaded.cycleRuns.push(live.cur);
+      live.newRun = true;
+    }
+    live.lastOutside = '';
+    return;
+  }
+  if (r.k === 'c') {
+    if (live.cur && !live.cur.end) { live.cur.cycles.push(r); live.rateN++; }
+    return;
+  }
+  if (r.k === 'ev') {
+    if (live.cur && !live.cur.end) live.cur.events.push(makeEvent(r.ms, r.src || '', r.msg || '', 'live stream'));
+    else live.lastOutside = (r.src ? r.src + ': ' : '') + r.msg;
+    return;
+  }
+  if (r.k === 'end' && live.cur) live.cur.end = r;
+}
+
+function liveRefresh() {
+  const now = performance.now();
+  if (now - live.rateT >= 2000) { live.rate = Math.round(live.rateN * 1000 / Math.max(1, now - live.rateT)); live.rateN = 0; live.rateT = now; }
+  liveStatus();
+  if (!live.dirty || !live.cur) return;
+  live.dirty = false;
+  const idx = runs.findIndex(r => r.src === live.cur);
+  const fresh = cycleRunObject(live.cur, new Set());
+  const watching = run && run.src === live.cur;
+  if (idx >= 0) runs[idx] = fresh; else runs.unshift(fresh);
+  if (live.newRun || idx < 0) {
+    live.newRun = false;
+    // a new run: switch to it if following, or if nothing (or an older live run) is open
+    if (document.getElementById('follow').checked || !run || (run.src && run.src.live)) {
+      fillRunMenu();
+      document.getElementById('runSelect').value = runs.indexOf(fresh);
+      selectRun(fresh);
+      followBottom();
+      return;
+    }
+    fillRunMenu();
+    return;
+  }
+  const opt = document.getElementById('runSelect').options[runs.indexOf(fresh)];
+  if (opt) opt.textContent = runLabel(fresh);
+  if (!watching) return;
+  // Swap the open run for the fresh one, keeping expansions, selection and scroll.
+  const keepTop = scroller.scrollTop;
+  run = fresh;
+  ensureAnalysis(run);
+  buildCycleEvents();
+  lanes = makeLanes(run);
+  if (selected && selected.t === 'e') selected = { t: 's', s: selected.s };
+  buildRows();
+  layout();
+  showSummary();
+  if (!selected) showDetail();
+  if (document.getElementById('follow').checked) followBottom();
+  else scroller.scrollTop = keepTop;
+}
+
+function followBottom() {
+  scroller.scrollTop = scroller.scrollHeight;
+  requestDraw();
+}
+
+document.getElementById('liveBtn').addEventListener('click', () => {
+  if (live.es) { stopLive(); return; }
+  const served = location.protocol.startsWith('http');
+  const def = served ? location.origin : (localStorage.getItem('roz.liveUrl') || 'http://localhost:8765');
+  const url = served ? def : prompt('Live stream from (python3 -m roz.receiver --live):', def);
+  if (url) startLive(url);
+});
+
 showDetail();
+// Served by the receiver (http://localhost:8765/): go live straight away.
+if (location.protocol.startsWith('http') && !/[?&]nolive\b/.test(location.search)) startLive(location.origin);
 </script>
 </body>
 </html>

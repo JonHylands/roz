@@ -29,6 +29,19 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
   lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
 
+**Live.** Run the receiver with `--live` and open the page it serves:
+
+    cd python && python3 -m roz.receiver --live      # then open http://localhost:8765/
+
+The viewer connects straight away and follows the run as it happens. It refreshes twice a second
+and keeps the newest second in view ("follow"); scrolling up stops following, and scrolling back to
+the bottom starts it again. Joining mid-run loads the run so far. The status line says whether the
+robot link is up. The receiver still saves every run to `logs/runs/`, so finished runs can be opened
+later as files. A page opened from `file://` can go live too: press **Live** and give the
+receiver's address. To watch from the other desktop, start the receiver with `--live-host 0.0.0.0`.
+Without the robot, `python3 -m roz --sim --mission Wander --seconds 60` feeds the same stream from
+the fake bus (run the receiver with `--host localhost`).
+
 Sample data: `python3 viewer/make_sample_log.py` (`--seconds`, `--seed`, `--out`) writes a Random
 Walk run. The committed one, `viewer/samples/`, is 60 s with its phantom-obstacle turn at 09:30:40
 (search `Avoiding front`, second hit).
