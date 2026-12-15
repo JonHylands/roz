@@ -133,6 +133,13 @@ at the end), with Jon's agreement.
   2026-12-15 (old scale) show dead reckoning at 0.80-0.82 of the gait's distance. Quick Trip
   still aims for 4.63 m by default, but now 4.63 m of gait distance, where it used to walk about
   5.8 m of gait distance (less with slip); `--trip-mm` sets the length.
+- Wander's front-obstacle turn direction: the Smalltalk turned away from a side under the side
+  threshold, else at random. In a corner with the side wall just over the threshold, it could
+  turn left, re-trigger, then turn right into the corner and go 200 degrees round (sim run
+  2026-12-15 14:12:24). Now it turns the same way as the last turn if the front re-triggers
+  within 3 s of it ending, and otherwise, with neither side under the threshold, toward the side
+  with at least 150 mm more room (side plus 45-degree readings, capped at 1300). Random only when
+  the room is about even. Each turn logs why (`Front obstacle: turning left, more room ...`).
 - Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place
   and turning in place that doesn't turn (`stuck.py`) and, when stuck, scan 270 degrees with the
   head (`scan.py`), back up or sidestep (each watched by the flow), turn to the widest gap the body

@@ -149,7 +149,7 @@ The escape:
 2. Get free (Jon's case: a chair leg between the front and rear legs, where backing up far catches the front leg):
    - A post near one flank: sidestep away from it with the IK (`side_speed`).
    - Otherwise back up.
-   - The flow watches the move: if it's blocked, rescan and sidestep. A blocked sidestep tries the other side, since a post beside the rear legs is behind the scan's reach, so the side is often a guess.
+   - The flow watches the move: if a back-up is blocked, rescan and sidestep. It tries each of the three moves (back up, sidestep left, sidestep right) before giving up. A post beside the rear legs is behind the scan's reach, so the side is often a guess. A post under the neck, between the front legs, blocks both sidesteps, and only backing up gets out.
 3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. If nothing was in front, it avoids straight on (what stopped Roz is beside or under it). The old code's suspected bugs are fixed and listed in `scan.py`'s docstring. The turn is watched as well: blocked, it goes round the other way; blocked both ways, it hands back, so the next detection comes in at a higher level.
 4. Hand back. Quick Trip walks 300 mm first.
 
@@ -160,6 +160,7 @@ In the sim, Roz is now a footprint, not a circle. The body, the head (its front 
 In the sim kitchen (`--world chairs`), with the footprint:
 - **Without detection:** four 5-minute Wanders were pinned for 225–296 s each (legs, tail and head on chair legs) and walked 1–18 m.
 - **With detection and the escape:** each walked 44–57 m, the longest block was 7.3 s, and 37 of 38 blocks over 3 s were caught, 1.3–3.0 s in. There were no false alarms.
+- **Adding the corner-turn fix** (Wander turns toward the side with more room, and keeps the last direction for 3 s) **and trying every move before giving up:** each walked 63–76 m, with 1–6 blocks over 3 s per run instead of 7–13. The longest block was 10.3 s, and there were no false alarms. 9 of the 11 blocks over 3 s were caught; the other 2 happened during an escape, where the escape's own watch handles them.
 - **The test trap** (a post beside the rear right leg): pinned without detection; with it, back up (front leg catches), sidestep right (blocked), sidestep left, and away, in 3 episodes and about a minute.
 - With the earlier circle body, the same runs gave: pins 4.4 s at most, all 14 caught, no false alarms in the room, corridor, flow scales 0.3 and 4, 4× flow noise and 40% slip; ranges alone caught 7 of 12, flow alone 13 of 14.
 

@@ -319,7 +319,7 @@ class Escape:
         self.target_heading = None
         self.scans = 0
         self.move = None           # 'back up' or 'sidestep left' / 'sidestep right'
-        self.tried_other_side = False
+        self.tried = set()         # the moves tried so far
         self._blocked_at = 0
         self.turn_check = None     # (ms, heading) the turn's progress was last checked at
         self.turn_reversed = False
@@ -374,27 +374,40 @@ class Escape:
         self.target_heading = (scanner.start_heading + angle) % 360
         flanks = scanner.flanks()
         near = {side: d for side, d in flanks.items() if d < scanner.FLANK_NEAR}
-        if self.move == 'back up':
-            # The back-up was blocked too: caught both ways. Step to the side with more room.
-            side = 'right' if flanks['right'] >= flanks['left'] else 'left'
-            self.move = 'sidestep ' + side
+        if self.scans > 1:
+            # A move was blocked, so this is a rescan: the untried move with the most room.
+            self.move = self._next_move(flanks)
         elif len(near) == 1:
             side = 'right' if 'left' in near else 'left'          # away from the post
             self.move = 'sidestep ' + side
         else:
             self.move = 'back up'
         log('Escape: scanned {}; flanks L {} R {} mm; {}, then turn {:+d} ({}) to heading {}'.format(
-            scanner.summary(), flanks['left'], flanks['right'], self.move, angle, why, self.target_heading), 'Stuck')
-        self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
+            scanner.summary(), flanks['left'], flanks['right'], self.move or 'every move tried', angle, why, self.target_heading), 'Stuck')
+        if self.move is None:            # every move tried and blocked: just the turn is left
+            self.state_machine.transition_to(self.turn_state)
+        else:
+            self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
 
     # -- the watched move -----------------------------------------------------------
 
+    def _next_move(self, flanks):
+        """The next move not yet tried, or None: a sidestep to the side with more room first (or the
+        other sidestep), else backing up."""
+        wider = 'right' if flanks.get('right', 0) >= flanks.get('left', 0) else 'left'
+        order = ['sidestep ' + wider, 'sidestep ' + ('left' if wider == 'right' else 'right'), 'back up']
+        if self.move and self.move.startswith('sidestep'):
+            order = ['sidestep ' + ('left' if self.move.endswith('right') else 'right'), 'back up']
+        return next((m for m in order if m not in self.tried), None)
+
     def enter_back_up(self):
+        self.tried.add('back up')
         self._start_move()
         self.robot.forward_speed = -self.BACKUP_SPEED
         self.limit = min(self.MAX_BACKUP_MM, self.BACKUP_MM * (1 + self.level))
 
     def enter_sidestep(self):
+        self.tried.add(self.move)
         self._start_move()
         self.robot.motion.side_speed = self.SIDESTEP_SPEED if self.move.endswith('right') else -self.SIDESTEP_SPEED
         self.limit = min(self.MAX_SIDESTEP_MM, self.SIDESTEP_MM * (1 + self.level))
@@ -413,14 +426,19 @@ class Escape:
             if self.move == 'back up' and self.scans < self.MAX_SCANS:
                 self.state_machine.transition_to(self.scan_state)     # caught both ways: look again
                 return
-            if self.move.startswith('sidestep') and not self.tried_other_side:
-                # A post beside the rear legs is behind the scan's reach, so the side was a guess
-                # (or the flank reading was wrong): try the other side.
-                self.tried_other_side = True
-                self.move = 'sidestep right' if self.move.endswith('left') else 'sidestep left'
+            # Try each of the three moves before giving up. A post beside the rear legs is behind
+            # the scan's reach, so a sidestep's side is often a guess; a post under the neck,
+            # between the front legs, blocks both sidesteps and only backing up gets out.
+            following = self._next_move(self.scanner.flanks() if self.scanner else {'left': 0, 'right': 0})
+            if following is not None:
+                same_state = following.startswith('sidestep') and self.move.startswith('sidestep')
+                self.move = following
                 log('Escape: trying {} instead'.format(self.move), 'Stuck')
-                self.enter_sidestep()            # the same state, so the machine won't re-enter it
-                self.limit += self._blocked_at   # back across where it started, then the full step
+                if same_state:
+                    self.enter_sidestep()            # the same state, so the machine won't re-enter it
+                    self.limit += self._blocked_at   # back across where it started, then the full step
+                else:
+                    self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
                 return
             done = True
         if done:

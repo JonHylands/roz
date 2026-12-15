@@ -759,6 +759,35 @@ class StuckTests(unittest.TestCase):
         self.assertLess(abs(heading_difference(sim.yaw, 0)), 30)
 
 
+class CornerTurnTests(unittest.TestCase):
+    """The sim run of 2026-12-15 14:12:24: walking into a corner with the wall 300 mm to the right
+    (just over the side threshold), Wander turned left, re-triggered, then turned right into the
+    corner and went 200 degrees round. It should turn left, toward the room, every time."""
+
+    def test_turns_toward_the_open_side_in_a_corner(self):
+        world = {'name': 'corner', 'walls': [[0, 0, 4500, 0], [4500, 0, 4500, 3600], [4500, 3600, 0, 3600],
+                                             [0, 3600, 0, 0]],
+                 'posts': [], 'start': [3700, 3306, 0]}       # heading for the right-hand wall, the top wall 294 mm to the right
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, world, seed=1, step_seconds=0.02)
+        robot.interface.sim.p.stumbles_per_minute = 0
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        clock = [0]
+        turns = []
+        record = lambda m, c=None: turns.append(m) if m.startswith('Front obstacle') else None
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('roz.navigators.log', record), \
+                mock.patch('random.random', lambda: 0.9):          # a coin toss would say right
+            for _ in range(400):
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+        self.assertTrue(turns)
+        self.assertTrue(all('turning left' in t for t in turns), turns)
+        self.assertIn('more room', turns[0])
+        self.assertTrue(180 < sim.yaw % 360 < 330, sim.yaw)   # turned left, away from both walls, not round
+
+
 class LegTrapTests(unittest.TestCase):
     """Jon's case: a chair leg beside the body, between the front and rear legs. Walking on, the rear
     leg hits it; backing up far, the front leg would. The escape should sidestep away from it."""

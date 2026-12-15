@@ -1,5 +1,8 @@
 """Navigators decide what the robot does each cycle, using a state machine."""
 
+import random
+
+from . import fsm
 from .fsm import FiniteStateMachine, State
 from .log import log
 from .stuck import StuckWatch
@@ -98,6 +101,8 @@ class RandomWalkNavigator(Navigator):
         super().__init__(robot)
         self.handling_side_obstacle = False
         self.side_obstacle = None  # 'side-left' or 'side-right' while veering (cycle log only)
+        self.turn = None           # 'left' or 'right': the front-obstacle turn under way
+        self.last_turn = None      # (direction, ms) of the last front-obstacle turn
         self.waiting_for_button_state = State('Waiting for button', 'WaitButton',
                                               enter=robot.stop, update=self.handle_waiting_for_button)
         self.waiting_for_no_button_state = State('Waiting for no button', 'WaitNoButton',
@@ -105,7 +110,8 @@ class RandomWalkNavigator(Navigator):
         self.walking_state = State('Walking', 'Walking', enter=self.enter_walking, update=self.handle_walking)
         self.obstacle_avoidance_state = State('Obstacle Avoidance', 'Obstacle',
                                               enter=self.enter_obstacle_avoidance,
-                                              update=self.handle_obstacle_avoidance)
+                                              update=self.handle_obstacle_avoidance,
+                                              exit=self.exit_obstacle_avoidance)
         self.shutdown_state = State('Shutdown', 'Shutdown', enter=self.enter_shutdown)
         self.state_machine = FiniteStateMachine(self.walking_state, 'navigation')
 
@@ -190,17 +196,44 @@ class RandomWalkNavigator(Navigator):
             log('Done avoiding side obstacle', 'Navigator')
             self.handling_side_obstacle = False
 
+    # The front-obstacle turn's direction. The Smalltalk turned away from a side under the side
+    # threshold, else at random; in a corner with the side wall just over the threshold that could
+    # turn left, re-trigger, and then turn right into the corner (sim run 2026-12-15 14:12:24).
+    # Now: the same way again if the front re-triggers within SAME_TURN_MS of the last turn's end;
+    # else away from a side under the threshold; else toward the side with clearly more room
+    # (side plus 45-degree sensor, capped); random only if the room is about even.
+    SAME_TURN_MS = 3000
+    ROOM_MARGIN = 150        # mm more room one side needs, over its two sensors, to be chosen
+    ROOM_CAP = 1300          # readings past this (or none) count as this
+
     def enter_obstacle_avoidance(self):
         robot = self.robot
         robot.stop()
-        if robot.obstacle_left() and robot.obstacle_right():
-            robot.rotate_avoid_obstacle_random()
-        elif robot.obstacle_left():
-            robot.rotate_avoid_obstacle_right()
-        elif robot.obstacle_right():
+        now = fsm.millis()
+        cap = lambda r: min(r, self.ROOM_CAP)
+        left = cap(robot.left_range) + cap(robot.front_left_range)
+        right = cap(robot.right_range) + cap(robot.front_right_range)
+        if self.last_turn is not None and now - self.last_turn[1] <= self.SAME_TURN_MS:
+            turn, why = self.last_turn[0], 'same way as the last turn, {:.1f} s ago'.format((now - self.last_turn[1]) / 1000)
+        elif robot.obstacle_left() and not robot.obstacle_right():
+            turn, why = 'right', 'obstacle left'
+        elif robot.obstacle_right() and not robot.obstacle_left():
+            turn, why = 'left', 'obstacle right'
+        elif abs(left - right) >= self.ROOM_MARGIN:
+            turn, why = ('left' if left > right else 'right'), 'more room (left {:.0f}, right {:.0f})'.format(left, right)
+        else:
+            turn = 'left' if random.random() < 0.5 else 'right'
+            why = 'random (left {:.0f}, right {:.0f})'.format(left, right)
+        log('Front obstacle: turning {}, {}'.format(turn, why), 'Navigator')
+        if turn == 'left':
             robot.rotate_avoid_obstacle_left()
         else:
-            robot.rotate_avoid_obstacle_random()
+            robot.rotate_avoid_obstacle_right()
+        self.turn = turn
+        self.last_turn = (turn, now)
+
+    def exit_obstacle_avoidance(self):
+        self.last_turn = (self.turn, fsm.millis())     # counted from when the turn ended
 
     def handle_obstacle_avoidance(self):
         robot = self.robot
