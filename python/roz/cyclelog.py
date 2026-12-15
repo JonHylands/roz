@@ -142,6 +142,14 @@ class CycleLog:
         if gait is not None:
             record['gait'] = {'name': gait.name, 'step_count': gait.step_count,
                               'lift_height': gait.lift_height}
+        head = getattr(robot, 'head', None)
+        if head is not None:
+            # Head yaw in degrees from the heading (positive = right) is sign x (goal - centre) x
+            # degrees_per_unit, with goal = goal[servo]: the scan (task 8) turns the range cones with it.
+            yaw_servo = head.joint_named('Head Yaw').servo
+            record['head_yaw'] = {'servo': [s.id for s in robot.servos].index(yaw_servo.id),
+                                  'centre': head.YAW_CENTRE, 'degrees_per_unit': head.YAW_DEGREES_PER_UNIT,
+                                  'sign': head.YAW_SIGN}
         sim_header = getattr(robot.interface, 'log_header', None)   # the simulated world, if any
         if sim_header is not None:
             record['sim'] = sim_header()

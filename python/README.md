@@ -61,6 +61,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `cyclelog.py` | (new) cycle log records, publisher, logger process |
 | `receiver.py` | (new) desktop side of the cycle log stream (and the live viewer with `--live`) |
 | `stuck.py` | (new) stuck detection from the IMU, front range and optical flow, and the escape (task 8) |
+| `scan.py` | (new) the 270 degree head-sweep range scan the escape uses, from the old rPi Python's LIDAR scan |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
 
 ## Run flow
@@ -133,6 +134,7 @@ at the end), with Jon's agreement.
   still aims for 4.63 m by default, but now 4.63 m of gait distance, where it used to walk about
   5.8 m of gait distance (less with slip); `--trip-mm` sets the length.
 - Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place
-  (`stuck.py`) and, when stuck, back up, look, turn to the most open side and hand back (Quick
-  Trip walks a 300 mm detour first). States show as `Stuck: ...` in the cycle log and the
+  (`stuck.py`) and, when stuck, back up, scan 270 degrees with the head (`scan.py`), turn to the
+  widest gap the body fits through and hand back (Quick Trip walks a 300 mm detour first). The
+  head yaw follows `RobotHead.yaw_position`, which only the scan moves; it stays at 511 otherwise. States show as `Stuck: ...` in the cycle log and the
   telemetry, with decision `stuck`. `--no-stuck` turns it off.

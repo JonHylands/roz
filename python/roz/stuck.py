@@ -19,25 +19,27 @@ optical flow together):
   reading is the longest one in its gait cycle, because the nose dips every cycle and the floor
   shows up for part of it at a distance that doesn't change as Roz walks (task 3).
 - The optical flow votes. It uses the net flow over whole gait cycles, so the head bob cancels,
-  and the length of the (x, y) vector, so the sensor's axes and signs don't matter. Its scale
-  (counts per mm) is learned while the range shows Roz walking freely, or fixed by
-  FLOW_MM_PER_COUNT once task 7 has measured it. Before it is known, flow can still vote stuck
+  and the length of the (x, y) vector, so the sensor's axes and signs don't matter. Its scale is
+  learned as counts per mm of the gait's travel while the range shows Roz moving, so walking as
+  usual reads 1 whatever the floor's slip, and walking in place reads 0. (Or set
+  FLOW_MM_PER_COUNT once task 7 has measured the real scale; then it reads real / gait distance.) Before it is known, flow can still vote stuck
   when the net flow is close to zero. Flow is the only vote in open space. SQUAL (task 5) should
   gate it too, once the head publishes it.
 
 Stuck needs a stuck vote and no moving vote.
 
 The escape: stop, back up a step or two (blind: the rear look is still an experiment to do on the
-stand), stand still and look with the five sensors, turn towards the most open direction other
-than straight ahead, optionally walk a short detour, and hand back. Stuck again near the same
-place, it backs up further, turns further, and walks a longer detour.
+stand), stand still and scan 270 degrees with the head (`scan.py`, from the old rPi Python's
+LIDAR scan), turn to the middle of the widest gap the body fits through, optionally walk a short
+detour, and hand back. Stuck again near the same place, it backs up further, won't head within
+45 degrees of straight on, and walks a longer detour.
 """
 
 import math
-import random
 
 from .fsm import FiniteStateMachine, State
 from .log import log
+from .scan import Scanner
 from .support import heading_difference
 
 
@@ -52,19 +54,20 @@ class StuckDetector:
     FLOW_STILL_COUNTS = 15   # before the flow scale is known: net counts over the window this small mean still,
     FLOW_MOVING_COUNTS = 100  # and this many mean moving (guesses: a PMW3901 ~95 mm up gives a few counts per mm)
     FLOW_MM_PER_COUNT = None  # set from task 7 to fix the flow scale; None learns it while walking
-    LEARN_PROGRESS = (0.4, 1.5)   # range progress in this band: walking (slip allowed), so learn the flow scale
     LEARN_MIN = 3            # samples before the learned scale is used (their median)
+    RANGE_ONLY_RUNS = 3      # judgements in a row (a gait cycle apart) the range alone must say stuck
 
     def __init__(self, robot):
         self.robot = robot
         self.cycles = []       # finished gait cycles
-        self.flow_samples = []   # learned: net flow counts per mm walked, from recent windows
+        self.flow_samples = []   # learned: net flow counts per mm of gait travel, from recent windows
         self.reset()
 
     def reset(self):
         self.cycles.clear()
         self._start_bin()
         self.evidence = None   # the last judgement, for the log
+        self.range_only_run = 0
 
     def _start_bin(self):
         self.bin = None
@@ -144,9 +147,8 @@ class StuckDetector:
             if scale:
                 ev['flow'] = round(counts / scale / travel, 2)
         rng, flow = ev['range'], ev['flow']
-        if counts is not None and rng is not None and self.LEARN_PROGRESS[0] <= rng <= self.LEARN_PROGRESS[1] \
-                and not self.FLOW_MM_PER_COUNT:
-            self._learn_flow(counts / (rng * travel))
+        if counts is not None and rng is not None and rng > self.MOVING_PROGRESS and not self.FLOW_MM_PER_COUNT:
+            self._learn_flow(counts / travel)     # the range says Roz is moving: this is usual walking
         votes = []      # (source, vote); an undecided source doesn't vote
         # (A front reading that grows while walking forward isn't stuck: something slid out of the cone.)
         if rng is not None and abs(rng) < self.STUCK_PROGRESS:
@@ -163,11 +165,17 @@ class StuckDetector:
             elif counts >= self.FLOW_MOVING_COUNTS:
                 votes.append(('flow', 'moving'))
         ev['votes'] = ['{} {}'.format(*v) for v in votes]
-        votes = [v for _, v in votes]
-        return 'stuck' in votes and 'moving' not in votes
+        stuck = any(v == 'stuck' for _, v in votes) and not any(v == 'moving' for _, v in votes)
+        # The range alone (no flow vote, e.g. flow out of service) is easier to fool, by something sliding
+        # along the edge of the cone: it must say stuck for RANGE_ONLY_RUNS judgements in a row.
+        range_only = stuck and not any(src == 'flow' for src, _ in votes)
+        self.range_only_run = self.range_only_run + 1 if range_only else 0
+        if range_only and self.range_only_run < self.RANGE_ONLY_RUNS:
+            return False
+        return stuck
 
     def _learn_flow(self, counts_per_mm):
-        """Counts per mm, from windows where the range shows how far Roz really walked."""
+        """Net flow counts per mm of the gait's travel, from windows where the range shows Roz moving."""
         self.flow_samples.append(counts_per_mm)
         del self.flow_samples[:-20]
 
@@ -184,11 +192,11 @@ class Escape:
     """Takes over driving for a few seconds to get clear, then hands back (finished becomes True)."""
     BACKUP_SPEED = 60        # forward_speed while backing up (150 mm/s)
     BACKUP_MM = 150          # per level
-    LOOK_MS = 600            # standing still before reading the ranges (the 5-reading averages settle)
+    AVOID_AHEAD = 45         # degrees: stuck again at the same spot, don't head within this of straight on
     TURN_SPEED = 0.5
     DETOUR_SPEED = 60
     REPEAT_RADIUS = 400      # mm: stuck again within this of an earlier spot counts as the same trap
-    BOXED_IN = 400           # mm: if every direction looked at is nearer than this, turn round
+    BOXED_IN = 400           # mm: if every direction scanned is nearer than this, turn round
     MAX_LEVEL = 3
 
     def __init__(self, robot, level=0, detour_mm=0):
@@ -200,7 +208,8 @@ class Escape:
         self.target_heading = None
         self.stop_state = State('Stuck: Stop', 'Stuck', enter=self.enter_stop, update=self.handle_stop)
         self.back_up_state = State('Stuck: Back Up', 'BackUp', enter=self.enter_back_up, update=self.handle_back_up)
-        self.look_state = State('Stuck: Look', 'Look', enter=robot.stop, update=self.handle_look)
+        self.scan_state = State('Stuck: Scan', 'Scan', enter=self.enter_scan, update=self.handle_scan)
+        self.scanner = None
         self.turn_state = State('Stuck: Turn', 'EscTurn', update=self.handle_turn)
         self.detour_state = State('Stuck: Detour', 'Detour', enter=self.enter_detour, update=self.handle_detour)
         self.state_machine = FiniteStateMachine(self.stop_state, 'escape')
@@ -229,25 +238,23 @@ class Escape:
 
     def handle_back_up(self):
         if self._travelled() >= self.BACKUP_MM * (1 + self.level) or self.back_up_state.elapsed_time() > 5000:
-            self.state_machine.transition_to(self.look_state)
+            self.state_machine.transition_to(self.scan_state)
 
-    def handle_look(self):
-        if self.look_state.elapsed_time() < self.LOOK_MS:
+    def enter_scan(self):
+        self.robot.stop()
+        self.scanner = Scanner(self.robot)
+
+    def handle_scan(self):
+        if not self.scanner.update():
             return
         robot = self.robot
-        sm = robot.sensor_manager
-        looks = {-90: sm.left_range.range, -45: sm.front_left_range.range, 45: sm.front_right_range.range,
-                 90: sm.right_range.range}
-        if self.level >= 1:     # the same trap again: don't settle for a small turn
-            del looks[-45], looks[45]
-        best = max(looks.values())
-        if best < self.BOXED_IN:
-            angle = 180
-        else:
-            angle = random.choice([a for a, d in looks.items() if d >= best - 50])
-        self.target_heading = (robot.heading + angle) % 360
-        log('Escape: looked {}; turning {} to heading {}'.format(
-            ', '.join('{:+d}: {}'.format(a, d) for a, d in sorted(looks.items())), angle, self.target_heading), 'Stuck')
+        avoid = self.AVOID_AHEAD if self.level >= 1 else 0   # the same trap again: not straight on
+        angle, why = self.scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN)
+        # From the heading taken before the scan: the IMU is in the head, and the averaged heading
+        # still holds head-turned readings for a few cycles after it.
+        self.target_heading = (self.scanner.start_heading + angle) % 360
+        log('Escape: scanned {}; turning {:+d} ({}) to heading {}'.format(
+            self.scanner.summary(), angle, why, self.target_heading), 'Stuck')
         self.state_machine.transition_to(self.turn_state)
 
     def handle_turn(self):

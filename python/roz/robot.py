@@ -112,10 +112,26 @@ class RobotAppendage:
 
 
 class RobotHead(RobotAppendage):
+    # Head yaw in servo units: 1024 over 300 degrees. HEAD_YAW_SIGN converts to the heading frame
+    # (positive = right, as RANGE_ANGLES): -1 says a higher position turns the head left. That is
+    # inferred from the old rPi scan putting its readings in right, front, left order; check it on
+    # the robot (command Head Yaw a little above 511 and see which way it turns).
+    YAW_CENTRE = 511
+    YAW_DEGREES_PER_UNIT = 300 / 1024
+    YAW_SIGN = -1
+
+    def __init__(self, name, joints, robot=None):
+        super().__init__(name, joints, robot)
+        self.yaw_position = self.YAW_CENTRE   # the scan sweeps this; everything else leaves it centred
+
+    def yaw_degrees(self, position=None):
+        """Head yaw from the body's heading, in degrees (positive = right), for a servo position."""
+        p = self.yaw_position if position is None else position
+        return self.YAW_SIGN * (p - self.YAW_CENTRE) * self.YAW_DEGREES_PER_UNIT
 
     def do_ik(self):
         for joint in self.joints:
-            joint.servo.desired_position = 511
+            joint.servo.desired_position = self.yaw_position if joint.name == 'Head Yaw' else 511
 
 
 class RobotTail(RobotAppendage):

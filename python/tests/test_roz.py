@@ -17,6 +17,7 @@ from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator, steer_towards
 from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
+from roz.scan import Scanner
 from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance
@@ -28,6 +29,18 @@ log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
 def make_robot():
     robot = Roz(urc_port_name=None)
     robot.interface = SimInterface(robot)
+    return robot
+
+
+def corridor_robot(x, y, yaw):
+    """Roz in the simulated corridor (6 m x 1.2 m) at a pose, no stumbles, sensors read once."""
+    from roz.world import load_world
+    world = load_world('corridor')
+    world['start'] = [x, y, yaw]
+    robot = Roz(urc_port_name=None)
+    robot.interface = WorldSimInterface(robot, world, seed=1, step_seconds=0.02)
+    robot.interface.sim.p.stumbles_per_minute = 0
+    robot.update()
     return robot
 
 
@@ -656,20 +669,68 @@ class StuckTests(unittest.TestCase):
         self.assertLess(pinned, 6)                     # detected within a few seconds, and escaped
         self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
 
-    def test_escape_turns_to_the_most_open_side(self):
-        robot = make_robot()
-        robot.update()
-        for sensor, value in (('left_range', 300), ('front_left_range', 400), ('front_right_range', 500), ('right_range', 1200)):
-            getattr(robot.sensor_manager, sensor).range = value
+    def test_scan_covers_270_degrees_and_finds_the_corridor(self):
+        """The 6 m x 1.2 m corridor, facing along it: open ahead, walls 600 mm to each side."""
+        robot = corridor_robot(1500, 600, 0)
+        scanner = Scanner(robot)
+        cycles = 0
+        while not scanner.update():
+            robot.update()
+            cycles += 1
+        angles = [a for a, _ in scanner.samples]
+        self.assertAlmostEqual(min(angles), -135, delta=1.5)
+        self.assertAlmostEqual(max(angles), 135, delta=1.5)
+        self.assertLess(cycles * 0.02, 4.5)                 # prepare + 3 s sweep + restore
+        self.assertEqual(robot.orientation.forward_offset, 0)   # body back over its feet
+        self.assertEqual(robot.head.yaw_position, 511)          # head centred
+        angle, why = scanner.choose()
+        self.assertAlmostEqual(angle, 0, delta=5, msg=why)      # straight down the corridor
+        # Readings straight to the side see the wall 600 mm away.
+        side = [r for a, r in scanner.samples if abs(abs(a) - 90) < 2]
+        self.assertTrue(all(abs(r - 600) < 40 for r in side), side)
+
+    def test_escape_turns_to_the_open_end(self):
+        """Facing a corridor wall, 300 mm from the near end: the scan should turn Roz left (yaw
+        decreasing to 0), down the long open end, not right into the near end."""
+        robot = corridor_robot(300, 600, 90)
+        sim = robot.interface.sim
         escape = Escape(robot)
         clock = [0]
         with mock.patch('roz.fsm.millis', lambda: clock[0]):
-            for _ in range(500):        # the robot isn't updated, so the back-up ends on its 5 s limit
+            for _ in range(1000):
                 clock[0] += 20
+                robot.update()
                 escape.update()
-                if escape.state is escape.turn_state:
+                if escape.finished:
                     break
-        self.assertEqual(escape.target_heading, (robot.heading + 90) % 360)   # right, the open side
+        self.assertTrue(escape.finished)
+        # Turned left (the near end, yaw 180, is 300 mm away). After backing up Roz stands nearer one
+        # wall, so the open run's middle leans towards the far wall: about 20 degrees off the axis.
+        self.assertLess(abs(heading_difference(sim.yaw, 0)), 30)
+
+
+class ScanHeadSignTests(unittest.TestCase):
+    """The IMU is in the head: the scan's angles come from it, so a wrong YAW_SIGN doesn't fool it."""
+
+    def test_reversed_head_still_scans_right(self):
+        real = WorldSimInterface.head_yaw
+        with mock.patch.object(WorldSimInterface, 'head_yaw', lambda self: -real(self)):
+            robot = corridor_robot(300, 600, 90)    # facing a wall; open to the left (yaw 0)
+            scanner = Scanner(robot)
+            while not scanner.update():
+                robot.update()
+        angle, why = scanner.choose()
+        self.assertLess(angle, -45, why)                 # left, still
+        self.assertIn('YAW_SIGN looks reversed', scanner.summary())
+
+    def test_right_head_sign_says_nothing(self):
+        robot = corridor_robot(300, 600, 90)
+        scanner = Scanner(robot)
+        while not scanner.update():
+            robot.update()
+        self.assertNotIn('reversed', scanner.summary())
+        commanded, measured = scanner.head_sign_check()
+        self.assertAlmostEqual(measured, commanded, delta=3)
 
 
 class MissionEndTests(unittest.TestCase):

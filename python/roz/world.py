@@ -3,7 +3,9 @@
 `WorldSimInterface` is the fake bus from sim.py, but with Roz standing in a top-down world of walls
 and posts (chair legs, table legs). Its true pose follows the commanded motion at the real speed
 scale, each ToF reading comes from casting its cone against the world (and against the floor when
-the nose dips), and pitch and roll rock with the gait. Everything above the bus (navigators, gait,
+the nose dips), and pitch and roll rock with the gait. The range cones and the IMU's yaw turn
+with the Head Yaw servo's goal (the IMU is in the head, as on the robot); posts count anywhere in
+a cone, walls by rays across it. Everything above the bus (navigators, gait,
 IK, sensors, the cycle log) runs unchanged.
 
 Frame: the same as the robot's dead reckoning (`Point.polar(d, yaw)`): yaw 0 points along +x and yaw
@@ -151,6 +153,7 @@ class WorldSim:
 
     def __init__(self, world='room', params=None, seed=None):
         self.world = load_world(world) if isinstance(world, str) else world
+        self._walls_only = {'walls': self.world['walls'], 'posts': []}
         self.p = params or SimParams()
         self.rng = random.Random(seed)
         self.x, self.y, self.yaw = (float(v) for v in self.world['start'])
@@ -218,13 +221,25 @@ class WorldSim:
         self.flow[0] += (bob + self.rng.gauss(0, p.flow_noise)) * p.flow_counts_per_mm if moving else 0
 
     def cone_distance(self, angle):
-        """Nearest hit across a sensor's cone, in the world."""
+        """Nearest thing in a sensor's cone, in the world: walls by casting rays across the cone (the
+        nearest hit wins), posts by their angular extent, so a chair leg anywhere in the cone is seen
+        (a thin post can slip between rays, which a real sensor's cone doesn't let happen)."""
         p = self.p
         n = max(1, p.cone_rays)
+        walls = self._walls_only
         best = math.inf
         for i in range(n):
             off = 0 if n == 1 else -p.cone / 2 + p.cone * i / (n - 1)
-            best = min(best, ray_distance(self.world, self.x, self.y, self.yaw + angle + off))
+            best = min(best, ray_distance(walls, self.x, self.y, self.yaw + angle + off))
+        beam = self.yaw + angle
+        for px, py, r in self.world['posts']:
+            d = math.hypot(px - self.x, py - self.y)
+            if d <= r:
+                return 0.0
+            bearing = math.degrees(math.atan2(py - self.y, px - self.x))
+            off = abs((bearing - beam + 180) % 360 - 180)
+            if off <= p.cone / 2 + math.degrees(math.asin(r / d)) and d - r < best:
+                best = d - r
         return best
 
     def floor_distance(self):
@@ -235,13 +250,14 @@ class WorldSim:
             return math.inf
         return p.head_height / math.sin(math.radians(down))
 
-    def ranges(self):
-        """Raw readings for L, FL, F, FR, R, as the head board reports them."""
+    def ranges(self, head_yaw=0.0):
+        """Raw readings for L, FL, F, FR, R, as the head board reports them. head_yaw: degrees the head
+        is turned from the body's heading (positive = right); the cones turn with it."""
         p = self.p
         floor = self.floor_distance()
         out = []
         for name, angle in zip(RANGE_NAMES, RANGE_ANGLES):
-            d = self.cone_distance(angle)
+            d = self.cone_distance(angle + head_yaw)
             if abs(angle) < 90:
                 d = min(d, floor)
             if d > p.max_range:
@@ -251,8 +267,10 @@ class WorldSim:
             out.append(max(0, int(round(d))))
         return out
 
-    def imu(self):
-        yaw = int(round(self.yaw + self.rng.gauss(0, self.p.imu_noise))) % 360
+    def imu(self, head_yaw=0.0):
+        """Pitch, roll and yaw as the head board reports them. The IMU is in the head, so its yaw is
+        the body's plus the head's (head_yaw: degrees, positive = right, which is yaw increasing)."""
+        yaw = int(round(self.yaw + head_yaw + self.rng.gauss(0, self.p.imu_noise))) % 360
         return int(round(self.pitch)), int(round(self.roll)), yaw
 
     def nearest_thing(self):
@@ -301,6 +319,14 @@ class WorldSimInterface(SimInterface):
         else:
             self.sim.step(dt, 0, 0, 0, None, 1.0, robot.MAX_FORWARD_SPEED)
 
+    def head_yaw(self):
+        """The head's yaw from the body's heading (degrees, positive = right), from the Head Yaw servo's
+        last goal: the sim's servos get where they're told at once."""
+        head = getattr(self.robot, 'head', None)
+        if head is None:
+            return 0.0
+        return head.yaw_degrees(self.positions.get(head.joint_named('Head Yaw').servo.id, head.YAW_CENTRE))
+
     def read_data(self, dev_id, address, length, timeout_ms=None):
         if dev_id != HEAD_BOARD_ID:
             return super().read_data(dev_id, address, length, timeout_ms)
@@ -310,9 +336,10 @@ class WorldSimInterface(SimInterface):
             log(event, 'Sim')
         sim.events.clear()
         table = bytearray(50)
-        rng = dict(zip(RANGE_NAMES, sim.ranges()))
+        head_yaw = self.head_yaw()
+        rng = dict(zip(RANGE_NAMES, sim.ranges(head_yaw)))
         struct.pack_into('<HHHHH', table, 26, rng['Front'], rng['FrontLeft'], rng['FrontRight'], rng['Left'], rng['Right'])
-        struct.pack_into('<hhh', table, 36, *sim.imu())
+        struct.pack_into('<hhh', table, 36, *sim.imu(head_yaw))
         fx, fy = (((int(v) + 32768) % 65536) - 32768 for v in sim.flow)    # int16 accumulators, as the head board keeps them
         struct.pack_into('<hh', table, 42, fx, fy)
         return bytes(table[address:address + length])

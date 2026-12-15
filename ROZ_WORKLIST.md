@@ -135,25 +135,34 @@ Detect "commanding forward, not moving": flow first (if task 7 says yes), backed
 Rear look (experiment first): before backing up, pitch the head up 20–30° and yaw it fully left or right so the side ToF faces backwards over the body. Check on the stand with a box behind Roz at several distances and heights: whether the yaw range reaches far enough, whether the beam clears the body and rear legs, and what it misses (likely low objects close behind, since the beam is tilted up; the lower half of the ROI may bring the view back down). This is the chosen way to see behind Roz (no tail-tip sensor), on today's hardware and the next-gen head. The next-gen CAD shows the head swinging out beside the body when yawed 90°, so the rear-facing sensor looks back along that flank rather than over the body; the raised knees of the rear leg on that side are the likely obstruction. Check the sightline in CAD (a cone of about 13.5° half-angle from the sensor) at a few pitch angles, and look both left and right to cover both rear quadrants. Rear-look pose: like the scanner, this is a standing pose, so body IK can help. Yaw the body toward the looking side with the feet planted, so body yaw adds to head yaw: the head needs less of its own range, and the combined turn may reach past 90° toward directly behind, closing the gap between the left and right looks. Lower the body on the looking side (roll) and move that side's rear foot further out (overriding the gait engine for the pose), which flattens the leg and drops its knee out of the sightline. If that isn't enough, lift that rear foot clear and stand on three legs, shifting the body over the remaining three feet first (in a still pose, the centre of mass must stay inside the triangle of planted feet).
 Recovery as the escape layer: stop, (rear look,) back up a step or two, run the scanner, choose a new direction or sidestep, hand back control. Widen the detour if the same spot traps Roz again.
 **Done when:** the blocked-walk run is detected within a few seconds every time, and the chair course needs no rescues from walking in place.
-**Status (2026-12-15): detection and escape built and tried in the sim; the robot runs are still to do.** `python/roz/stuck.py`, used by Wander and Quick Trip (`--no-stuck` turns it off). Over each 3 gait cycles (2.4 s), the IMU gates the judgement: the gait must be stepping (pitch swing) and the heading steady. Then the front range and the flow each vote stuck, moving or nothing, and stuck needs a stuck vote and no moving vote:
-- The front range uses the longest reading in each gait cycle, so the floor in the nose dip doesn't count.
-- The flow uses the net vector length over whole gait cycles: the head bob cancels, and the axes and signs don't matter. Its scale is learned while the range shows Roz walking.
+**Status (2026-12-15): detection, the scan and the escape built and tried in the sim; the robot runs are still to do.** `python/roz/stuck.py` and `scan.py`, used by Wander and Quick Trip (`--no-stuck` turns it off). Over each 3 gait cycles (2.4 s), the IMU gates the judgement: the gait must be stepping (pitch swing) and the heading steady. Then the front range and the flow each vote stuck, moving or nothing, and stuck needs a stuck vote and no moving vote:
+- The front range uses the longest reading in each gait cycle, so the floor in the nose dip doesn't count. On its own (no flow vote), it must say stuck 3 judgements in a row.
+- The flow uses the net vector length over whole gait cycles: the head bob cancels, and the axes and signs don't matter. Its scale is learned as counts per mm of gait travel while the range shows Roz moving, so usual walking reads 1 whatever the slip.
 
-The escape: stop, back up 150 mm, look with the five sensors, turn to the most open side (never straight on), hand back (Quick Trip walks 300 mm first). Stuck again near the same spot, it backs up further and won't settle for a 45° turn.
+The escape:
+1. Stop and back up 150 mm (blind).
+2. Scan 270° standing still (`scan.py`): the old rPi Python's LIDAR scan (`TestNavigator`, the "Roz LIDAR Scan" video), with the Smalltalk prepare step.
+   - The body shifts 75 mm forward so the head is clear of the front legs.
+   - The head sweeps ±45° over 3 s, recording L, F and R.
+   - The IMU is in the head, so each reading's direction comes from the IMU yaw against the heading taken before the scan. The summary also checks the head yaw servo's sign (`RobotHead.YAW_SIGN`, assumed -1: a higher position turns left).
+3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. The old code's suspected bugs are fixed and listed in `scan.py`'s docstring.
+4. Hand back. Quick Trip walks 300 mm first.
 
-In the sim kitchen (`--world chairs`), the table and chair legs sit in the gaps between the range cones.
-- **Without detection:** four 5-minute Wanders were pinned for 227–292 s each, up to 250 s at a time, and walked only 1.9–17 m.
-- **With detection:** the longest pin is 5 s, and each walked 56–60 m. 20 of the 21 pins over 3 s were caught, 2.8–4.8 s in. There were no false alarms: none in the kitchen, none in 218 m of room wandering, none in the corridor, and none with the flow scale at 0.3 or 4 counts/mm, 4× the flow noise, or 40% slip.
-- **Each sensor alone:** ranges alone caught 5 of 10 pins; flow alone caught 18 of 19.
+Stuck again near the same spot, it backs up further and won't head within 45° of straight on. The viewer's map draws the scan as it goes.
+
+In the sim kitchen (`--world chairs`), the table and chair legs sit in the gaps between the range cones. (The sim now sees a post anywhere in a cone, not only on one of its 7 rays.)
+- **Without detection:** four 5-minute Wanders were pinned for 177–254 s each, up to 136 s at a time, and walked only 11–29 m.
+- **With detection and the scan:** the longest pin is 4.4 s, and each walked 52–58 m. All 14 pins over 3 s were caught, 2.8–4.1 s in. The learned flow scale came out 0.99 (true 1.0). There were no false alarms in any case tried: the kitchen, 218 m of room wandering, the corridor, flow scales of 0.3 and 4 counts/mm, 4× the flow noise, and 40% slip.
+- **Each sensor alone:** ranges alone caught 7 of 12; flow alone caught 13 of 14.
 
 Still to do:
+- On the stand, check which way a higher Head Yaw turns the head. The first scan's summary says whether `YAW_SIGN` looks reversed; the scan's angles come from the IMU either way.
 - On the stand and the floor, the blocked-walk run, to see:
   - whether the flow works (task 7);
   - what pitch and roll do while pinned (every `Stuck` event logs the swings);
   - the real flow scale (each `Stuck` event logs the learned scale).
-- On the stand, check that legs in the air don't count as stuck. Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must.
-- The rear look before backing up; the back-up is blind for now.
-- A head-sweep scan in place of the five-sensor look.
+- On the stand, check that legs in the air don't count as stuck. Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must. Use `--no-stuck` for bench runs until then.
+- The rear look before backing up; the back-up is blind for now. The scan's ±135° corners see part of the rear.
 - SQUAL as a gate on the flow, after task 5.
 
 ### 9. Head stabilisation

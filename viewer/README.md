@@ -25,7 +25,9 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   floor readings (raw F under the trigger with the nose down, without a turn), time avoiding,
   pitch range, dead-reckoned distance, stuck episodes detected (task 8) with the time spent
   escaping, and bus voltage. Blue values jump to the first instance. In the timeline, the escape
-  shows as a teal `stuck` decision, its `Stuck: ...` navigator states and `Stuck` events.
+  shows as a teal `stuck` decision, its `Stuck: ...` navigator states and `Stuck` events. During
+  its scan the map draws the readings so far as teal dots, and the range rays turn with the head
+  (the run header's `head_yaw`).
 - **Verdict.** Each figure is checked against thresholds (`runHealth`, the same as
   `python/roz/analyse.py`'s `health`): ✓ fine, ⚠ a warning, ✗ a problem. The worst one is the
   run's verdict, shown as a badge in the summary bar, beside each run in the run menu, and as the

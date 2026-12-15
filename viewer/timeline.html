@@ -1858,6 +1858,19 @@ const MAP = {
   runKey: null, data: null, drag: null, shown: true,
 };
 
+// Head yaw (degrees from the heading, positive = right) at a cycle, from its servo goal and the run
+// header's head_yaw (docs/cycle-log-format.md); 0 for logs without it. The range cones turn with it.
+// Only added to the sim's true body yaw: the IMU is in the head, so its yaw already includes it.
+function headYawFn(r) {
+  const hy = r.header && r.header.head_yaw;
+  return i => {
+    if (!hy || i < 0) return 0;
+    const c = r.cycles[i];
+    const g = c && c.goal && c.goal[hy.servo];
+    return g == null ? 0 : hy.sign * (g - hy.centre) * hy.degrees_per_unit;
+  };
+}
+
 function mapData(r) {
   if (MAP.runKey === r && MAP.data && MAP.data.n === r.cycles.length) return MAP.data;
   const c = r.cycles, sim = r.header && r.header.sim;
@@ -1890,6 +1903,7 @@ function mapData(r) {
   MAP.runKey = r;
   MAP.data = { n: c.length, sim, truth, dr, idx, bumps, targets, off: off || [0, 0], bounds: [x0, y0, x1, y1],
                hasTruth: c.some(x => x.true), angles: (sim && sim.range_angles) || [-90, -45, 0, 45, 90],
+               headYaw: headYawFn(r),
                maxRange: (sim && sim.params && sim.params.max_range) || 1300 };
   return MAP.data;
 }
@@ -2024,7 +2038,7 @@ function drawMap() {
       if (fc.rng) d.angles.forEach((a, k) => {
         const raw = fc.rng[k];
         if (raw == null) return;
-        const len = Math.min(raw, d.maxRange), ang = (yaw + a) * Math.PI / 180;
+        const len = Math.min(raw, d.maxRange), ang = (yaw + a + (fc.true ? d.headYaw(fi - 1) : 0)) * Math.PI / 180;
         const limit = k === 2 ? th.front_obstacle : th.side_obstacle;
         const near = raw < limit, far = raw >= d.maxRange - 30;
         const ex = X + len * Math.cos(ang), ey = Y + len * Math.sin(ang);
@@ -2033,6 +2047,23 @@ function drawMap() {
         ctx.beginPath(); ctx.moveTo(sx(X), sy(Y)); ctx.lineTo(sx(ex), sy(ey)); ctx.stroke(); ctx.setLineDash([]);
         if (!far) { ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(sx(ex), sy(ey), 2.5, 0, 2 * Math.PI); ctx.fill(); }
       });
+      // During the escape's scan, the readings so far (L, F, R, turned with the head): the LIDAR picture.
+      if (/^Stuck: Scan/.test(fc.nav || '')) {
+        let j0 = fi;
+        while (j0 > 0 && /^Stuck: Scan/.test(run.cycles[j0 - 1].nav || '')) j0--;
+        ctx.fillStyle = 'rgba(31,143,143,.8)';
+        for (let j = j0 + 1; j <= fi; j++) {
+          const cj = run.cycles[j], yj = cj.true ? cj.true[2] : cj.yaw;
+          if (!cj.rng || yj == null) continue;
+          const [Xj, Yj] = at(j);
+          for (const k of [0, 2, 4]) {
+            const raw = cj.rng[k];
+            if (raw == null || raw >= 1000) continue;    // the scan's cap: open
+            const ang = (yj + d.angles[k] + (cj.true ? d.headYaw(j - 1) : 0)) * Math.PI / 180;
+            ctx.fillRect(sx(Xj + raw * Math.cos(ang)) - 1, sy(Yj + raw * Math.sin(ang)) - 1, 2.5, 2.5);
+          }
+        }
+      }
       const R = Math.max(5, 130 * v.scale), ang = yaw * Math.PI / 180;
       ctx.fillStyle = 'rgba(47,111,222,.18)'; ctx.strokeStyle = '#1f4fa8'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(sx(X), sy(Y), R, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();

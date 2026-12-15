@@ -39,6 +39,11 @@ not zero, and must skip record kinds they don't know.
   Together they give the wall time of any `ms` (for text log lines, and later video sync).
 - `servos` gives the names for `goal` (and later `pos`), in order, servo ids 1 to 16.
 - `ranges` gives the order of the range arrays: left to right, as the sensors face.
+- `head_yaw` says how to turn a `goal` into the head's yaw: degrees from the heading (positive =
+  right, as the range angles) = `sign` x (`goal[servo]` - `centre`) x `degrees_per_unit`. The range
+  cones turn with the head; only the scan (task 8) moves it. `sign` -1 (a higher position turns the
+  head left) is inferred, not yet checked on the robot. The IMU and the flow sensor are in the head
+  too, so during a scan `yaw` (and `heading`) follow the head, not the body.
 - `sim` is there only for runs on the simulated world (`python3 -m roz --sim`, `roz/world.py`):
   `{"world": {...}, "params": {...}, "range_angles": [-90, -45, 0, 45, 90]}`. `world` is the world
   file (walls as `[x1, y1, x2, y2]`, posts as `[x, y, radius]`, `start` as `[x, y, yaw]`, in mm),
