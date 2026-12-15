@@ -37,64 +37,6 @@ class Metro:
 
 #================================================
 #
-#     Class RgbLED
-#
-
-class RgbLED:
-
-  def __init__(self, redPin, greenPin, bluePin, timerNumber, redChannelNumber, greenChannelNumber, blueChannelNumber):
-    self.timer = pyb.Timer(timerNumber, freq=1000)
-    self.redChannel = timer.channel(redChannelNumber, pyb.Timer.PWM, pin=redPin, pulse_width_percent=0)
-    self.greenChannel = timer.channel(greenChannelNumber, pyb.Timer.PWM, pin=greenPin, pulse_width_percent=0)
-    self.blueChannel = timer.channel(blueChannelNumber, pyb.Timer.PWM, pin=bluePin, pulse_width_percent=0)
-
-  def setRed(self, intensity):
-    self.redChannel.pulse_width_percent(intensity)
-
-  def setGreen(self, intensity):
-    self.greenChannel.pulse_width_percent(intensity)
-
-  def setBlue(self, intensity):
-    self.blueChannel.pulse_width_percent(intensity)
-
-  def set(self, redIntensity, greenIntensity, blueIntensity):
-    self.setRed(redIntensity)
-    self.setGreen(greenIntensity)
-    self.setBlue(blueIntensity)
-
-  def white(self):
-    self.set(100, 100, 100)
-
-  def off(self):
-    self.set(0, 0, 0)
-
-  def red(self):
-    self.set(100, 0, 0)
-
-  def green(self):
-    self.set(0, 100, 0)
-
-  def blue(self):
-    self.set(0, 0, 100)
-
-  def yellow(self):
-    self.set(100, 100, 0)
-
-  def orange(self):
-    self.set(100, 50, 0)
-
-  def cyan(self):
-    self.set(0, 100, 100)
-
-  def purple(self):
-    self.set(50, 0, 100)
-
-  def pink(self):
-    self.set(100, 0, 100)
-
-
-#================================================
-#
 #       Class HeartbeatLED
 #
 
@@ -187,8 +129,9 @@ class FiniteStateMachine:
       self.currentState.exit()
       self.currentState = self.nextState
       self.currentState.enter()
-      self.cycleCount = True
+      self.cycleCount = 0
     self.currentState.update()
+    self.cycleCount += 1
 
 
 #=============================================
@@ -247,7 +190,7 @@ class BioloidDevice:
     self.packet = Packet()
     self.packet.register_callback(self.packetReceived)
     self.powerBoard = power_board
-    self.gc_timer = Metro(10000)
+    self.gc_timer = Metro(1000)
     # flush the UART
     while self.port.any():
       self.port.read_byte()
@@ -259,7 +202,7 @@ class BioloidDevice:
     self.controlTable[CONTROL_FIRMWARE_VERSION] = 1
     self.controlTable[CONTROL_ID] = POWER_BOARD_ID
     self.controlTable[CONTROL_BAUD_RATE] = 1
-    self.controlTable[CONTROL_RETURN_DELAY_TIME] = 250
+    self.controlTable[CONTROL_RETURN_DELAY_TIME] = 0
     self.controlTable[CONTROL_STATUS_RETURN_LEVEL] = 2
 
   def packetReceived(self, receivedPacket):
@@ -281,6 +224,8 @@ class BioloidDevice:
 
   def handleRead(self, packet):
     #print('Got read')
+    if packet.parameter_count < 2:
+      return self.sendErrorResponse(packet, PACKET_ERROR_RANGE)
     start = packet.parameters[0]
     length = packet.parameters[1]
     if start < 0 or start + length > CONTROL_TABLE_SIZE:
@@ -295,48 +240,45 @@ class BioloidDevice:
       crc += byte
     response_buffer.append((crc & 255) ^ 255)
     self.port.write_packet(response_buffer)
-    gc.collect()
     #print('Sent {} over serial port'.format(response_buffer))
     #print('{} handleRead {} bytes at {}'.format(POWER_BOARD_ID, length, start))
 
   def sendErrorResponse(self, packet, error):
     response_buffer = bytearray([0xFF, 0xFF, POWER_BOARD_ID, 2, error])
-    crc = POWER_BOARD_ID + 2
+    crc = POWER_BOARD_ID + 2 + error
     response_buffer.append((crc & 255) ^ 255)
     self.port.write_packet(response_buffer)
 
   def handleWrite(self, packet):
     # print('Got write')
-    pass
+    # WRITE parameters are [address, data...]; there is no length byte.
+    start = packet.parameters[0]
+    length = packet.parameter_count - 1
+    if start < 0 or length < 1 or start + length > CONTROL_TABLE_SIZE:
+      print('handleWrite out of range: {}: {}'.format(start, length))
+      return self.sendErrorResponse(packet, PACKET_ERROR_RANGE)
+    response_buffer = bytearray([0xFF, 0xFF, POWER_BOARD_ID, 2, 0])
+    crc = POWER_BOARD_ID + 2
+    response_buffer.append((crc & 255) ^ 255)
+    for offset in range(length):
+      self.controlTable[start + offset] = packet.parameters[1 + offset]
+    self.port.write_packet(response_buffer)
+
+  def doReset(self, packet):
+    # There is no factory reset; say so rather than crash (this method used to be missing).
+    self.sendErrorResponse(packet, PACKET_ERROR_INSTRUCTION)
 
   def update(self):
-    while self.port.any():
-      response = self.uart.readinto(self.uart_first_buffer, 4)
-      if response is not None:
-        self.packet.process_bytes(self.uart_first_buffer)
-        if self.packet.length is None:
-          while self.port.any():
-            self.port.read_byte()
-        else:
-          response = self.uart.readinto(self.uart_last_buffer, self.packet.length)
-          # sometimes the whole packet isn't there yet, so we need to read it in pieces
-          if response is None:
-            self.packet.reset_state()
-            return
-          if response < self.packet.length:
-            mv = memoryview(self.uart_last_buffer)
-            while response < self.packet.length:
-              count = self.uart.readinto(mv[response:self.packet.length], self.packet.length - response)
-              if count is not None:
-                response += count
-          if self.packet.id == POWER_BOARD_ID:
-            self.packet.process_bytes(self.uart_last_buffer, response)
-          else:
-            # if it isn't our packet, we don't care about it, so just reset the packet parser
-            self.packet.reset_state()
-            # We're going to do a gc here as well, if its been long enough
-            if self.gc_timer.check():
-              gc.collect()
+    # Process bytes as they arrive (the old code blocked in readinto loops waiting for
+    # the rest of a packet). gc runs on a timer instead of after every read.
+    try:
+      while self.port.any():
+        self.packet.process_byte(self.port.read_byte())
+    except Exception as ex:
+      print('Exception on packet read: {} (resetting packet state)'.format(ex))
+      self.packet.reset_state()
+    if self.gc_timer.check():
+      gc.collect()
 
 
 class PowerBoard:
@@ -356,6 +298,7 @@ class PowerBoard:
     self.gpioA6Pin = pyb.Pin(pyb.Pin('A2'), pyb.Pin.IN, pyb.Pin.PULL_UP)
     self.gpioA7Pin = pyb.Pin(pyb.Pin('A3'), pyb.Pin.IN, pyb.Pin.PULL_UP)
     self.lastPowerStatus = None
+    self.powerStatus = 'battery' if self.statPin.value() else 'wall'
     self.sensor_timer = Metro(100)
     self.device = BioloidDevice(self)
     ledPin = pyb.Pin(pyb.Pin('D8'), pyb.Pin.OUT_PP)
@@ -434,7 +377,7 @@ class PowerBoard:
       self.powerStateMachine.transitionTo(self.poweredUpState)
     if pyb.elapsed_millis(self.ledTime) >= 10:
       self.ledTime = pyb.millis()
-      self.pulseWidth = 1
+      self.pulseWidth = max(self.pulseWidth - 1, 0)
       self.np[0] = (self.pulseWidth, 0, 0)
       self.np.write()
     if self.powerStateMachine.getCurrentStateMillis() > 1000:
@@ -444,12 +387,23 @@ class PowerBoard:
       self.powerStateMachine.transitionTo(self.shutdownState)
 
   def enterShutdownState(self):
-    self.timer.deinit()
+    # (This used to call self.timer.deinit(), but there is no timer: the AttributeError
+    # sent it to the crash handler, which turned the gate back on.)
     self.heartbeat.shutdown()
+    self.buttonReleased = False
     print("Entering shutdown state")
 
   def handleShutdownState(self):
-    pyb.delay(10)
+    # Power normally dies when the button is let go. If we are still running after that
+    # (USB or wall keeping the board alive), a new press powers back up.
+    if not self.switchPin.value():
+      self.buttonReleased = True
+    elif self.buttonReleased:
+      self.powerStateMachine.transitionTo(self.poweringUpState)
+
+  def isShuttingDown(self):
+    state = self.powerStateMachine.currentState
+    return state is self.poweringDownState or state is self.shutdownState
 
   def run(self):
     while True:
@@ -462,13 +416,38 @@ class PowerBoard:
 
 print("BIOLOID_POWER")
 
-power = PowerBoard()
+def crashed(power):
+  # Keep Roz powered (so the Pi isn't cut off mid-run), unless the crash came while
+  # powering down. Blink purple, and still let a 1 second button hold power off.
+  gate = pyb.Pin(pyb.Pin('D5'), pyb.Pin.OUT_PP)
+  shuttingDown = power is not None and power.isShuttingDown()
+  gate.value(0 if shuttingDown else 1)
+  button = pyb.Pin(pyb.Pin.cpu.A13, pyb.Pin.IN, pyb.Pin.PULL_DOWN)
+  np = neopixel.NeoPixel(pyb.Pin(pyb.Pin('D8'), pyb.Pin.OUT_PP), 1)
+  released = False
+  pressedAt = None
+  ticks = 0
+  while True:
+    if not button.value():
+      released = True
+      pressedAt = None
+    elif released:
+      if pressedAt is None:
+        pressedAt = pyb.millis()
+      elif pyb.elapsed_millis(pressedAt) > 1000:
+        gate.value(0)
+    np[0] = (25, 0, 50) if ticks % 50 < 5 else (0, 0, 0)
+    np.write()
+    ticks += 1
+    pyb.delay(10)
+
+
+power = None
 try:
+  power = PowerBoard()
   power.run()
 except Exception as e:
   with open('traceback.log', 'a') as f:
     sys.print_exception(e, f)
   sys.print_exception(e)
-  power.gatePin.value(1)
-  while True:
-    pyb.delay(10)
+  crashed(power)
