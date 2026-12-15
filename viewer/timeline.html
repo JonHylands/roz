@@ -86,6 +86,7 @@
   <button id="summaryBtn" title="This run's figures">Summary</button>
   <button id="compareBtn" title="Every loaded run's figures side by side, to copy as a baseline">Compare runs</button>
   <button id="mapBtn" title="Show or hide the top-down map of the run">Map</button>
+  <span id="replayBox" style="display:none" title="Play the run back in real time from the selected cycle (or the start), as if it were live. Space starts and stops it; clicking a row jumps there."><button id="replayBtn">▶ Replay</button><select id="replaySpeed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></span>
   <button id="liveBtn" title="Follow a run as it happens, from python3 -m roz.receiver --live">Live</button>
   <label id="followBox" style="display:none" title="Keep the newest second in view (scrolling up turns this off)"><input type="checkbox" id="follow" checked> follow</label>
   <span id="liveStatus" class="mono" style="color:var(--muted)"></span>
@@ -1266,7 +1267,10 @@ const viewport = document.getElementById('viewport');
 const HEAD_H = 34;
 
 function selectRun(r) {
+  stopReplay();
   run = r;
+  document.getElementById('replayBox').style.display =
+    r && r.kind === 'cycle' && r.cycles.length && !(r.src && r.src.live) ? '' : 'none';
   MAP.view = null;
   expanded = new Set();
   selected = null;
@@ -1930,6 +1934,7 @@ function mapFit(d, W, H) {
 
 function mapFocusCycle() {
   if (!run || !run.cycles.length) return -1;
+  if (replay.active) return replay.i;
   if (selected) {
     if (selected.t === 'c') return selected.i;
     if (selected.t === 'e') { const e = run.events[selected.e]; if (e && e.cycle >= 0) return e.cycle; }
@@ -2264,7 +2269,65 @@ function liveStatus() {
   el.style.whiteSpace = 'normal';
 }
 
+// Replay: plays a finished run back in real time (or faster), moving the selection through it as if
+// it were arriving live. The map and Roz follow the exact cycle; the timeline selects its second,
+// or the cycle itself if that second is expanded, and keeps it in view.
+const replay = { active: false, i: 0, t0: 0, ms0: 0, speed: 1, frame: null, mine: null };
+
+function replayStartIndex() {
+  if (!selected) return 0;
+  if (selected.t === 'c') return selected.i;
+  if (selected.t === 'e') { const e = run.events[selected.e]; return e && e.cycle >= 0 ? e.cycle : 0; }
+  return Math.min(run.cycles.length - 1, run.secC0[selected.s] || 0);
+}
+
+function startReplay() {
+  if (!run || run.kind !== 'cycle' || !run.cycles.length || (run.src && run.src.live)) return;
+  let i = replayStartIndex();
+  if (i >= run.cycles.length - 1) i = 0;                 // at the end: from the start again
+  Object.assign(replay, { active: true, i, t0: performance.now(), ms0: run.cycles[i].ms,
+                          speed: Number(document.getElementById('replaySpeed').value) || 1 });
+  replayShow();
+  document.getElementById('replayBtn').textContent = '■ Stop';
+  replay.frame = requestAnimationFrame(replayFrame);
+}
+
+function stopReplay() {
+  if (replay.frame) cancelAnimationFrame(replay.frame);
+  const was = replay.active;
+  replay.active = false; replay.frame = null; replay.mine = null;
+  document.getElementById('replayBtn').textContent = '▶ Replay';
+  if (was) { document.getElementById('status').textContent = ''; requestDraw(); }
+}
+
+function replayShow() {
+  const c = run.cycles[replay.i], s = run.sec(c.ms);
+  select(expanded.has(s) ? { t: 'c', s, i: replay.i } : { t: 's', s }, true);
+  replay.mine = selected;
+  const w = run.wall(c.ms);
+  document.getElementById('status').textContent = '▶ replay ' + (w != null ? fmtWall(w, true) : '+' + ((c.ms - run.t0) / 1000).toFixed(1) + ' s') +
+    (replay.speed !== 1 ? ' at ' + replay.speed + '×' : '');
+}
+
+function replayFrame(now) {
+  replay.frame = null;
+  if (!replay.active || !run) return;
+  if (selected !== replay.mine) {
+    // The selection was moved by hand (a click, the arrow keys): carry on from there.
+    replay.i = replayStartIndex();
+    replay.t0 = now; replay.ms0 = run.cycles[replay.i].ms;
+  }
+  const target = replay.ms0 + (now - replay.t0) * replay.speed;
+  const c = run.cycles;
+  let i = replay.i;
+  while (i + 1 < c.length && c[i + 1].ms <= target) i++;
+  if (i !== replay.i || selected !== replay.mine) { replay.i = i; replayShow(); }
+  if (i >= c.length - 1) { stopReplay(); return; }
+  replay.frame = requestAnimationFrame(replayFrame);
+}
+
 function startLive(url) {
+  stopReplay();
   stopLive();
   live.url = url.replace(/\/+$/, '');
   localStorage.setItem('roz.liveUrl', live.url);
@@ -2374,6 +2437,19 @@ function followBottom() {
   requestDraw();
 }
 
+document.getElementById('replayBtn').addEventListener('click', () => replay.active ? stopReplay() : startReplay());
+document.getElementById('replaySpeed').addEventListener('change', () => {
+  if (!replay.active) return;
+  replay.speed = Number(document.getElementById('replaySpeed').value) || 1;
+  replay.t0 = performance.now(); replay.ms0 = run.cycles[replay.i].ms;   // the new speed from here
+  replayShow();
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key !== ' ' || !run || ['INPUT', 'SELECT', 'BUTTON', 'TEXTAREA'].includes(ev.target.tagName)) return;
+  if (document.getElementById('replayBox').style.display === 'none') return;
+  ev.preventDefault();
+  replay.active ? stopReplay() : startReplay();
+});
 document.getElementById('liveBtn').addEventListener('click', () => {
   if (live.es) { stopLive(); return; }
   const served = location.protocol.startsWith('http');

@@ -58,6 +58,12 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
   lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
 
+**Replay.** For a cycle-log run that isn't live, **▶ Replay** plays it back in real time from the
+selected cycle (or the start), as if it were arriving live: the timeline moves through the seconds
+(cycle by cycle in an expanded second) and the map and Roz follow every cycle. The menu next to it
+sets the speed (1×, 2×, 5×, 10×). Space starts and stops it; clicking a row or using the arrow keys
+while it plays jumps it there. It stops at the end of the run.
+
 **Live.** Run the receiver with `--live` and open the page it serves:
 
     cd python && python3 -m roz.receiver --live      # then open http://localhost:8765/
