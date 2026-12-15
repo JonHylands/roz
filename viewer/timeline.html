@@ -21,7 +21,7 @@
   header button { cursor: pointer; }
   header button:hover { background: var(--hover); }
   #runSelect { max-width: 520px; }
-  #find { width: 230px; }
+  #find { width: 170px; }
   #summary { padding: 5px 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel);
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 26px; }
   #main { flex: 1; display: flex; min-height: 0; }
@@ -31,7 +31,11 @@
   #scroller { position: absolute; inset: 0; overflow-y: scroll; overflow-x: hidden; }
   #spacer { width: 1px; }
   #canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
-  #detail { width: 340px; border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 10px 12px; }
+  #side { width: 380px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
+  #mapPane { height: 360px; flex: none; border-bottom: 1px solid var(--line); resize: vertical; overflow: hidden; min-height: 160px; position: relative; }
+  #mapCanvas { display: block; cursor: grab; }
+  #mapLegend { height: 20px; padding: 2px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #detail { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   #detail h2 { font-size: 13px; margin: 0 0 4px; }
   #detail .sub { color: var(--muted); margin-bottom: 8px; }
   #detail table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -71,7 +75,7 @@
   <h1>Roz run timeline</h1>
   <input type="file" id="files" multiple accept=".jsonl,.log,.txt,.json">
   <select id="runSelect" title="Runs in the loaded files"></select>
-  <input id="find" placeholder="Find event text (Enter, Shift+Enter)" title="Jump to the next event whose source or text contains this">
+  <input id="find" placeholder="Find event text (Enter)" title="Jump to the next event whose source or text contains this">
   <span title="Suspected phantom obstacles: front triggers after a sudden range drop (see the run summary)">
     <button id="prevSuspect">◀</button><button id="nextSuspect">suspect ▶</button></span>
   <label title="Pitch at or beyond this counts as nose down (negative: nose down is negative pitch; the sign is still to be confirmed on the robot)">nose-down pitch
@@ -79,6 +83,7 @@
   <button id="collapse" title="Collapse every expanded second">Collapse all</button>
   <button id="summaryBtn" title="This run's figures">Summary</button>
   <button id="compareBtn" title="Every loaded run's figures side by side, to copy as a baseline">Compare runs</button>
+  <button id="mapBtn" title="Show or hide the top-down map of the run">Map</button>
   <button id="liveBtn" title="Follow a run as it happens, from python3 -m roz.receiver --live">Live</button>
   <label id="followBox" style="display:none" title="Keep the newest second in view (scrolling up turns this off)"><input type="checkbox" id="follow" checked> follow</label>
   <span id="liveStatus" class="mono" style="color:var(--muted)"></span>
@@ -100,7 +105,12 @@
       </div>
     </div>
   </div>
-  <div id="detail"></div>
+  <div id="side">
+    <div id="mapPane" title="Scroll to zoom, drag to pan, double-click to fit, click the path to go to that cycle. Drag the bottom edge to resize.">
+      <canvas id="mapCanvas"></canvas><div id="mapLegend"></div>
+    </div>
+    <div id="detail"></div>
+  </div>
 </div>
 <div id="tip"></div>
 <div id="overlay"><div class="box" id="overlayBox"></div></div>
@@ -1241,6 +1251,7 @@ const HEAD_H = 34;
 
 function selectRun(r) {
   run = r;
+  MAP.view = null;
   expanded = new Set();
   selected = null;
   ensureAnalysis(r);
@@ -1354,6 +1365,7 @@ function draw() {
   const W = canvas.width / dpr, H = canvas.height / dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
+  drawMap();
   if (!run) return;
   const top = scroller.scrollTop;
   let k = Math.max(0, rowAtY(top));
@@ -1816,6 +1828,266 @@ document.getElementById('detail').addEventListener('click', ev => {
 
 // =============================================================================
 //   Live: follow a run as it happens (python3 -m roz.receiver --live)
+// =============================================================================
+//   Map: a top-down view of the run
+// =============================================================================
+// The dead-reckoned path (`pos`) for every run. For runs on the simulated world (a `sim` header)
+// also the world, the true path (`true`) and where steps were blocked (`bump`); the dead-reckoned
+// path is then shifted to start where the true path does, so the gap between them is the error.
+// The frame is the robot's own: yaw 0 along +x, yaw 90 along +y, drawn with y down the page (so a
+// left turn, yaw decreasing, turns anticlockwise). Roz is drawn at the focus cycle: the selected
+// cycle (or the first cycle of the selected second), else the hovered row, else the last cycle in view.
+
+const MAP = {
+  el: document.getElementById('mapCanvas'), pane: document.getElementById('mapPane'),
+  view: null,            // {cx, cy, scale}: world point at the centre, px per mm; null = fit
+  runKey: null, data: null, drag: null, shown: true,
+};
+
+function mapData(r) {
+  if (MAP.runKey === r && MAP.data && MAP.data.n === r.cycles.length) return MAP.data;
+  const c = r.cycles, sim = r.header && r.header.sim;
+  const truth = [], dr = [], idx = [];
+  let off = null;
+  for (let i = 0; i < c.length; i++) {
+    const x = c[i];
+    if (x.pos == null) continue;
+    if (off == null) off = x.true ? [x.true[0] - x.pos[0], x.true[1] - x.pos[1]] : [0, 0];
+    dr.push(x.pos[0] + off[0], x.pos[1] + off[1]);
+    truth.push(x.true ? x.true[0] : NaN, x.true ? x.true[1] : NaN);
+    idx.push(i);
+  }
+  const bumps = [];
+  for (let i = 0; i < c.length; i++) if (c[i].bump && c[i].true) bumps.push(i);
+  const targets = new Map();
+  for (const x of c) if (x.tgt && x.tgt_pos && !targets.has(x.tgt)) targets.set(x.tgt, [x.tgt_pos[0] + (off ? off[0] : 0), x.tgt_pos[1] + (off ? off[1] : 0)]);
+  // bounds: the world if there is one, else the paths
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const grow = (x, y) => { if (isFinite(x) && isFinite(y)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } };
+  if (sim && sim.world) {
+    for (const w of sim.world.walls || []) { grow(w[0], w[1]); grow(w[2], w[3]); }
+    for (const p of sim.world.posts || []) grow(p[0], p[1]);
+  }
+  // With a world, fit the world and the true path (dead reckoning may wander far off; zoom out to see it).
+  const hasWorld = sim && sim.world && (sim.world.walls || []).length;
+  for (let k = 0; k < dr.length; k += 2) { if (!hasWorld) grow(dr[k], dr[k + 1]); grow(truth[k], truth[k + 1]); }
+  for (const t of targets.values()) grow(t[0], t[1]);
+  if (!isFinite(x0)) { x0 = -1000; y0 = -1000; x1 = 1000; y1 = 1000; }
+  MAP.runKey = r;
+  MAP.data = { n: c.length, sim, truth, dr, idx, bumps, targets, off: off || [0, 0], bounds: [x0, y0, x1, y1],
+               hasTruth: c.some(x => x.true), angles: (sim && sim.range_angles) || [-90, -45, 0, 45, 90],
+               maxRange: (sim && sim.params && sim.params.max_range) || 1300 };
+  return MAP.data;
+}
+
+function mapHasData(r) { return r && r.kind === 'cycle' && r.cycles.some(x => x.pos != null); }
+
+function mapFit(d, W, H) {
+  const [x0, y0, x1, y1] = d.bounds, pad = 24;
+  const scale = Math.min((W - 2 * pad) / Math.max(200, x1 - x0), (H - 2 * pad) / Math.max(200, y1 - y0));
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, scale };
+}
+
+function mapFocusCycle() {
+  if (!run || !run.cycles.length) return -1;
+  if (selected) {
+    if (selected.t === 'c') return selected.i;
+    if (selected.t === 'e') { const e = run.events[selected.e]; if (e && e.cycle >= 0) return e.cycle; }
+    if (selected.s != null) return Math.min(run.cycles.length - 1, run.secC0[selected.s]);
+  }
+  if (hoverRow >= 0 && rows[hoverRow]) {
+    const r = rows[hoverRow];
+    if (r.t === 'c') return r.i;
+    if (r.s != null) return Math.min(run.cycles.length - 1, run.secC0[r.s]);
+  }
+  const vis = mapVisibleCycles();
+  return vis ? vis[1] : run.cycles.length - 1;
+}
+
+function mapVisibleCycles() {
+  if (!rows.length) return null;
+  const a = Math.max(0, rowAtY(scroller.scrollTop));
+  let b = rowAtY(scroller.scrollTop + scroller.clientHeight - 1);
+  if (b < 0 || b >= rows.length || scroller.scrollTop + scroller.clientHeight >= totalH) b = rows.length - 1;   // past the last row
+  b = Math.max(a, b);
+  const first = rows[a], last = rows[Math.min(rows.length - 1, b)];
+  const lo = first.t === 'c' ? first.i : first.s != null ? run.secC0[first.s] : 0;
+  const hi = last.t === 'c' ? last.i : last.s != null ? run.secC0[Math.min(run.nSec, last.s + 1)] - 1 : run.cycles.length - 1;
+  return [Math.max(0, lo), Math.min(run.cycles.length - 1, Math.max(lo, hi))];
+}
+
+function drawMap() {
+  const cv = MAP.el;
+  const show = MAP.shown && mapHasData(run);
+  MAP.pane.style.display = show ? '' : 'none';
+  if (!show) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = MAP.pane.clientWidth, H = MAP.pane.clientHeight - 20;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  const d = mapData(run);
+  const v = MAP.view || mapFit(d, W, H);
+  const sx = x => W / 2 + (x - v.cx) * v.scale, sy = y => H / 2 + (y - v.cy) * v.scale;
+  MAP.toWorld = (px, py) => [v.cx + (px - W / 2) / v.scale, v.cy + (py - H / 2) / v.scale];
+  MAP.toScreen = (x, y) => [sx(x), sy(y)];
+
+  // 1 m grid
+  ctx.strokeStyle = '#f1efea'; ctx.lineWidth = 1; ctx.beginPath();
+  const [gx0, gy0] = MAP.toWorld(0, 0), [gx1, gy1] = MAP.toWorld(W, H);
+  for (let g = Math.ceil(gx0 / 1000) * 1000; g <= gx1; g += 1000) { ctx.moveTo(sx(g) + .5, 0); ctx.lineTo(sx(g) + .5, H); }
+  for (let g = Math.ceil(gy0 / 1000) * 1000; g <= gy1; g += 1000) { ctx.moveTo(0, sy(g) + .5); ctx.lineTo(W, sy(g) + .5); }
+  ctx.stroke();
+
+  // the world
+  if (d.sim && d.sim.world) {
+    ctx.strokeStyle = '#3b3f45'; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.beginPath();
+    for (const w of d.sim.world.walls || []) { ctx.moveTo(sx(w[0]), sy(w[1])); ctx.lineTo(sx(w[2]), sy(w[3])); }
+    ctx.stroke();
+    ctx.fillStyle = '#3b3f45';
+    for (const p of d.sim.world.posts || []) { ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), Math.max(1.5, p[2] * v.scale), 0, 2 * Math.PI); ctx.fill(); }
+  }
+
+  const vis = mapVisibleCycles();
+  const path = (arr, color, width, dash, from, to) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash); ctx.beginPath();
+    let pen = false;
+    for (let k = 0; k < d.idx.length; k++) {
+      const i = d.idx[k];
+      if (i < from || i > to) continue;
+      const x = arr[2 * k], y = arr[2 * k + 1];
+      if (!isFinite(x)) { pen = false; continue; }
+      if (pen) ctx.lineTo(sx(x), sy(y)); else { ctx.moveTo(sx(x), sy(y)); pen = true; }
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  const all = [0, run.cycles.length - 1];
+  path(d.dr, 'rgba(138,92,214,.35)', 1.2, [4, 3], ...all);
+  if (d.hasTruth) path(d.truth, 'rgba(47,111,222,.35)', 1.4, [], ...all);
+  if (vis) {   // the part of the run in view in the timeline, bolder
+    path(d.dr, '#8a5cd6', 2, [5, 3], vis[0], vis[1]);
+    if (d.hasTruth) path(d.truth, '#2f6fde', 2.4, [], vis[0], vis[1]);
+  }
+
+  // marks: blocked steps, front triggers, suspects, targets, start
+  const at = i => {
+    const x = run.cycles[i];
+    if (x.true) return [x.true[0], x.true[1]];
+    return x.pos ? [x.pos[0] + d.off[0], x.pos[1] + d.off[1]] : null;
+  };
+  ctx.fillStyle = 'rgba(192,54,54,.55)';
+  for (const i of d.bumps) { const p = at(i); ctx.fillRect(sx(p[0]) - 1.5, sy(p[1]) - 1.5, 3, 3); }
+  const an = run.analysis || { triggers: [] };
+  for (const t of an.triggers) {
+    const p = at(t.cycle); if (!p) continue;
+    ctx.fillStyle = t.level === 'likely phantom' ? '#c2187a' : t.level ? '#e08a1e' : '#d64545';
+    ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), t.level ? 4.5 : 3, 0, 2 * Math.PI); ctx.fill();
+  }
+  ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  for (const [name, p] of d.targets) {
+    const X = sx(p[0]), Y = sy(p[1]);
+    ctx.fillStyle = '#2e7d4f'; ctx.beginPath(); ctx.moveTo(X, Y - 6); ctx.lineTo(X + 6, Y); ctx.lineTo(X, Y + 6); ctx.lineTo(X - 6, Y); ctx.fill();
+    ctx.fillText(name, X + 9, Y);
+  }
+  if (d.idx.length) {
+    const p = at(d.idx[0]);
+    ctx.strokeStyle = '#2e7d4f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), 5, 0, 2 * Math.PI); ctx.stroke();
+  }
+
+  // Roz at the focus cycle, with its range rays
+  const fi = mapFocusCycle();
+  const fc = fi >= 0 ? run.cycles[fi] : null;
+  if (fc && (fc.true || fc.pos)) {
+    const [X, Y] = at(fi);
+    const yaw = fc.true ? fc.true[2] : fc.yaw;
+    if (yaw != null) {
+      const th = run.thresholds;
+      if (fc.rng) d.angles.forEach((a, k) => {
+        const raw = fc.rng[k];
+        if (raw == null) return;
+        const len = Math.min(raw, d.maxRange), ang = (yaw + a) * Math.PI / 180;
+        const limit = k === 2 ? th.front_obstacle : th.side_obstacle;
+        const near = raw < limit, far = raw >= d.maxRange - 30;
+        const ex = X + len * Math.cos(ang), ey = Y + len * Math.sin(ang);
+        ctx.strokeStyle = near ? '#d64545' : far ? 'rgba(120,120,120,.35)' : 'rgba(224,138,30,.85)';
+        ctx.lineWidth = near ? 2 : 1.3; ctx.setLineDash(far ? [3, 3] : []);
+        ctx.beginPath(); ctx.moveTo(sx(X), sy(Y)); ctx.lineTo(sx(ex), sy(ey)); ctx.stroke(); ctx.setLineDash([]);
+        if (!far) { ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(sx(ex), sy(ey), 2.5, 0, 2 * Math.PI); ctx.fill(); }
+      });
+      const R = Math.max(5, 130 * v.scale), ang = yaw * Math.PI / 180;
+      ctx.fillStyle = 'rgba(47,111,222,.18)'; ctx.strokeStyle = '#1f4fa8'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx(X), sy(Y), R, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx(X), sy(Y)); ctx.lineTo(sx(X) + R * 1.5 * Math.cos(ang), sy(Y) + R * 1.5 * Math.sin(ang)); ctx.stroke();
+      if (fc.true && fc.pos) {   // where Roz thinks it is
+        const q = [fc.pos[0] + d.off[0], fc.pos[1] + d.off[1]];
+        ctx.strokeStyle = '#8a5cd6'; ctx.setLineDash([3, 2]);
+        ctx.beginPath(); ctx.arc(sx(q[0]), sy(q[1]), Math.max(4, 60 * v.scale), 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // scale bar
+  const m = v.scale * 1000;
+  const bar = m > 120 ? 0.5 : m < 25 ? 5 : 1;
+  ctx.fillStyle = '#6b7178'; ctx.fillRect(10, H - 12, bar * m, 2);
+  ctx.textBaseline = 'bottom'; ctx.fillText(bar + ' m', 10, H - 15);
+
+  const legend = document.getElementById('mapLegend');
+  const err = (fc && fc.true && fc.pos) ? Math.hypot(fc.true[0] - fc.pos[0] - d.off[0], fc.true[1] - fc.pos[1] - d.off[1]) : null;
+  legend.innerHTML = (d.hasTruth ? '<span style="color:#2f6fde">━ true</span> ' : '') +
+    '<span style="color:#8a5cd6">┅ dead reckoned</span>' + (d.bumps.length ? ' <span style="color:#c03636">▪ blocked</span>' : '') +
+    ' <span style="color:#d64545">●</span> front turn <span style="color:#c2187a">●</span> phantom' +
+    (fc ? ' · cycle ' + fc.n + (err != null ? ', off by ' + Math.round(err) + ' mm' : '') : '');
+}
+
+(function mapEvents() {
+  const cv = MAP.el;
+  const pos = ev => { const b = cv.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; };
+  const current = () => MAP.view || mapFit(mapData(run), cv.clientWidth, cv.clientHeight);
+  cv.addEventListener('wheel', ev => {
+    if (!run || !MAP.toWorld) return;
+    ev.preventDefault();
+    const [px, py] = pos(ev), [wx, wy] = MAP.toWorld(px, py), v = current();
+    const k = Math.exp(-ev.deltaY * 0.0015), scale = Math.max(0.005, Math.min(3, v.scale * k));
+    const W = cv.clientWidth, H = cv.clientHeight;
+    MAP.view = { scale, cx: wx - (px - W / 2) / scale, cy: wy - (py - H / 2) / scale };
+    requestDraw();
+  }, { passive: false });
+  cv.addEventListener('mousedown', ev => { if (run) MAP.drag = { start: pos(ev), v: Object.assign({}, current()), moved: false }; });
+  window.addEventListener('mousemove', ev => {
+    if (!MAP.drag) return;
+    const [px, py] = pos(ev), dx = px - MAP.drag.start[0], dy = py - MAP.drag.start[1];
+    if (Math.abs(dx) + Math.abs(dy) > 3) MAP.drag.moved = true;
+    if (!MAP.drag.moved) return;
+    MAP.view = { scale: MAP.drag.v.scale, cx: MAP.drag.v.cx - dx / MAP.drag.v.scale, cy: MAP.drag.v.cy - dy / MAP.drag.v.scale };
+    requestDraw();
+  });
+  window.addEventListener('mouseup', ev => {
+    const drag = MAP.drag;
+    MAP.drag = null;
+    if (!drag || drag.moved || !run || !MAP.toScreen) return;
+    // a click: select the nearest cycle on the path (the true path if there is one)
+    const [px, py] = pos(ev), d = mapData(run);
+    const arr = d.hasTruth ? d.truth : d.dr;
+    let best = -1, bestD = 14 * 14;
+    for (let k = 0; k < d.idx.length; k++) {
+      if (!isFinite(arr[2 * k])) continue;
+      const [X, Y] = MAP.toScreen(arr[2 * k], arr[2 * k + 1]);
+      const dd = (X - px) ** 2 + (Y - py) ** 2;
+      if (dd < bestD) { bestD = dd; best = d.idx[k]; }
+    }
+    if (best >= 0) selectCycle(best);
+  });
+  cv.addEventListener('dblclick', () => { MAP.view = null; requestDraw(); });
+  document.getElementById('mapBtn').onclick = () => { MAP.shown = !MAP.shown; requestDraw(); };
+  new ResizeObserver(() => requestDraw()).observe(MAP.pane);
+})();
+
 // =============================================================================
 
 const live = { es: null, url: null, cur: null, link: null, dirty: false, count: 0, rateT: 0, rateN: 0, rate: 0,

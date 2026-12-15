@@ -36,6 +36,16 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   `python3 -m roz.analyse`; the two share their definitions and must change together.
 - **Compare runs** puts every loaded run's figures side by side, and copies them as a Markdown table
   for recording baselines (task 2). Click a column to open that run.
+- **Map** (top right, for cycle-log runs). A top-down view of the dead-reckoned path (`pos`,
+  dashed purple), with Roz and its five range rays at the focus cycle: the selected cycle (or the
+  first cycle of the selected second), else the hovered row, else the newest cycle in view. Rays
+  are orange for something in range and red under the trigger. The part of the run in view in the
+  timeline is drawn bolder. Front turns are red dots and likely phantoms magenta. For runs on the
+  simulated world (`python3 -m roz --sim`) it also draws the world, the true path (solid blue) and
+  blocked steps (red), with the dead-reckoned path shifted to start where the true one does, so
+  the legend can show how far off dead reckoning is. Scroll to zoom, drag to pan, double-click to
+  fit, click the path to go to that cycle, drag the pane's bottom edge to resize. The Map button
+  hides it.
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
   lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
 
