@@ -1,0 +1,93 @@
+2026-12-15|09:30:05|1219482|Robot|#########################################
+2026-12-15|09:30:05|1219483|Robot|ROZ - Starting run.
+2026-12-15|09:30:05|1219997|Robot|About to stand
+2026-12-15|09:30:05|1219998|Robot|BioloidInterface transition
+2026-12-15|09:30:05|1220043|Robot|Transitioning to a new pose: [598, 424, 456, 565, 429, 592, 424, 598, 456, 565, 429, 592, 511, 511, 511, 511]
+2026-12-15|09:30:05|1220044|Robot|Start positions: [600, 505, 156, 508, 237, 683, 384, 655, 283, 809, 251, 771, 609, 352, 750, 576]
+2026-12-15|09:30:07|1222032|Robot|Standing
+2026-12-15|09:30:07|1222033|Robot|Waiting for mission start
+2026-12-15|09:30:10|1224538|URC|Got URC packet: MISSION-STARTED Wander
+2026-12-15|09:30:10|1224539|Robot|Starting mission: Random Walk Navigator
+2026-12-15|09:30:10|1224546|Robot|Bus voltage 12.3 volts
+2026-12-15|09:30:10|1224547|FSM|navigation - Setting currentState to startState: Walking
+2026-12-15|09:30:10|1224548|FSM|navigation - Entering Walking
+2026-12-15|09:30:10|1225121|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:30:11|1225726|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:30:12|1226560|Robot|Bus voltage 11.6 volts
+2026-12-15|09:30:14|1228613|Robot|Bus voltage 11.4 volts
+2026-12-15|09:30:16|1230659|Robot|Bus voltage 11.5 volts
+2026-12-15|09:30:16|1230849|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:30:18|1232699|Robot|Bus voltage 11.6 volts
+2026-12-15|09:30:20|1234764|Robot|Bus voltage 12.1 volts
+2026-12-15|09:30:22|1236808|Robot|Bus voltage 11.6 volts
+2026-12-15|09:30:24|1238851|Robot|Bus voltage 12.1 volts
+2026-12-15|09:30:26|1240918|Robot|Bus voltage 11.9 volts
+2026-12-15|09:30:28|1242956|Robot|Bus voltage 12.2 volts
+2026-12-15|09:30:30|1245010|Robot|Bus voltage 11.9 volts
+2026-12-15|09:30:31|1246056|Navigator|Avoiding left side obstacle
+2026-12-15|09:30:31|1246451|Navigator|Avoiding front obstacle
+2026-12-15|09:30:31|1246452|FSM|navigation - Transitioning from Walking to Obstacle Avoidance
+2026-12-15|09:30:31|1246471|FSM|navigation - Exiting Walking
+2026-12-15|09:30:31|1246472|FSM|navigation - Entering Obstacle Avoidance
+2026-12-15|09:30:32|1247049|Robot|Bus voltage 12.1 volts
+2026-12-15|09:30:33|1247750|FSM|navigation - Transitioning from Obstacle Avoidance to Walking
+2026-12-15|09:30:33|1247769|FSM|navigation - Exiting Obstacle Avoidance
+2026-12-15|09:30:33|1247770|FSM|navigation - Entering Walking
+2026-12-15|09:30:33|1247771|Navigator|Avoiding left side obstacle
+2026-12-15|09:30:34|1249118|Robot|Bus voltage 12.3 volts
+2026-12-15|09:30:36|1251058|Navigator|Done avoiding side obstacle
+2026-12-15|09:30:36|1251159|Robot|Bus voltage 11.9 volts
+2026-12-15|09:30:38|1253205|Robot|Bus voltage 11.5 volts
+2026-12-15|09:30:40|1254849|Navigator|Avoiding front obstacle
+2026-12-15|09:30:40|1254850|FSM|navigation - Transitioning from Walking to Obstacle Avoidance
+2026-12-15|09:30:40|1254869|FSM|navigation - Exiting Walking
+2026-12-15|09:30:40|1254870|FSM|navigation - Entering Obstacle Avoidance
+2026-12-15|09:30:40|1254934|FSM|navigation - Transitioning from Obstacle Avoidance to Walking
+2026-12-15|09:30:40|1254955|FSM|navigation - Exiting Obstacle Avoidance
+2026-12-15|09:30:40|1254956|FSM|navigation - Entering Walking
+2026-12-15|09:30:40|1255261|Robot|Bus voltage 12.1 volts
+2026-12-15|09:30:42|1257316|Robot|Bus voltage 12.2 volts
+2026-12-15|09:30:44|1259320|Navigator|Avoiding front obstacle
+2026-12-15|09:30:44|1259321|FSM|navigation - Transitioning from Walking to Obstacle Avoidance
+2026-12-15|09:30:44|1259340|FSM|navigation - Exiting Walking
+2026-12-15|09:30:44|1259341|FSM|navigation - Entering Obstacle Avoidance
+2026-12-15|09:30:44|1259360|Robot|Bus voltage 12.0 volts
+2026-12-15|09:30:46|1260834|FSM|navigation - Transitioning from Obstacle Avoidance to Walking
+2026-12-15|09:30:46|1260854|FSM|navigation - Exiting Obstacle Avoidance
+2026-12-15|09:30:46|1260855|FSM|navigation - Entering Walking
+2026-12-15|09:30:46|1260856|Navigator|Avoiding left side obstacle
+2026-12-15|09:30:46|1261413|Robot|Bus voltage 12.0 volts
+2026-12-15|09:30:48|1263458|Robot|Bus voltage 11.6 volts
+2026-12-15|09:30:51|1265501|Robot|Bus voltage 11.6 volts
+2026-12-15|09:30:52|1267167|Navigator|Done avoiding side obstacle
+2026-12-15|09:30:53|1267557|Robot|Bus voltage 11.5 volts
+2026-12-15|09:30:54|1268980|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:30:55|1269616|Robot|Bus voltage 11.8 volts
+2026-12-15|09:30:57|1271656|Robot|Bus voltage 11.4 volts
+2026-12-15|09:30:57|1272420|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:30:58|1272574|Navigator|Avoiding right side obstacle
+2026-12-15|09:30:59|1273702|Robot|Bus voltage 11.8 volts
+2026-12-15|09:31:01|1275761|Robot|Bus voltage 12.2 volts
+2026-12-15|09:31:01|1276275|Navigator|Done avoiding side obstacle
+2026-12-15|09:31:01|1276337|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:31:02|1276521|Sensor|ERROR reading sensor group data - BusError(-1): device 131: got 0 of 26 bytes
+2026-12-15|09:31:03|1277808|Robot|Bus voltage 12.2 volts
+2026-12-15|09:31:05|1279871|Robot|Bus voltage 11.4 volts
+2026-12-15|09:31:06|1281078|Navigator|Avoiding front obstacle
+2026-12-15|09:31:06|1281079|FSM|navigation - Transitioning from Walking to Obstacle Avoidance
+2026-12-15|09:31:06|1281102|FSM|navigation - Exiting Walking
+2026-12-15|09:31:06|1281103|FSM|navigation - Entering Obstacle Avoidance
+2026-12-15|09:31:07|1281900|Robot|Bus voltage 12.0 volts
+2026-12-15|09:31:08|1282754|FSM|navigation - Transitioning from Obstacle Avoidance to Walking
+2026-12-15|09:31:08|1282774|FSM|navigation - Exiting Obstacle Avoidance
+2026-12-15|09:31:08|1282775|FSM|navigation - Entering Walking
+2026-12-15|09:31:08|1282776|Navigator|Avoiding right side obstacle
+2026-12-15|09:31:09|1283951|Robot|Bus voltage 12.2 volts
+2026-12-15|09:31:10|1284572|Robot|Interrupted: ending the mission (Ctrl-C again to exit at once)
+2026-12-15|09:31:10|1284573|Robot|Finished mission: Walking
+2026-12-15|09:31:10|1284574|Robot|Finishing the step: 17 cycles
+2026-12-15|09:31:10|1284935|Robot|Lying down
+2026-12-15|09:31:10|1284936|Robot|BioloidInterface transition
+2026-12-15|09:31:11|1286437|Robot|BioloidInterface transition
+2026-12-15|09:31:12|1287438|Robot|Torque off
+2026-12-15|09:31:16|1291439|Robot|Done navigation

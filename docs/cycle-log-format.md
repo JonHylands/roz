@@ -99,6 +99,12 @@ starts and ends, mission start and end, errors. That way a cycle log alone is en
 viewer, and per-cycle chatter (such as heading and distance-to-zone lines) moves out of the text
 log into `c` records.
 
+A `c` record is stamped when its cycle's work is done, so the events a cycle logs carry slightly
+*earlier* `ms` values than its `c` record (for example `Avoiding front obstacle` at 2166431, then
+that cycle's `c` at 2166434). The viewer attaches each event to the first `c` at or after it.
+A transition logged in one cycle takes effect in the next: its `Exiting` and `Entering` lines
+and the new `nav` value come one cycle later. (Noted 2026-12-15 from the first real runs.)
+
 ## `end`: the run finished
 
 ```json

@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roz run timeline</title>
+<style>
+  :root {
+    --bg: #fbfaf8; --panel: #ffffff; --ink: #1f2328; --muted: #6b7178; --faint: #9aa0a6;
+    --line: #e4e2dd; --sel: #dbe9ff; --hover: #f1efe9; --accent: #2f6fde;
+    --front: #d64545; --left: #e08a1e; --right: #8a5cd6; --err: #c03636;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: var(--ink);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+           background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 14px; margin: 0 6px 0 0; font-weight: 600; }
+  header select, header input, header button { font: inherit; padding: 3px 7px; border: 1px solid #cfccc5;
+           border-radius: 5px; background: #fff; color: var(--ink); }
+  header button { cursor: pointer; }
+  header button:hover { background: var(--hover); }
+  #runSelect { max-width: 520px; }
+  #find { width: 230px; }
+  #summary { padding: 5px 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel);
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 26px; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #timeline { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  #lanehead { display: block; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #viewport { flex: 1; position: relative; min-height: 0; }
+  #scroller { position: absolute; inset: 0; overflow-y: scroll; overflow-x: hidden; }
+  #spacer { width: 1px; }
+  #canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #detail { width: 340px; border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 10px 12px; }
+  #detail h2 { font-size: 13px; margin: 0 0 4px; }
+  #detail .sub { color: var(--muted); margin-bottom: 8px; }
+  #detail table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  #detail td { padding: 1px 4px; vertical-align: top; border-bottom: 1px solid #f0eee9; }
+  #detail td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
+  #detail .low { color: var(--front); font-weight: 600; }
+  #detail pre { white-space: pre-wrap; font-size: 11px; background: #f6f5f2; padding: 6px; border-radius: 4px; margin: 4px 0; }
+  #detail .ev { padding: 2px 0; cursor: pointer; }
+  #detail .ev:hover { text-decoration: underline; }
+  #detail .nav { display: flex; gap: 6px; margin: 8px 0; }
+  #detail .nav button { font: inherit; padding: 2px 8px; border: 1px solid #cfccc5; border-radius: 5px; background: #fff; cursor: pointer; }
+  #detail h3 { font-size: 12px; margin: 10px 0 3px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  #tip { position: fixed; pointer-events: none; background: #23272e; color: #fff; padding: 4px 7px; border-radius: 4px;
+         font-size: 12px; white-space: pre; display: none; z-index: 10; max-width: 600px; overflow: hidden; }
+  #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+           color: var(--muted); gap: 8px; text-align: center; padding: 20px; }
+  #empty .big { font-size: 16px; color: var(--ink); }
+  body.drag #viewport { outline: 3px dashed var(--accent); outline-offset: -6px; }
+  .kbd { border: 1px solid #cfccc5; border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Roz run timeline</h1>
+  <input type="file" id="files" multiple accept=".jsonl,.log,.txt,.json">
+  <select id="runSelect" title="Runs in the loaded files"></select>
+  <input id="find" placeholder="Find event text (Enter, Shift+Enter)" title="Jump to the next event whose source or text contains this">
+  <button id="collapse" title="Collapse every expanded second">Collapse all</button>
+  <span id="status" style="color:var(--muted)"></span>
+</header>
+<div id="summary"></div>
+<div id="main">
+  <div id="timeline">
+    <canvas id="lanehead"></canvas>
+    <div id="viewport">
+      <div id="scroller"><div id="spacer"></div></div>
+      <canvas id="canvas"></canvas>
+      <div id="empty">
+        <div class="big">Open a cycle log (.jsonl) and/or a text log (.log)</div>
+        <div>Use the file picker above, or drop files anywhere on the page. Both at once lines them up by the shared millisecond clock.</div>
+        <div>Click a second to expand it into its cycles; click a cycle for every logged value.
+          Keys: <span class="kbd">↑</span> <span class="kbd">↓</span> move, <span class="kbd">→</span> <span class="kbd">←</span> expand and collapse,
+          <span class="kbd">Enter</span> toggle.</div>
+      </div>
+    </div>
+  </div>
+  <div id="detail"></div>
+</div>
+<div id="tip"></div>
+
+<script>
+'use strict';
+
+// =============================================================================
+//   Parsing
+// =============================================================================
+
+const RANGE_NAMES = ['L', 'FL', 'F', 'FR', 'R'];
+
+function classify(src, msg) {
+  if (/^ERROR|WARNING|BusError|Error:|vvvvvvvv|Exception|failed|Traceback/i.test(msg) || src === 'Watchdog') return 'error';
+  if (/^Avoiding |^Done avoiding/.test(msg)) return 'avoid';
+  if (/^Starting mission|^Finished mission|^Interrupted|time limit|^Done navigation|^ROZ - Starting run|^Mission/.test(msg)) return 'mission';
+  if (src === 'FSM') return 'state';
+  if (/^Bus voltage/.test(msg)) return 'volts';
+  return 'other';
+}
+
+const KIND_COLOR = { error: '#c03636', avoid: '#d6731e', mission: '#2f6fde', state: '#6b7178', volts: '#9aa0a6', other: '#8b8f94' };
+const KIND_RANK = { mission: 0, avoid: 1, error: 2, state: 3, other: 4, volts: 5 };
+
+function makeEvent(ms, src, msg, origin) {
+  const ev = { ms, src, msg, kind: classify(src, msg), origin, extra: null, cycle: -1 };
+  const m = /^Bus voltage ([\d.]+) volts/.exec(msg);
+  if (m) ev.volts = parseFloat(m[1]);
+  return ev;
+}
+
+// Wall-clock strings carry no zone: hold them as if UTC and always format with UTC getters.
+function parseWall(date, time) { return Date.parse(date + 'T' + time + 'Z'); }
+function pad(n, w = 2) { return String(n).padStart(w, '0'); }
+function fmtWall(t, withMs) {
+  if (t == null || isNaN(t)) return '';
+  const d = new Date(t);
+  let s = pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds());
+  if (withMs) s += '.' + pad(d.getUTCMilliseconds(), 3);
+  return s;
+}
+function fmtDate(t) { const d = new Date(t); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+function fmtDur(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + ' s';
+  if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+  return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+}
+
+// --- cycle log ---------------------------------------------------------------
+
+function parseCycleLog(text, fileName) {
+  const runs = [];
+  let run = null, bad = 0;
+  const lines = text.split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    if (!line || line.charCodeAt(0) !== 123) { if (line.trim()) bad++; continue; }   // '{'
+    let r;
+    try { r = JSON.parse(line); } catch (e) { bad++; continue; }
+    if (r.k === 'run') {
+      run = { file: fileName, header: r, cycles: [], events: [], end: null };
+      runs.push(run);
+      continue;
+    }
+    if (!run) {   // records before any header (a mid-run capture): make a headerless run
+      run = { file: fileName, header: null, cycles: [], events: [], end: null };
+      runs.push(run);
+    }
+    if (r.k === 'c') run.cycles.push(r);
+    else if (r.k === 'ev') run.events.push(makeEvent(r.ms, r.src || '', r.msg || '', 'cycle log'));
+    else if (r.k === 'end') run.end = r;
+    // unknown kinds are skipped, as the spec says
+  }
+  return { runs, bad };
+}
+
+// --- text log ------------------------------------------------------------------
+
+const LINE_RE = /^(\d{4}-\d\d-\d\d)\|(\d\d:\d\d:\d\d)\|(.*)$/;
+
+function parseTextLog(text, fileName) {
+  const entries = [];
+  let bad = 0, prev = null;
+  const lines = text.split(/\r\n|\n|\r/);
+  let lineNo = 0;
+  for (const raw of lines) {
+    lineNo++;
+    const line = raw.replace(/\u0000/g, '').replace(/\s+$/, '');
+    if (!line) continue;
+    const m = LINE_RE.exec(line);
+    if (!m) {
+      if (prev) (prev.extra || (prev.extra = [])).push(line); else bad++;
+      continue;
+    }
+    let rest = m[3], ms = null;
+    const mm = /^(\d+)\|/.exec(rest);
+    if (mm) { ms = Number(mm[1]); rest = rest.slice(mm[0].length); }
+    const bar = rest.indexOf('|');
+    const src = bar >= 0 ? rest.slice(0, bar) : '';
+    const msg = bar >= 0 ? rest.slice(bar + 1) : rest;
+    prev = { wall: parseWall(m[1], m[2]), ms, src, msg, extra: null, line: lineNo };
+    entries.push(prev);
+  }
+
+  // Split into runs: at "ROZ - Starting run" (with its ##### line), or where the clock goes backwards.
+  const segments = [];
+  let cur = null;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const isHash = /^#{10,}$/.test(e.msg) && entries[i + 1] && /^ROZ - Starting run/.test(entries[i + 1].msg);
+    const isStart = /^ROZ - Starting run/.test(e.msg) && !(i > 0 && /^#{10,}$/.test(entries[i - 1].msg));
+    const backwards = cur && e.ms != null && cur.lastMs != null && e.ms < cur.lastMs - 1000;
+    if (!cur || isHash || isStart || backwards) {
+      cur = { entries: [], lastMs: null };
+      segments.push(cur);
+    }
+    cur.entries.push(e);
+    if (e.ms != null) cur.lastMs = e.ms;
+  }
+
+  const runs = [];
+  for (const seg of segments) {
+    const ents = seg.entries;
+    // Old logs have no millis field: make one from the wall clock (spread within each second).
+    const allMs = ents.every(e => e.ms != null);
+    let wallOffset;
+    if (allMs) {
+      wallOffset = -Infinity;
+      for (const e of ents) wallOffset = Math.max(wallOffset, e.wall - e.ms);
+    } else {
+      let lastWall = null, j = 0;
+      for (const e of ents) { j = e.wall === lastWall ? j + 1 : 0; lastWall = e.wall; e.ms = e.wall + Math.min(j, 999); }
+      wallOffset = 0;
+    }
+    const events = [], pseudo = [];
+    for (const e of ents) {
+      // Per-cycle chatter (Smalltalk and early Python): signals, not events.
+      let m;
+      if ((m = /^heading: (-?\d+) delta heading: (-?[\d.]+)/.exec(e.msg))) {
+        pseudo.push({ ms: e.ms, nav: e.src, heading: Number(m[1]), d_heading: Number(m[2]) });
+        continue;
+      }
+      if ((m = /^distance to zone: (-?[\d.]+)/.exec(e.msg))) {
+        const last = pseudo[pseudo.length - 1];
+        if (last && Math.abs(last.ms - e.ms) <= 5 && last.dist == null) last.dist = Number(m[1]);
+        else pseudo.push({ ms: e.ms, nav: e.src, dist: Number(m[1]) });
+        continue;
+      }
+      if (e.src === 'Turn Around' && (m = /^Robot heading: (-?\d+)/.exec(e.msg))) {
+        pseudo.push({ ms: e.ms, nav: e.src, heading: Number(m[1]) });
+        continue;
+      }
+      const ev = makeEvent(e.ms, e.src, e.msg, 'text log, line ' + e.line);
+      ev.extra = e.extra;
+      if (ev.extra && ev.kind !== 'error' && ev.extra.some(l => /Error|>>/.test(l))) ev.kind = 'error';
+      events.push(ev);
+    }
+    runs.push({ file: fileName, events, pseudo, wallOffset, first: ents[0], date: fmtDate(ents[0].wall) });
+  }
+  return { runs, bad, lines: entries.length };
+}
+
+// =============================================================================
+//   The run model
+// =============================================================================
+
+function hashColor(name) {
+  const fixed = {
+    'Walking': '#5fae6e', 'Obstacle Avoidance': '#d64545', 'Shutdown': '#8d9096',
+    'Walk To End Zone': '#4a86d8', 'Walk To Start Zone': '#36a3a3', 'Turn Around': '#9b6ad6',
+    'Start': '#b8b19a', 'Reached End Zone': '#c9a227', 'Reached Start Zone': '#c9a227', 'Finished': '#8d9096',
+  };
+  if (fixed[name]) return fixed[name];
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return 'hsl(' + (h % 360) + ',45%,58%)';
+}
+
+function lowerBound(arr, ms) {   // first index with arr[i].ms >= ms
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid].ms < ms) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+function spansFrom(points, endMs) {   // points: [{ms, name}] in time order -> [{ms0, ms1, name}]
+  const spans = [];
+  for (const p of points) {
+    const last = spans[spans.length - 1];
+    if (last && last.name === p.name) continue;
+    if (last) last.ms1 = p.ms;
+    spans.push({ ms0: p.ms, ms1: endMs, name: p.name });
+  }
+  return spans;
+}
+
+class Run {
+  constructor(o) {
+    Object.assign(this, o);   // title, header, cycles, events, wallOffset, files, pseudo, end
+    this.events.sort((a, b) => a.ms - b.ms);
+    this.cycles.sort((a, b) => a.ms - b.ms);
+    const times = [];
+    if (this.cycles.length) times.push(this.cycles[0].ms, this.cycles[this.cycles.length - 1].ms);
+    if (this.events.length) times.push(this.events[0].ms, this.events[this.events.length - 1].ms);
+    if (this.header && this.header.ms != null) times.push(this.header.ms);
+    if (this.end) times.push(this.end.ms);
+    this.t0 = Math.min(...times);
+    this.t1 = Math.max(...times);
+    this.nSec = Math.floor((this.t1 - this.t0) / 1000) + 1;
+    this.thresholds = Object.assign({ front_obstacle: 250, front_clear: 300, side_obstacle: 250 },
+                                    this.header && this.header.thresholds || {});
+    this.maxFwd = this.header && this.header.max_forward_speed || 120;
+    this.servos = this.header && this.header.servos || null;
+    this.rangeNames = this.header && this.header.ranges || RANGE_NAMES;
+    this.buildSpans();
+    this.attachEvents();
+    this.buildSeconds();
+    this.statCache = new Map();
+  }
+
+  wall(ms) { return this.wallOffset == null ? null : ms + this.wallOffset; }
+
+  buildSpans() {
+    const c = this.cycles;
+    if (c.length && c.some(x => x.nav != null)) {
+      this.navSpans = spansFrom(c.filter(x => x.nav != null).map(x => ({ ms: x.ms, name: x.nav })), c[c.length - 1].ms + 20);
+    } else {
+      const pts = [];
+      for (const e of this.events) {
+        const m = /^(.+?) - (?:Entering|Setting currentState to startState:) (.+)$/.exec(e.msg);
+        if (e.src === 'FSM' && m && m[1] !== 'watchdog') pts.push({ ms: e.ms, name: m[2] });
+        if (e.kind === 'mission' && /^Finished mission|^Done navigation|^Interrupted|^ROZ - Starting/.test(e.msg)) pts.push({ ms: e.ms, name: '' });
+      }
+      this.navSpans = spansFrom(pts, this.t1).filter(s => s.name);
+    }
+    // Missions: the header's mission for a cycle log, else Starting/Finished mission lines.
+    const ms = [];
+    let open = null;
+    for (const e of this.events) {
+      let m;
+      if ((m = /^Starting mission: (.+)$/.exec(e.msg))) {
+        if (open) { open.ms1 = e.ms; }
+        open = { ms0: e.ms, ms1: this.t1, name: m[1] };
+        ms.push(open);
+      } else if (open && /^Finished mission|^Done navigation|^ROZ - Starting run/.test(e.msg)) {
+        open.ms1 = e.ms; open = null;
+      }
+    }
+    if (this.header) {
+      const name = this.header.mission || this.header.navigator || 'run';
+      const endMs = this.end ? this.end.ms : this.t1;
+      if (!ms.some(s => s.ms0 <= this.header.ms + 50 && s.ms1 >= this.header.ms)) ms.push({ ms0: this.header.ms, ms1: endMs, name });
+      ms.sort((a, b) => a.ms0 - b.ms0);
+    }
+    this.missionSpans = ms;
+  }
+
+  attachEvents() {
+    // A cycle record is published after the events its cycle logged, so an event belongs to
+    // the first cycle stamped at or after it.
+    const c = this.cycles;
+    const window = c.length && c[0].k === 'c' ? 60 : 40;
+    for (const e of this.events) {
+      const i = lowerBound(c, e.ms);
+      e.cycle = (i < c.length && c[i].ms - e.ms <= window) ? i : -1;
+    }
+    this.volts = this.events.filter(e => e.volts != null).map(e => ({ ms: e.ms, v: e.volts }));
+    for (const x of c) if (typeof x.volts === 'number') this.volts.push({ ms: x.ms, v: x.volts });
+    this.volts.sort((a, b) => a.ms - b.ms);
+  }
+
+  sec(ms) { return Math.floor((ms - this.t0) / 1000); }
+
+  buildSeconds() {
+    const n = this.nSec, c = this.cycles;
+    this.secC0 = new Int32Array(n + 1);
+    // cycles are sorted, so each second's cycles are one contiguous run
+    let ci = 0;
+    for (let s = 0; s <= n; s++) {
+      const lim = this.t0 + s * 1000;
+      while (ci < c.length && c[ci].ms < lim) ci++;
+      this.secC0[s] = ci;
+    }
+    this.secC0[n] = c.length;
+    this.secEv = new Array(n);
+    for (let s = 0; s < n; s++) this.secEv[s] = null;
+    this.events.forEach((e, idx) => {
+      const s = Math.min(n - 1, this.sec(e.cycle >= 0 ? c[e.cycle].ms : e.ms));
+      (this.secEv[s] || (this.secEv[s] = [])).push(idx);
+    });
+    this.secVolts = new Array(n).fill(null);
+    for (const v of this.volts) {
+      const s = this.sec(v.ms);
+      if (s < 0 || s >= n) continue;
+      const cur = this.secVolts[s];
+      this.secVolts[s] = cur ? [Math.min(cur[0], v.v), Math.max(cur[1], v.v)] : [v.v, v.v];
+    }
+  }
+
+  cyclesOf(s) { return [this.secC0[s], this.secC0[s + 1]]; }
+  isEmpty(s) { return this.secC0[s] === this.secC0[s + 1] && !this.secEv[s] && !this.secVolts[s]; }
+
+  // min and max of get(cycle) over second s (cached)
+  stat(key, s, get) {
+    const k = key + ':' + s;
+    let r = this.statCache.get(k);
+    if (r !== undefined) return r;
+    const [a, b] = this.cyclesOf(s);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = a; i < b; i++) {
+      const v = get(this.cycles[i]);
+      if (v == null || isNaN(v)) continue;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    r = lo === Infinity ? null : [lo, hi];
+    this.statCache.set(k, r);
+    return r;
+  }
+
+  // heading-style circular range over second s: [lo, hi] unwrapped (hi - lo <= 360)
+  circStat(key, s, get) {
+    const k = key + ':' + s;
+    let r = this.statCache.get(k);
+    if (r !== undefined) return r;
+    const [a, b] = this.cyclesOf(s);
+    let prev = null, lo = Infinity, hi = -Infinity;
+    for (let i = a; i < b; i++) {
+      let v = get(this.cycles[i]);
+      if (v == null || isNaN(v)) continue;
+      if (prev != null) { while (v - prev > 180) v -= 360; while (v - prev < -180) v += 360; }
+      prev = v;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    r = lo === Infinity ? null : [lo, Math.min(hi, lo + 360)];
+    this.statCache.set(k, r);
+    return r;
+  }
+
+  has(get) { return this.cycles.some(c => { const v = get(c); return v != null && !isNaN(v); }); }
+}
+
+// --- loading and merging -----------------------------------------------------
+
+const loaded = { cycleRuns: [], textRuns: [], files: [] };
+let runs = [];
+
+function buildRunList() {
+  const list = [];
+  const used = new Set();
+  for (const cr of loaded.cycleRuns) {
+    const cyc = cr.cycles;
+    const h = cr.header;
+    const startMs = h ? h.ms : (cyc[0] ? cyc[0].ms : (cr.events[0] || {}).ms);
+    const endMs = cr.end ? cr.end.ms : (cyc.length ? cyc[cyc.length - 1].ms : startMs);
+    const date = h && h.start ? h.start.slice(0, 10) : null;
+    let wallOffset = h && h.start ? Date.parse(h.start + 'Z') - h.ms : null;
+    // A matching text log run: same date, its millis cover the cycle log's.
+    let events = cr.events.slice();
+    const files = [cr.file];
+    for (const tr of loaded.textRuns) {
+      if (date && tr.date !== date) continue;
+      const evs = tr.events;
+      if (!evs.length) continue;
+      const a = evs[0].ms, b = evs[evs.length - 1].ms;
+      if (b < startMs || a > endMs) continue;
+      used.add(tr);
+      files.push(tr.file);
+      if (wallOffset == null) wallOffset = tr.wallOffset;
+      // Text lines from just before and after the run give context (standing, lying down).
+      const seen = new Set(events.map(e => e.ms + '|' + e.src + '|' + e.msg));
+      for (const e of evs) {
+        if (e.ms < startMs - 15000 || e.ms > endMs + 15000) continue;
+        const key = e.ms + '|' + e.src + '|' + e.msg;
+        if (seen.has(key)) { if (e.extra) { const m = events.find(x => x.ms + '|' + x.src + '|' + x.msg === key); if (m) m.extra = e.extra; } continue; }
+        events.push(Object.assign({}, e));
+      }
+    }
+    const title = (h ? (h.mission || h.navigator) : 'run') + ' · ' + (h && h.start ? h.start.replace('T', ' ') : cr.file);
+    list.push(new Run({ title, kind: 'cycle', header: h, cycles: cyc, events, end: cr.end, wallOffset, files, pseudo: null }));
+  }
+  for (const tr of loaded.textRuns) {
+    if (!tr.events.length && !tr.pseudo.length) continue;
+    const missions = [...new Set(tr.events.map(e => (/^Starting mission: (.+)$/.exec(e.msg) || [])[1]).filter(Boolean))];
+    const first = tr.first;
+    const title = 'text · ' + fmtDate(first.wall) + ' ' + fmtWall(first.wall) + ' (line ' + first.line + ') · ' +
+                  (missions.length ? missions.join(', ') : 'no mission') + (used.has(tr) ? ' (also in a cycle log)' : '');
+    const run = new Run({ title, kind: 'text', header: null, cycles: tr.pseudo, events: tr.events.map(e => Object.assign({}, e)),
+                          end: null, wallOffset: tr.wallOffset, files: [tr.file], pseudo: true });
+    list.push(run);
+  }
+  // Cycle-log runs first, by start time; then text runs in file order (the Pi's clock could
+  // restart at the same time on every boot, so their wall times don't sort).
+  const cyc = list.filter(r => r.kind === 'cycle').sort((a, b) => (a.wall(a.t0) || 0) - (b.wall(b.t0) || 0));
+  return cyc.concat(list.filter(r => r.kind !== 'cycle'));
+}
+
+async function loadFiles(fileList) {
+  const notes = [];
+  for (const f of fileList) {
+    const text = await f.text();
+    const isCycle = /\.jsonl?$/i.test(f.name) || /^\s*\{/.test(text.slice(0, 200));
+    if (isCycle) {
+      const r = parseCycleLog(text, f.name);
+      loaded.cycleRuns.push(...r.runs);
+      notes.push(f.name + ': ' + r.runs.length + ' run' + (r.runs.length === 1 ? '' : 's') + (r.bad ? ', ' + r.bad + ' bad lines' : ''));
+    } else {
+      const r = parseTextLog(text, f.name);
+      loaded.textRuns.push(...r.runs);
+      notes.push(f.name + ': ' + r.lines + ' lines, ' + r.runs.length + ' runs' + (r.bad ? ', ' + r.bad + ' unparsed' : ''));
+    }
+    loaded.files.push(f.name);
+  }
+  runs = buildRunList();
+  const sel = document.getElementById('runSelect');
+  sel.innerHTML = '';
+  runs.forEach((r, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    const dur = fmtDur(r.t1 - r.t0);
+    o.textContent = r.title + ' · ' + dur + (r.kind === 'cycle' ? ' · ' + r.cycles.length + ' cycles' : '');
+    sel.appendChild(o);
+  });
+  document.getElementById('status').textContent = notes.join('; ');
+  // Show the newest cycle-log run if there is one, else the first text run with a mission.
+  let pick = runs.findIndex(r => r.kind === 'cycle' && r.files.some(f => fileList[0] && f === fileList[0].name));
+  if (pick < 0) pick = runs.findIndex(r => r.kind === 'cycle');
+  if (pick < 0) pick = runs.findIndex(r => r.missionSpans.length);
+  if (pick < 0) pick = 0;
+  if (runs.length) { sel.value = pick; selectRun(runs[pick]); }
+}
+
+// =============================================================================
+//   Lanes
+// =============================================================================
+
+const ROW_SEC = 22, ROW_SUB = 16, ROW_GAP = 18;
+let run = null;
+let rows = [], rowTop = new Float64Array(1), totalH = 0;
+let expanded = new Set();
+let selected = null;   // {t, s, i|e}
+let lanes = [];
+
+function xOf(v, lo, hi, x, w) {
+  const p = 3;
+  return x + p + (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (w - 2 * p);
+}
+
+// A row's time window, for drawing spans proportionally down the row.
+function rowWindow(r) {
+  if (r.t === 's') return [run.t0 + r.s * 1000, run.t0 + (r.s + 1) * 1000];
+  if (r.t === 'g') return [run.t0 + r.s * 1000, run.t0 + (r.s1 + 1) * 1000];
+  if (r.t === 'c') {
+    const c = run.cycles, ms = c[r.i].ms;
+    // a cycle covers the time since the previous cycle (its events were logged then)
+    const prev = r.i > 0 ? c[r.i - 1].ms : ms - 20;
+    return [Math.max(prev, ms - 100), ms];
+  }
+  const ms = run.events[r.e].ms;
+  return [ms, ms + 1];
+}
+
+function drawSpans(ctx, spans, x, y, w, h, win, labelRows) {
+  const [a, b] = win;
+  for (let i = lowerBoundSpan(spans, a); i < spans.length && spans[i].ms0 < b; i++) {
+    const sp = spans[i];
+    if (sp.ms1 <= a) continue;
+    const y0 = y + Math.max(0, (sp.ms0 - a) / (b - a)) * h;
+    const y1 = y + Math.min(1, (sp.ms1 - a) / (b - a)) * h;
+    ctx.fillStyle = hashColor(sp.name);
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(x + 2, y0, w - 4, Math.max(1, y1 - y0));
+    ctx.globalAlpha = 1;
+    if (labelRows && sp.ms0 >= a && sp.ms0 < b) labelRows.push({ y: y0, name: sp.name, x, w });
+  }
+}
+function lowerBoundSpan(spans, ms) {
+  let lo = 0, hi = spans.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (spans[mid].ms1 <= ms) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+function spanAt(spans, ms) {
+  const i = lowerBoundSpan(spans, ms);
+  return i < spans.length && spans[i].ms0 <= ms ? spans[i] : null;
+}
+
+// A min/max band (second rows) or a point with a line to the next cycle (cycle rows).
+function drawSignal(ctx, r, x, y, w, h, o) {
+  const lo = o.lo, hi = o.hi;
+  if (r.t === 's') {
+    const st = o.circ ? run.circStat(o.id, r.s, o.get) : run.stat(o.id, r.s, o.get);
+    if (!st) return;
+    const color = o.colorFor ? o.colorFor(st) : o.color;
+    ctx.fillStyle = color;
+    if (o.circ) {
+      let a = st[0], b = st[1];
+      const off = Math.floor(a / 360) * 360;
+      a -= off; b -= off;
+      bandSeg(ctx, a, Math.min(b, 360), lo, hi, x, y, w, h);
+      if (b > 360) bandSeg(ctx, 0, b - 360, lo, hi, x, y, w, h);
+    } else {
+      bandSeg(ctx, st[0], st[1], lo, hi, x, y, w, h);
+    }
+  } else if (r.t === 'c') {
+    const c = run.cycles[r.i];
+    const v = o.get(c);
+    if (v == null || isNaN(v)) return;
+    const px = xOf(o.circ ? ((v % 360) + 360) % 360 : v, lo, hi, x, w);
+    const next = rows[r.idx + 1];
+    if (next && next.t === 'c' && next.i === r.i + 1) {
+      const nv = o.get(run.cycles[next.i]);
+      if (nv != null && !isNaN(nv) && !(o.circ && Math.abs(nv - v) > 180)) {
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(px, y + h / 2);
+        ctx.lineTo(xOf(o.circ ? ((nv % 360) + 360) % 360 : nv, lo, hi, x, w), y + h + ROW_SUB / 2);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = o.colorFor ? o.colorFor([v, v]) : o.color;
+    ctx.beginPath();
+    ctx.arc(px, y + h / 2, 2.2, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+}
+function bandSeg(ctx, a, b, lo, hi, x, y, w, h) {
+  const x0 = xOf(a, lo, hi, x, w), x1 = xOf(b, lo, hi, x, w);
+  ctx.fillRect(x0, y + 5, Math.max(2, x1 - x0), h - 10);
+}
+
+function vline(ctx, v, lo, hi, x, w, y, h, color, dash) {
+  const px = Math.round(xOf(v, lo, hi, x, w)) + 0.5;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function makeLanes(r) {
+  const L = [];
+  const th = r.thresholds;
+  L.push({
+    id: 'time', title: 'time', w: 118, fixed: true,
+    draw(ctx, row, x, y, w, h) {
+      ctx.fillStyle = row.t === 's' ? '#1f2328' : '#6b7178';
+      ctx.font = (row.t === 's' ? '12px ' : '11px ') + 'ui-monospace, Menlo, Consolas, monospace';
+      ctx.textBaseline = 'middle';
+      if (row.t === 's') {
+        const tri = expanded.has(row.s) ? '▾' : '▸';
+        const wall = r.wall(r.t0 + row.s * 1000);
+        ctx.fillText(tri + ' ' + (wall != null ? fmtWall(wall) : '') + '  +' + row.s, x + 4, y + h / 2);
+      } else if (row.t === 'c') {
+        const c = r.cycles[row.i];
+        const off = c.ms - (r.t0 + row.s * 1000);
+        ctx.fillText('   .' + pad(off, 3) + (c.n != null ? ' #' + c.n : '') + (c.step != null ? ' s' + c.step : ''), x + 4, y + h / 2);
+      } else if (row.t === 'e') {
+        const off = r.events[row.e].ms - (r.t0 + row.s * 1000);
+        ctx.fillText('   .' + pad(off, 3), x + 4, y + h / 2);
+      } else if (row.t === 'g') {
+        ctx.fillText('  ⋮ +' + row.s + '…' + row.s1, x + 4, y + h / 2);
+      }
+    },
+    tip(row) {
+      if (row.t === 'c') { const c = r.cycles[row.i]; return 'ms ' + c.ms + '  ' + fmtWall(r.wall(c.ms), true); }
+      if (row.t === 'g') return fmtDur((row.s1 - row.s + 1) * 1000) + ' with nothing logged';
+      return null;
+    },
+  });
+  if (r.missionSpans.length) L.push({
+    id: 'mission', title: 'mis', w: 14, fixed: true,
+    draw(ctx, row, x, y, w, h) { drawSpans(ctx, r.missionSpans, x, y, w, h, rowWindow(row)); },
+    tip(row) { const sp = spanAt(r.missionSpans, rowWindow(row)[0]); return sp ? 'Mission: ' + sp.name : null; },
+  });
+  L.push({
+    id: 'nav', title: 'navigator state', w: 128, fixed: true, labels: true,
+    draw(ctx, row, x, y, w, h, labels) { drawSpans(ctx, r.navSpans, x, y, 12, h, rowWindow(row), labels); },
+    tip(row) {
+      const win = rowWindow(row);
+      const names = r.navSpans.filter(sp => sp.ms0 < win[1] && sp.ms1 > win[0]).map(sp => sp.name);
+      return names.length ? names.join(' → ') : null;
+    },
+  });
+  if (r.has(c => c.dec !== undefined ? 0 : null)) L.push({
+    id: 'dec', title: 'dec', w: 16, fixed: true,
+    draw(ctx, row, x, y, w, h) {
+      const DC = { front: getCss('--front'), 'side-left': getCss('--left'), 'side-right': getCss('--right') };
+      let a, b;
+      if (row.t === 's') [a, b] = r.cyclesOf(row.s); else if (row.t === 'c') { a = row.i; b = row.i + 1; } else return;
+      if (a >= b) return;
+      const [w0, w1] = rowWindow(row);
+      for (let i = a; i < b; i++) {
+        const c = r.cycles[i];
+        if (!c.dec) continue;
+        const t0 = i > 0 ? r.cycles[i - 1].ms : c.ms - 20;
+        const y0 = row.t === 's' ? y + (Math.max(t0, w0) - w0) / (w1 - w0) * h : y;
+        const y1 = row.t === 's' ? y + (c.ms - w0) / (w1 - w0) * h : y + h;
+        ctx.fillStyle = DC[c.dec] || '#888';
+        ctx.fillRect(x + 3, y0, w - 6, Math.max(1, y1 - y0));
+      }
+    },
+    tip(row) {
+      if (row.t === 'c') return 'decision: ' + (r.cycles[row.i].dec || 'none');
+      if (row.t !== 's') return null;
+      const [a, b] = r.cyclesOf(row.s), n = {};
+      for (let i = a; i < b; i++) { const d = r.cycles[i].dec; if (d) n[d] = (n[d] || 0) + 1; }
+      const k = Object.keys(n);
+      return k.length ? 'decisions (cycles): ' + k.map(d => d + ' ' + n[d]).join(', ') : 'no avoidance decision';
+    },
+  });
+
+  // The five ranges: raw min-max (light) and the 5-sample average (dark), with thresholds.
+  const RLO = 0, RHI = 1000;
+  for (let i = 0; i < 5; i++) {
+    const getRaw = c => c.rng ? c.rng[i] : null, getAvg = c => c.rng_avg ? c.rng_avg[i] : null;
+    if (!r.has(getRaw) && !r.has(getAvg)) continue;
+    const name = r.rangeNames[i] || RANGE_NAMES[i];
+    const trig = i === 2 ? th.front_obstacle : th.side_obstacle;
+    const clear = i === 2 ? th.front_clear : null;
+    L.push({
+      id: 'rng' + i, title: name + ' mm', w: 74, scale: [RLO, RHI], marks: clear ? [trig, clear] : [trig],
+      bg(ctx, x, y, w, h) {
+        vline(ctx, trig, RLO, RHI, x, w, y, h, 'rgba(214,69,69,.55)', [3, 3]);
+        if (clear) vline(ctx, clear, RLO, RHI, x, w, y, h, 'rgba(120,120,120,.35)', [2, 4]);
+      },
+      draw(ctx, row, x, y, w, h) {
+        drawSignal(ctx, row, x, y, w, h, { id: 'raw' + i, get: getRaw, lo: RLO, hi: RHI,
+          color: row.t === 's' ? 'rgba(90,140,200,.35)' : '#9dbbe0',
+          colorFor: st => st[0] < trig ? (row.t === 's' ? 'rgba(224,138,30,.55)' : '#e08a1e') : (row.t === 's' ? 'rgba(90,140,200,.35)' : '#9dbbe0') });
+        drawSignal(ctx, row, x, y + (row.t === 's' ? 3 : 0), w, h - (row.t === 's' ? 6 : 0), { id: 'avg' + i, get: getAvg, lo: RLO, hi: RHI,
+          color: '#2b5b9a', colorFor: st => st[0] < trig ? '#d64545' : '#2b5b9a' });
+      },
+      tip(row) {
+        if (row.t === 's') {
+          const a = r.stat('raw' + i, row.s, getRaw), b = r.stat('avg' + i, row.s, getAvg);
+          return name + ' raw ' + (a ? a[0] + '–' + a[1] : '—') + '   avg ' + (b ? b[0] + '–' + b[1] : '—') + '   (trigger ' + trig + ')';
+        }
+        if (row.t === 'c') { const c = r.cycles[row.i]; return name + ' raw ' + getRaw(c) + '   avg ' + getAvg(c); }
+        return null;
+      },
+    });
+  }
+
+  const sig = (id, title, w, get, lo, hi, color, extra) => {
+    if (!r.has(get)) return;
+    L.push(Object.assign({
+      id, title, w, scale: [lo, hi],
+      draw(ctx, row, x, y, ww, h) { drawSignal(ctx, row, x, y, ww, h, Object.assign({ id, get, lo, hi, color }, extra || {})); },
+      tip(row) {
+        const f = extra && extra.fmt || (v => v);
+        if (row.t === 's') {
+          const st = extra && extra.circ ? r.circStat(id, row.s, get) : r.stat(id, row.s, get);
+          if (!st) return null;
+          const norm = v => extra && extra.circ ? ((Math.round(v) % 360) + 360) % 360 : v;
+          return title + ' ' + f(norm(st[0])) + (st[0] !== st[1] ? '–' + f(norm(st[1])) : '');
+        }
+        if (row.t === 'c') { const v = get(r.cycles[row.i]); return v == null ? null : title + ' ' + f(v); }
+        return null;
+      },
+    }, extra && extra.lane || {}));
+  };
+  sig('pitch', 'pitch °', 64, c => c.pitch, -15, 15, '#7a4fb5', { lane: { bg(ctx, x, y, w, h) { vline(ctx, 0, -15, 15, x, w, y, h, '#ddd'); } } });
+  sig('heading', 'heading °', 64, c => c.heading, 0, 360, '#2f8a6b', { circ: true });
+  sig('fwd', 'fwd', 52, c => c.fwd, 0, r.maxFwd, '#c07a1a');
+  sig('rot', 'rot', 52, c => c.rot, -0.75, 0.75, '#b8456e',
+      { fmt: v => v.toFixed(2), lane: { bg(ctx, x, y, w, h) { vline(ctx, 0, -0.75, 0.75, x, w, y, h, '#ddd'); } } });
+  sig('dist', 'zone mm', 60, c => c.dist, 0, 5000, '#4a86d8');
+  if (r.volts.length) L.push({
+    id: 'volts', title: 'volts', w: 52, scale: [9, 13],
+    bg(ctx, x, y, w, h) { vline(ctx, 9.6, 9, 13, x, w, y, h, 'rgba(214,69,69,.45)', [3, 3]); },
+    draw(ctx, row, x, y, w, h) {
+      let st = null;
+      if (row.t === 's') st = r.secVolts[row.s];
+      else if (row.t === 'c' || row.t === 'e') {
+        const [a, b] = rowWindow(row);
+        for (const v of r.volts) if (v.ms >= a - (row.t === 'c' ? 0 : 0) && v.ms <= b) st = [v.v, v.v];
+      }
+      if (!st) return;
+      ctx.fillStyle = st[0] < 9.6 ? '#d64545' : '#55606b';
+      const px = xOf(st[0], 9, 13, x, w);
+      ctx.beginPath(); ctx.arc(px, y + h / 2, 3, 0, 2 * Math.PI); ctx.fill();
+      if (st[1] !== st[0]) { const p2 = xOf(st[1], 9, 13, x, w); ctx.fillRect(px, y + h / 2 - 1, p2 - px, 2); }
+    },
+    tip(row) {
+      const st = row.t === 's' ? r.secVolts[row.s] : null;
+      return st ? 'bus ' + st[0].toFixed(1) + (st[1] !== st[0] ? '–' + st[1].toFixed(1) : '') + ' V (shutdown under 9.6)' : null;
+    },
+  });
+  L.push({
+    id: 'events', title: 'events', w: 0, flex: true,
+    draw(ctx, row, x, y, w, h) {
+      let idxs = [];
+      if (row.t === 's') idxs = r.secEv[row.s] || [];
+      else if (row.t === 'c') idxs = eventsOfCycle(row.i);
+      else if (row.t === 'e') idxs = [row.e];
+      else return;
+      if (row.t === 's') {
+        const [a, b] = r.cyclesOf(row.s);
+        let fails = 0;
+        for (let i = a; i < b; i++) if (r.cycles[i].head_ok === false) fails++;
+        if (fails) idxs = idxs.concat([{ fake: 'head read failed ×' + fails }]);
+      } else if (row.t === 'c' && r.cycles[row.i].head_ok === false) idxs = idxs.concat([{ fake: 'head read failed' }]);
+      if (!idxs.length) return;
+      const evs = idxs.map(i => typeof i === 'number' ? r.events[i] : { kind: 'error', msg: i.fake, src: '' });
+      const shown = row.t === 's' ? evs.filter(e => e.kind !== 'volts') : evs;
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      // dots, one per event, then the most telling message
+      let px = x + 4;
+      for (const e of shown.slice(0, 12)) {
+        ctx.fillStyle = KIND_COLOR[e.kind];
+        ctx.beginPath(); ctx.arc(px + 3, y + h / 2, 3, 0, 2 * Math.PI); ctx.fill();
+        px += 8;
+      }
+      if (shown.length > 12) px += 4;
+      const pick = shown.slice().sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind])[0];
+      if (!pick) return;
+      let text = (pick.src && pick.kind !== 'avoid' ? pick.src + ': ' : '') + pick.msg + (pick.extra ? '  [+' + pick.extra.length + ' lines]' : '');
+      if (row.t !== 's' && shown.length > 1) text = shown.map(e => e.msg).join('  ·  ');
+      else if (shown.length > 1) text += '   (+' + (shown.length - 1) + ')';
+      ctx.fillStyle = pick.kind === 'error' ? KIND_COLOR.error : pick.kind === 'state' || pick.kind === 'volts' ? '#55606b' : '#1f2328';
+      ctx.save();
+      ctx.beginPath(); ctx.rect(px + 4, y, x + w - px - 8, h); ctx.clip();
+      ctx.fillText(text, px + 6, y + h / 2);
+      ctx.restore();
+    },
+    tip(row) {
+      let idxs = [];
+      if (row.t === 's') idxs = r.secEv[row.s] || [];
+      else if (row.t === 'c') idxs = eventsOfCycle(row.i);
+      else if (row.t === 'e') idxs = [row.e];
+      if (!idxs.length) return null;
+      const lines = idxs.slice(0, 25).map(i => { const e = r.events[i]; return fmtWall(r.wall(e.ms), true) + '  ' + e.src + ': ' + e.msg; });
+      if (idxs.length > 25) lines.push('… ' + (idxs.length - 25) + ' more');
+      return lines.join('\n');
+    },
+  });
+  return L;
+}
+
+const cssCache = {};
+function getCss(name) { return cssCache[name] || (cssCache[name] = getComputedStyle(document.documentElement).getPropertyValue(name).trim()); }
+
+let cycleEvents = null;   // cycle index -> [event indexes]
+function eventsOfCycle(i) { return cycleEvents.get(i) || []; }
+
+// =============================================================================
+//   Rows, layout, drawing
+// =============================================================================
+
+const canvas = document.getElementById('canvas');
+const headCanvas = document.getElementById('lanehead');
+const scroller = document.getElementById('scroller');
+const spacer = document.getElementById('spacer');
+const viewport = document.getElementById('viewport');
+const HEAD_H = 34;
+
+function selectRun(r) {
+  run = r;
+  expanded = new Set();
+  selected = null;
+  cycleEvents = new Map();
+  r.events.forEach((e, idx) => { if (e.cycle >= 0) { const l = cycleEvents.get(e.cycle); if (l) l.push(idx); else cycleEvents.set(e.cycle, [idx]); } });
+  lanes = makeLanes(r);
+  document.getElementById('empty').style.display = 'none';
+  buildRows();
+  scroller.scrollTop = 0;
+  layout();
+  showSummary();
+  showDetail();
+}
+
+function buildRows() {
+  rows = [];
+  if (!run) return;
+  const n = run.nSec;
+  let gapStart = -1;
+  const flushGap = (end) => {
+    if (gapStart < 0) return;
+    if (end - gapStart >= 3) rows.push({ t: 'g', s: gapStart, s1: end - 1 });
+    else for (let s = gapStart; s < end; s++) rows.push({ t: 's', s });
+    gapStart = -1;
+  };
+  for (let s = 0; s < n; s++) {
+    if (run.isEmpty(s)) { if (gapStart < 0) gapStart = s; continue; }
+    flushGap(s);
+    rows.push({ t: 's', s });
+    if (expanded.has(s)) {
+      const [a, b] = run.cyclesOf(s);
+      const solo = (run.secEv[s] || []).filter(i => run.events[i].cycle < 0);
+      let j = 0;
+      for (let i = a; i < b; i++) {
+        while (j < solo.length && run.events[solo[j]].ms <= run.cycles[i].ms) rows.push({ t: 'e', s, e: solo[j++] });
+        rows.push({ t: 'c', s, i });
+      }
+      while (j < solo.length) rows.push({ t: 'e', s, e: solo[j++] });
+    }
+  }
+  flushGap(n);
+  rowTop = new Float64Array(rows.length + 1);
+  let y = 0;
+  rows.forEach((r, k) => { r.idx = k; rowTop[k] = y; y += rowH(r); });
+  rowTop[rows.length] = y;
+  totalH = y;
+  spacer.style.height = (totalH + 40) + 'px';
+}
+
+function rowH(r) { return r.t === 's' ? ROW_SEC : r.t === 'g' ? ROW_GAP : ROW_SUB; }
+function rowAtY(y) {
+  let lo = 0, hi = rows.length - 1;
+  if (hi < 0 || y < 0 || y >= totalH) return -1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rowTop[mid] <= y) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
+function layout() {
+  const W = scroller.clientWidth, H = viewport.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  for (const [cv, h] of [[canvas, H], [headCanvas, HEAD_H]]) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = W + 'px'; cv.style.height = h + 'px';
+  }
+  let fixedW = 0;
+  for (const l of lanes) if (!l.flex) fixedW += l.w;
+  let x = 0;
+  for (const l of lanes) {
+    l.x = x;
+    if (l.flex) l.w = Math.max(220, W - fixedW);
+    x += l.w;
+  }
+  draw();
+  drawHead();
+}
+
+function drawHead() {
+  const ctx = headCanvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, headCanvas.width, HEAD_H);
+  ctx.textBaseline = 'alphabetic';
+  for (const l of lanes) {
+    ctx.fillStyle = '#1f2328';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.save(); ctx.beginPath(); ctx.rect(l.x, 0, l.w, HEAD_H); ctx.clip();
+    ctx.fillText(l.title, l.x + 4, 14);
+    if (l.scale) {
+      ctx.font = '10px system-ui, sans-serif';
+      ctx.fillStyle = '#9aa0a6';
+      ctx.fillText(String(l.scale[0]), l.x + 3, 28);
+      const hs = String(l.scale[1]);
+      ctx.fillText(hs, l.x + l.w - 3 - ctx.measureText(hs).width, 28);
+      for (const m of l.marks || []) {
+        const px = xOf(m, l.scale[0], l.scale[1], l.x, l.w);
+        ctx.fillStyle = m === (l.marks[0]) ? '#d64545' : '#8d9096';
+        ctx.fillRect(px, 20, 1, 12);
+      }
+    }
+    ctx.restore();
+    ctx.fillStyle = '#ece9e3';
+    ctx.fillRect(l.x + l.w - 1, 0, 1, HEAD_H);
+  }
+}
+
+let drawQueued = false;
+function requestDraw() { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); } }
+
+function draw() {
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.width / dpr, H = canvas.height / dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!run) return;
+  const top = scroller.scrollTop;
+  let k = Math.max(0, rowAtY(top));
+  const labels = [];
+  // lane backgrounds (threshold lines etc.)
+  for (const l of lanes) if (l.bg) l.bg(ctx, l.x, 0, l.w, H);
+  for (; k < rows.length && rowTop[k] < top + H; k++) {
+    const r = rows[k];
+    const y = rowTop[k] - top, h = rowH(r);
+    if (r.t !== 's') { ctx.fillStyle = r.t === 'g' ? '#f3f1ec' : 'rgba(240,238,232,.55)'; ctx.fillRect(0, y, W, h); }
+    if (isSelected(r)) { ctx.fillStyle = getCss('--sel'); ctx.fillRect(0, y, W, h); }
+    else if (hoverRow === k) { ctx.fillStyle = 'rgba(0,0,0,.035)'; ctx.fillRect(0, y, W, h); }
+    for (const l of lanes) l.draw(ctx, r, l.x, y, l.w, h, l.labels ? labels : null);
+    ctx.fillStyle = r.t === 's' ? '#ece9e3' : '#f2f0eb';
+    ctx.fillRect(0, y + h - 1, W, 1);
+  }
+  for (const l of lanes) { ctx.fillStyle = '#ece9e3'; ctx.fillRect(l.x + l.w - 1, 0, 1, H); }
+  // navigator state labels: at each span's start, plus the state in force at the top
+  const nav = lanes.find(l => l.id === 'nav');
+  if (nav && rows.length) {
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    const firstRow = rows[Math.max(0, rowAtY(top))];
+    const topSpan = firstRow ? spanAt(run.navSpans, rowWindow(firstRow)[0]) : null;
+    let minY = -1e9;
+    if (topSpan && !labels.some(L => L.y < 14)) { labels.unshift({ y: 1, name: topSpan.name }); }
+    for (const L of labels) {
+      const y = Math.max(L.y + 1, minY);
+      if (y > H) break;
+      ctx.fillStyle = '#1f2328';
+      ctx.save(); ctx.beginPath(); ctx.rect(nav.x + 14, 0, nav.w - 16, H); ctx.clip();
+      ctx.fillText(L.name, nav.x + 17, y);
+      ctx.restore();
+      minY = y + 13;
+    }
+  }
+}
+
+function isSelected(r) {
+  if (!selected) return false;
+  if (r.t !== selected.t) return false;
+  if (r.t === 's') return r.s === selected.s;
+  if (r.t === 'c') return r.i === selected.i;
+  if (r.t === 'e') return r.e === selected.e;
+  return false;
+}
+
+// =============================================================================
+//   Interaction
+// =============================================================================
+
+let hoverRow = -1;
+const tip = document.getElementById('tip');
+
+scroller.addEventListener('scroll', requestDraw);
+window.addEventListener('resize', () => run && layout());
+
+function laneAtX(x) { return lanes.find(l => x >= l.x && x < l.x + l.w); }
+function localPos(ev) {
+  const rect = scroller.getBoundingClientRect();
+  return { x: ev.clientX - rect.left, y: ev.clientY - rect.top + scroller.scrollTop };
+}
+
+scroller.addEventListener('mousemove', ev => {
+  if (!run) return;
+  const p = localPos(ev);
+  const k = rowAtY(p.y);
+  if (k !== hoverRow) { hoverRow = k; requestDraw(); }
+  const lane = laneAtX(p.x);
+  const text = k >= 0 && lane && lane.tip ? lane.tip(rows[k]) : null;
+  if (text) {
+    tip.textContent = text;
+    tip.style.display = 'block';
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(ev.clientX + 14, window.innerWidth - tw - 8) + 'px';
+    tip.style.top = (ev.clientY + 16) + 'px';
+  } else tip.style.display = 'none';
+});
+scroller.addEventListener('mouseleave', () => { hoverRow = -1; tip.style.display = 'none'; requestDraw(); });
+
+scroller.addEventListener('click', ev => {
+  if (!run) return;
+  const k = rowAtY(localPos(ev).y);
+  if (k < 0) return;
+  const r = rows[k];
+  if (r.t === 's') toggle(r.s, true);
+  else if (r.t === 'g') return;
+  else select(r, false);
+});
+
+function toggle(s, selectIt) {
+  if (expanded.has(s)) expanded.delete(s); else expanded.add(s);
+  const before = selected;
+  rebuildKeepingScroll(s);
+  if (selectIt) select({ t: 's', s }, false); else if (before) showDetail();
+}
+
+function rebuildKeepingScroll(anchorSec) {
+  // keep the anchor second's row where it is on screen
+  const k0 = rows.findIndex(r => r.t === 's' && r.s === anchorSec);
+  const screenY = k0 >= 0 ? rowTop[k0] - scroller.scrollTop : 0;
+  buildRows();
+  const k1 = rows.findIndex(r => r.t === 's' && r.s === anchorSec);
+  if (k1 >= 0) scroller.scrollTop = rowTop[k1] - screenY;
+  requestDraw();
+}
+
+function select(r, scrollIntoView) {
+  selected = { t: r.t, s: r.s, i: r.i, e: r.e };
+  if (scrollIntoView) {
+    const k = rows.findIndex(x => isSelected(x));
+    if (k >= 0) {
+      const y = rowTop[k], h = rowH(rows[k]), H = scroller.clientHeight;
+      if (y < scroller.scrollTop + 20 || y + h > scroller.scrollTop + H - 20) scroller.scrollTop = y - H / 3;
+    }
+  }
+  showDetail();
+  requestDraw();
+}
+
+function selectCycle(i) {
+  if (i < 0 || i >= run.cycles.length) return;
+  const s = run.sec(run.cycles[i].ms);
+  if (!expanded.has(s)) { expanded.add(s); buildRows(); }
+  select({ t: 'c', s, i }, true);
+}
+function selectEvent(idx) {
+  const e = run.events[idx];
+  if (e.cycle >= 0) return selectCycle(e.cycle);
+  const s = Math.min(run.nSec - 1, run.sec(e.ms));
+  if (!expanded.has(s)) { expanded.add(s); buildRows(); }
+  select({ t: 'e', s, e: idx }, true);
+}
+function selectSecond(s) { select({ t: 's', s }, true); }
+
+document.addEventListener('keydown', ev => {
+  if (!run || ev.target.tagName === 'INPUT' || ev.target.tagName === 'SELECT') return;
+  const k = selected ? rows.findIndex(x => isSelected(x)) : -1;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    let j = k < 0 ? Math.max(0, rowAtY(scroller.scrollTop)) : k + (ev.key === 'ArrowDown' ? 1 : -1);
+    while (j >= 0 && j < rows.length && rows[j].t === 'g') j += ev.key === 'ArrowDown' ? 1 : -1;
+    if (j >= 0 && j < rows.length) select(rows[j], true);
+  } else if ((ev.key === 'ArrowRight' || ev.key === 'ArrowLeft' || ev.key === 'Enter') && selected) {
+    ev.preventDefault();
+    const s = selected.s;
+    const want = ev.key === 'Enter' ? !expanded.has(s) : ev.key === 'ArrowRight';
+    if (want !== expanded.has(s)) {
+      if (want) expanded.add(s); else expanded.delete(s);
+      if (!want) selected = { t: 's', s };
+      rebuildKeepingScroll(s);
+      showDetail();
+    }
+  } else if (ev.key === 'Escape') { selected = null; showDetail(); requestDraw(); }
+});
+
+document.getElementById('collapse').addEventListener('click', () => {
+  if (!run) return;
+  const s = selected ? selected.s : null;
+  expanded.clear();
+  if (selected && selected.t !== 's') selected = { t: 's', s };
+  rebuildKeepingScroll(s);
+  showDetail();
+});
+
+document.getElementById('runSelect').addEventListener('change', ev => selectRun(runs[Number(ev.target.value)]));
+document.getElementById('files').addEventListener('change', ev => { if (ev.target.files.length) loadFiles([...ev.target.files]); ev.target.value = ''; });
+
+document.getElementById('find').addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' || !run) return;
+  const q = ev.target.value.trim().toLowerCase();
+  if (!q) return;
+  const back = ev.shiftKey;
+  const evs = run.events;
+  let fromMs = -Infinity;
+  if (selected) {
+    if (selected.t === 'c') fromMs = run.cycles[selected.i].ms;
+    else if (selected.t === 'e') fromMs = evs[selected.e].ms;
+    else fromMs = run.t0 + selected.s * 1000 + (back ? 0 : -1);
+  } else if (back) fromMs = Infinity;
+  const match = e => (e.src + ': ' + e.msg).toLowerCase().includes(q);
+  const msOf = e => e.cycle >= 0 ? run.cycles[e.cycle].ms : e.ms;
+  let found = -1;
+  if (!back) { for (let i = 0; i < evs.length; i++) if (msOf(evs[i]) > fromMs && match(evs[i])) { found = i; break; } }
+  else { for (let i = evs.length - 1; i >= 0; i--) if (msOf(evs[i]) < fromMs && match(evs[i])) { found = i; break; } }
+  if (found < 0) { flash('No ' + (back ? 'earlier' : 'later') + ' event matching “' + ev.target.value + '”'); return; }
+  selectEvent(found);
+});
+
+function flash(msg) {
+  const st = document.getElementById('status');
+  const old = st.textContent;
+  st.textContent = msg; st.style.color = '#c03636';
+  setTimeout(() => { st.textContent = old; st.style.color = ''; }, 2500);
+}
+
+// drag and drop anywhere
+let dragDepth = 0;
+document.addEventListener('dragenter', ev => { ev.preventDefault(); dragDepth++; document.body.classList.add('drag'); });
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drag'); } });
+document.addEventListener('dragover', ev => ev.preventDefault());
+document.addEventListener('drop', ev => {
+  ev.preventDefault(); dragDepth = 0; document.body.classList.remove('drag');
+  const files = [...(ev.dataTransfer.files || [])];
+  if (files.length) loadFiles(files);
+});
+
+// =============================================================================
+//   Summary and detail panel
+// =============================================================================
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function showSummary() {
+  const r = run, h = r.header, parts = [];
+  if (h) {
+    parts.push('<b>' + esc(h.mission || '') + '</b> (' + esc(h.navigator || '') + ')');
+    if (h.gait) parts.push('gait ' + esc(h.gait.name) + ', ' + h.gait.step_count + ' steps');
+    parts.push('thresholds ' + r.thresholds.front_obstacle + ' / ' + r.thresholds.front_clear + ' (front), ' + r.thresholds.side_obstacle + ' (side)');
+  } else {
+    const ms = r.missionSpans.map(s => s.name);
+    parts.push(ms.length ? 'missions: <b>' + esc([...new Set(ms)].join(', ')) + '</b>' : 'no mission');
+  }
+  const w = r.wall(r.t0);
+  if (w != null) parts.push(fmtDate(w) + ' ' + fmtWall(w));
+  parts.push(fmtDur(r.t1 - r.t0));
+  if (r.kind === 'cycle') {
+    parts.push(r.cycles.length + ' cycles');
+    if (r.end) parts.push('ended cleanly, ' + r.end.dropped + ' dropped');
+    else parts.push('<span style="color:#c03636">no end record (crash or still running)</span>');
+  } else if (r.cycles.length) parts.push(r.cycles.length + ' per-cycle text lines');
+  parts.push(r.events.length + ' events');
+  parts.push(esc(r.files.join(' + ')));
+  document.getElementById('summary').innerHTML = parts.join(' &nbsp;·&nbsp; ');
+}
+
+function rangeTable(c) {
+  if (!c.rng && !c.rng_avg) return '';
+  const th = run.thresholds;
+  let html = '<h3>Ranges (mm)</h3><table><tr><td></td>';
+  for (let i = 0; i < 5; i++) html += '<td><b>' + esc(run.rangeNames[i] || RANGE_NAMES[i]) + '</b></td>';
+  html += '</tr>';
+  for (const [label, arr] of [['raw', c.rng], ['avg', c.rng_avg]]) {
+    if (!arr) continue;
+    html += '<tr><td>' + label + '</td>';
+    arr.forEach((v, i) => {
+      const trig = i === 2 ? th.front_obstacle : th.side_obstacle;
+      html += '<td class="' + (v != null && v < trig ? 'low' : '') + '">' + (v == null ? '—' : v) + '</td>';
+    });
+    html += '</tr>';
+  }
+  return html + '</table>';
+}
+
+function goalTable(c) {
+  if (!c.goal) return '';
+  const prev = selected && run.cycles[selected.i - 1];
+  let html = '<h3>Servo goals</h3><table>';
+  c.goal.forEach((v, i) => {
+    const name = run.servos ? run.servos[i] : 'servo ' + (i + 1);
+    const d = prev && prev.goal ? v - prev.goal[i] : null;
+    html += '<tr><td>' + (i + 1) + ' ' + esc(name) + '</td><td>' + v + (d ? ' <span style="color:#9aa0a6">(' + (d > 0 ? '+' : '') + d + ')</span>' : '') + '</td></tr>';
+  });
+  return html + '</table>';
+}
+
+const FIELD_LABELS = {
+  n: 'cycle', step: 'gait step', fwd: 'forward speed', side: 'side speed', rot: 'rotation speed', nav: 'navigator state',
+  dec: 'decision', pitch: 'pitch °', roll: 'roll °', yaw: 'yaw °', heading: 'heading °', flow: 'flow X, Y', pos: 'position mm',
+  loop_ms: 'loop ms', head_ok: 'head read ok', tgt: 'target', tgt_pos: 'target mm', squal: 'surface quality', volts: 'volts',
+  d_heading: 'delta heading', dist: 'distance to zone',
+};
+
+function eventList(idxs) {
+  if (!idxs.length) return '';
+  let html = '<h3>Events</h3>';
+  for (const i of idxs) {
+    const e = run.events[i];
+    html += '<div class="ev" data-ev="' + i + '"><span style="color:' + KIND_COLOR[e.kind] + '">●</span> ' +
+            '<span class="mono">' + fmtWall(run.wall(e.ms), true) + '</span> <b>' + esc(e.src) + '</b> ' + esc(e.msg) + '</div>';
+    if (e.extra) html += '<pre>' + esc(e.extra.join('\n')) + '</pre>';
+  }
+  return html;
+}
+
+function showDetail() {
+  const el = document.getElementById('detail');
+  if (!run) { el.innerHTML = ''; return; }
+  if (!selected) {
+    el.innerHTML = '<h2>' + esc(run.title) + '</h2><div class="sub">Click a second to expand it; click a cycle or event for its details. ' +
+      '↑ ↓ to move, → ← to expand and collapse.</div>' + legendHtml();
+    return;
+  }
+  let html = '';
+  if (selected.t === 'c') {
+    const c = run.cycles[selected.i];
+    const wall = run.wall(c.ms);
+    html += '<h2>' + (c.n != null ? 'Cycle ' + c.n : 'Text log cycle') + (c.step != null ? ' · step ' + c.step : '') + '</h2>';
+    html += '<div class="sub mono">' + (wall != null ? fmtWall(wall, true) + ' · ' : '') + '+' + ((c.ms - run.t0) / 1000).toFixed(3) + ' s · ms ' + c.ms + '</div>';
+    html += '<div class="nav"><button data-cyc="' + (selected.i - 1) + '">◀ prev</button><button data-cyc="' + (selected.i + 1) + '">next ▶</button></div>';
+    html += '<table>';
+    for (const [k, v] of Object.entries(c)) {
+      if (['k', 'ms', 'rng', 'rng_avg', 'goal'].includes(k)) continue;
+      let shown = Array.isArray(v) ? v.join(', ') : v === null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      let cls = '';
+      if (k === 'head_ok' && v === false) cls = 'low';
+      if (k === 'dec' && v) cls = 'low';
+      if (k === 'loop_ms' && run.header && v > run.header.cycle_ms) cls = 'low';
+      html += '<tr><td>' + esc(FIELD_LABELS[k] || k) + '</td><td class="' + cls + '">' + esc(shown) + '</td></tr>';
+    }
+    html += '</table>';
+    html += rangeTable(c);
+    html += eventList(eventsOfCycle(selected.i));
+    html += goalTable(c);
+  } else if (selected.t === 'e') {
+    const e = run.events[selected.e];
+    html += '<h2>' + esc(e.src) + '</h2><div class="sub mono">' + fmtWall(run.wall(e.ms), true) + ' · ms ' + e.ms + ' · ' + esc(e.origin) + '</div>';
+    html += '<pre>' + esc(e.msg + (e.extra ? '\n' + e.extra.join('\n') : '')) + '</pre>';
+  } else if (selected.t === 's') {
+    const s = selected.s;
+    const w = run.wall(run.t0 + s * 1000);
+    html += '<h2>Second +' + s + (w != null ? ' · ' + fmtWall(w) : '') + '</h2>';
+    const [a, b] = run.cyclesOf(s);
+    html += '<div class="sub">' + (b - a) + (run.kind === 'cycle' ? ' cycles' : ' per-cycle lines') + ' · ' + (expanded.has(s) ? 'expanded' : 'click or → to expand') + '</div>';
+    html += '<div class="nav"><button data-sec="' + (s - 1) + '">◀ prev</button><button data-sec="' + (s + 1) + '">next ▶</button></div>';
+    html += '<table>';
+    const win = [run.t0 + s * 1000, run.t0 + s * 1000 + 1000];
+    const navs = run.navSpans.filter(sp => sp.ms0 < win[1] && sp.ms1 > win[0]).map(sp => sp.name);
+    if (navs.length) html += '<tr><td>navigator</td><td>' + esc(navs.join(' → ')) + '</td></tr>';
+    for (const l of lanes) {
+      if (['time', 'mission', 'nav', 'events'].includes(l.id)) continue;
+      const t = l.tip({ t: 's', s });
+      if (t) html += '<tr><td>' + esc(l.title) + '</td><td>' + esc(t.replace(new RegExp('^' + l.title.split(' ')[0] + ' ?'), '')) + '</td></tr>';
+    }
+    html += '</table>';
+    html += eventList(run.secEv[s] || []);
+  }
+  el.innerHTML = html;
+}
+
+function legendHtml() {
+  const item = (c, t) => '<div><span style="display:inline-block;width:10px;height:10px;background:' + c + ';border-radius:2px;margin-right:6px"></span>' + t + '</div>';
+  return '<h3>Reading the lanes</h3>' +
+    '<div class="sub">One row per second: bands show the min to max of each signal in that second. Expanded, each row is one 20 ms cycle.</div>' +
+    item('rgba(90,140,200,.45)', 'raw range (orange if it dips under the trigger)') +
+    item('#2b5b9a', '5-sample average, which the navigator uses (red under the trigger)') +
+    item('rgba(214,69,69,.7)', 'dashed red: obstacle trigger; grey: front clear') +
+    item(getCss('--front'), 'decision: front obstacle (turning in place)') +
+    item(getCss('--left'), 'decision: obstacle on the left, veering right') +
+    item(getCss('--right'), 'decision: obstacle on the right, veering left') +
+    '<h3>Events</h3>' +
+    Object.entries({ mission: 'mission start and end', avoid: 'avoidance', error: 'errors and warnings', state: 'state changes', other: 'other' })
+      .map(([k, t]) => item(KIND_COLOR[k], t)).join('');
+}
+
+document.getElementById('detail').addEventListener('click', ev => {
+  const t = ev.target.closest('[data-cyc],[data-sec],[data-ev]');
+  if (!t) return;
+  if (t.dataset.cyc != null) selectCycle(Number(t.dataset.cyc));
+  else if (t.dataset.sec != null) { const s = Number(t.dataset.sec); if (s >= 0 && s < run.nSec) selectSecond(s); }
+  else if (t.dataset.ev != null) selectEvent(Number(t.dataset.ev));
+});
+
+showDetail();
+</script>
+</body>
+</html>

@@ -50,6 +50,7 @@ Can be built without the robot, in this order:
 3. Build the viewer against the samples. Also load an existing text log from a real past run, if one is available, to check that parsing works on real data.
 4. Once task 1 runs on the robot, check the viewer against a real cycle log and adjust.
 **Done when:** a Quick Trip run opens in the viewer, and the phantom-obstacle turn (head pitch rocking, forward ranges dipping below the threshold, the avoidance turn that follows) is easy to find and read.
+**Status (2026-12-15):** steps 1 to 3 done; step 4 partly. `viewer/timeline.html` opens cycle logs and text logs (alone or together). `viewer/make_sample_log.py` writes a Random Walk sample with the phantom turn (in `viewer/samples/`), since only Random Walk avoids obstacles. It has been checked against the Smalltalk and Python text logs, and against the first real cycle logs (`logs/runs/2026-12-15_*`). Those were bench runs on a test stand, with a hand as the obstacle, so a real phantom-obstacle run on the floor is still to check.
 
 ### 2. Define the test runs and record a baseline
 Runs: 3 m straight walk, 90° turn in place, chair course (chair legs in the path), a change between the house's floor types, blocked walk (nose against a wall).

@@ -1,5 +1,29 @@
 # Roz run timeline viewer
 
+## Using it
+
+Open `viewer/timeline.html` in a browser (`file://` is fine). Pick or drop one or more files:
+cycle logs (`logs/runs/*.jsonl`) and/or text logs (`logs/*-roz.log`). With both, events are lined up
+by the shared millisecond clock and text lines from 15 s either side of the run are added for
+context. The run menu lists every run found: cycle-log runs first, then each run in the text logs
+(split at `ROZ - Starting run`, labelled with its first line number).
+
+- One row per second. Bands show each signal's min to max in that second; for the ranges the light
+  band is raw and the dark one the 5-sample average (orange or red once under the trigger). Dashed
+  lines mark the thresholds from the `run` header.
+- Click a second (or press → / Enter) to expand it into its cycles; click a cycle for every logged
+  value, with ranges and servo goals as tables. ↑ ↓ move the selection; ← collapses.
+- Find (top bar) jumps to the next event containing the text; Shift+Enter goes back. For example,
+  `Avoiding front` steps through the front-obstacle turns.
+- Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
+  lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
+
+Sample data: `python3 viewer/make_sample_log.py` (`--seconds`, `--seed`, `--out`) writes a Random
+Walk run. The committed one, `viewer/samples/`, is 60 s with its phantom-obstacle turn at 09:30:40
+(search `Avoiding front`, second hit).
+
+## The brief
+
 Worklist task 1a (first version), growing into task 17. Read `ROZ_WORKLIST.md` (tasks 1, 1a and 17)
 and `docs/cycle-log-format.md` before starting. This file is the brief for the session that builds it.
 

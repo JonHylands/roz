@@ -29,3 +29,6 @@ fp-info-cache
 *.lck
 *Case Conflict*
 *conflicted copy*
+
+# ...except the viewer's sample text logs (test fixtures)
+!/viewer/samples/*.log
