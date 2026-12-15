@@ -73,7 +73,7 @@ class SimParams:
     tail = ((-83, 0), (-188, 0), (-322, 0))    # mounting plate, the Tail End pivot, tip (Jon; Tail Base
                                                # pivots at -123, and stays centred)
     tail_radius = 15
-    tail_curl_units = 300     # the sim curls the tail's last segment up while turning in place
+    tail_curl_units = 300     # the sim curls the tail's last segment sideways while turning in place
                               # (RobotTail.CURL_UNITS; off on the robot until checked): a full curl
                               # lifts it clear of the floor plan
     legs = (((84, -49), (124, -149)), ((84, 49), (124, 149)),
@@ -207,8 +207,11 @@ def footprint_parts(p, x, y, yaw, feet=None, tail_curl=0.0):
         parts.append((name, [(c[i], c[(i + 1) % 4]) for i in range(4)], 0.0))
     parts.append(('neck', [(w(*p.neck[0]), w(*p.neck[1]))], 20))
     base, joint, tip = p.tail
-    reach = math.cos(math.radians(90 * tail_curl))      # the last segment, curled up, shortens
-    end = (joint[0] + (tip[0] - joint[0]) * reach, joint[1] + (tip[1] - joint[1]) * reach)
+    # The last segment bends sideways at Tail End, toward the inside of a turn in place: tail_curl
+    # -1 (left) .. 1 (right), tail_curl_units of servo travel (300 / 1024 degrees each) when full.
+    bend = math.radians(tail_curl * p.tail_curl_units * 300 / 1024)
+    vx, vy = tip[0] - joint[0], tip[1] - joint[1]     # pointing back; a right bend swings it to +y
+    end = (joint[0] + vx * math.cos(bend) + vy * math.sin(bend), joint[1] - vx * math.sin(bend) + vy * math.cos(bend))
     parts.append(('tail', [(w(*base), w(*joint)), (w(*joint), w(*end))], p.tail_radius))
     fx, fy = feet if feet else (0, 0)
     for name, (s0, s1) in zip(p.leg_names, p.legs):
@@ -267,7 +270,7 @@ class WorldSim:
         self.blocked_by = None     # (part, thing) that blocked it
         self.body_shift = 0.0      # mm the body is shifted forward over the feet (the scan's prepare step)
         self.feet = None           # how far the feet reach either side of rest, (dx, dy), from the gait
-        self.tail_curl = 0.0       # 0 straight .. 1 the last segment curled up
+        self.tail_curl = 0.0       # -1 the last segment curled left .. 0 straight .. 1 curled right
         self.free_since = 0.0
         self.events = []           # things the sim did, for the log (see WorldSimInterface)
         self.stumble_until = -1.0
@@ -450,7 +453,7 @@ class WorldSimInterface(SimInterface):
             fm = lambda curl: footprint_margin(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet, curl)[0]
             # Straightening the tail into a wall or post: it can't, so it stays as it is until
             # there's room (the real one would brush against it).
-            if not (tail.curl < sim.tail_curl and fm(tail.curl) < min(0, fm(sim.tail_curl))):
+            if not (abs(tail.curl) < abs(sim.tail_curl) and fm(tail.curl) < min(0, fm(sim.tail_curl))):
                 sim.tail_curl = tail.curl
         orientation = getattr(robot, 'orientation', None)
         if orientation is not None:

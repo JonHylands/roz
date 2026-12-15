@@ -135,16 +135,17 @@ class RobotHead(RobotAppendage):
 
 
 class RobotTail(RobotAppendage):
-    # Curling the tail's last segment while turning in place keeps its tip (322 mm behind the centre)
-    # from sweeping into chair legs (Jon). CURL_UNITS is how far Tail End moves from 511 when fully
-    # curled, and its sign which way: None (off) until checked on the robot, since the wrong way
-    # would drive the tail into the floor. The sim turns it on.
+    # Curling the tail's last segment sideways while turning in place, toward the inside of the turn
+    # (Jon), keeps its tip (322 mm behind the centre) from sweeping into chair legs. CURL_UNITS is how
+    # far Tail End moves from 511 when fully curled to the right (a higher position bends it right:
+    # assumed, as the viewer's `tail` header says); curling left is the same the other way. None
+    # (off) until checked on the robot. The sim turns it on.
     CURL_UNITS = None
     CURL_STEP = 0.05        # fraction of the full curl per cycle (0.4 s to curl or straighten)
 
     def __init__(self, name, joints, robot=None):
         super().__init__(name, joints, robot)
-        self.curl = 0.0          # 0 straight .. 1 fully curled
+        self.curl = 0.0          # -1 fully curled left .. 0 straight .. 1 fully curled right
         self.curl_target = 0.0
 
     def do_ik(self):
@@ -640,7 +641,8 @@ class Robot:
             tail = getattr(self, 'tail', None)
             if tail is not None and tail.CURL_UNITS:
                 turning_in_place = abs(m.rotation_speed) > 0.05 and abs(m.forward_speed) < 5 and abs(m.side_speed) < 5
-                tail.curl_target = 1.0 if turning_in_place else 0.0
+                # Toward the inside of the turn: a positive rotation_speed turns left (yaw decreases).
+                tail.curl_target = (-1.0 if m.rotation_speed > 0 else 1.0) if turning_in_place else 0.0
             self.do_ik()
             self.gait.do_step()
 

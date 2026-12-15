@@ -262,6 +262,9 @@ class MoveWatch:
         self.steps = 0
         self.travel = 0.0
         self.start_flow = None
+        self.judgements = 0      # whole gait cycles judged so far
+        self.moving = 0          # of those, judged moving
+        self.moved_mm = 0.0      # how far the flow says Roz really went, over the cycles judged moving
 
     def blocked(self):
         """Call once per cycle while the move runs. True when a whole gait cycle went by with the floor
@@ -276,30 +279,49 @@ class MoveWatch:
         counts = StuckDetector._net_flow(self.start_flow, (sm.flow.x, sm.flow.y))
         scale = self.detector.flow_counts_per_mm
         self.steps, self.travel, start_travel, self.start_flow = 0, 0.0, self.travel, (sm.flow.x, sm.flow.y)
+        self.judgements += 1
         if counts is None:
-            return False
-        if scale:
-            return counts < StuckDetector.STUCK_PROGRESS * scale * start_travel
-        return counts <= StuckDetector.FLOW_STILL_COUNTS / StuckDetector.WINDOW
+            stuck = False
+        elif scale:
+            stuck = counts < StuckDetector.STUCK_PROGRESS * scale * start_travel
+        else:
+            stuck = counts <= StuckDetector.FLOW_STILL_COUNTS / StuckDetector.WINDOW
+        if not stuck:
+            self.moving += 1
+            if counts is not None:
+                self.moved_mm += counts / (scale or 1.0)
+        return stuck
 
 
 class Escape:
-    """Takes over driving for a few seconds to get clear, then hands back (finished becomes True).
+    """Takes over driving to get clear, then hands back (finished becomes True).
 
     1. Stop and scan where Roz got stuck (scan.py): its +-135 degree corners look back along the flanks.
-    2. A post close on one flank (a leg caught on it): sidestep away from it. Otherwise back up. Either
-       move is watched with the flow and stops when Roz isn't moving. Walking on, a leg caught on a
-       post beside the body hits it with the rear leg; backing up, the front leg can catch it instead.
-       So if the back-up is blocked too, scan again from there and sidestep, to the side with room.
-    3. Turn to the middle of the widest gap the body fits through (from the latest scan).
-    4. Optionally walk a short detour, and hand back.
+    2. Get free, trying everything (Jon): moves in eight directions (back, both sidesteps, the back
+       and front diagonals, and forward if the front is open), each watched with the flow, then
+       rotations each way (watched with the IMU) with all eight moves again, by more each round. The
+       scan's choice goes first: a sidestep away from a post close on one flank, else a back-up.
+       The first move that gets its full distance has freed Roz.
+    3. Turn to the middle of the widest gap the body fits through (from the scan).
+    4. Optionally walk a short detour, and hand back. If nothing got free, hand back anyway: it will
+       be caught again, at a higher level.
     """
-    BACKUP_SPEED = 60        # forward_speed while backing up (150 mm/s)
-    BACKUP_MM = 150          # per level, up to MAX_BACKUP_MM: blind, so not far
-    MAX_BACKUP_MM = 300
-    SIDESTEP_SPEED = 60      # side_speed while sidestepping (positive = right)
-    SIDESTEP_MM = 150        # per level, up to MAX_SIDESTEP_MM
-    MAX_SIDESTEP_MM = 300
+    MOVE_SPEED = 60          # forward_speed / side_speed for a straight move (150 mm/s); diagonals 45 each
+    ROUNDS = [               # (rotation each way from where Roz stopped, degrees; move distance, mm)
+        (0, 120),
+        (20, 200),
+        (45, 280),
+    ]
+    DIRECTIONS = {           # name: (forward, side), as fractions of MOVE_SPEED (side positive = right)
+        'back up': (-1, 0), 'sidestep left': (0, -1), 'sidestep right': (0, 1), 'forward': (1, 0),
+        'back left': (-0.75, -0.75), 'back right': (-0.75, 0.75),
+        'forward left': (0.75, -0.75), 'forward right': (0.75, 0.75),
+    }
+    FORWARD_CLEAR = 400      # mm the front must read for the forward moves
+    ROTATE_SPEED = 0.4
+    ROTATE_CHECK_MS = 1500   # a rotation that hasn't moved 5 degrees in this long is blocked
+    MOVE_MS = 6000           # a move that hasn't finished in this long is done anyway
+    KEEP_GOING_MM = 400      # a move that works keeps going this far (whole gait cycles) before the turn
     AVOID_AHEAD = 45         # degrees: stuck again at the same spot, don't head within this of straight on
     TURN_SPEED = 0.5
     DETOUR_SPEED = 60
@@ -307,7 +329,6 @@ class Escape:
     REPEAT_SECONDS = 15      # or within this long of the last escape
     BOXED_IN = 400           # mm: if every direction scanned is nearer than this, turn round
     MAX_LEVEL = 3
-    MAX_SCANS = 2
 
     def __init__(self, robot, level=0, detour_mm=0, detector=None):
         self.robot = robot
@@ -315,21 +336,25 @@ class Escape:
         self.detour_mm = detour_mm * (1 + level)
         self.detector = detector or StuckDetector(robot)
         self.finished = False
+        self.freed = False
         self.origin = None
         self.target_heading = None
-        self.scans = 0
-        self.move = None           # 'back up' or 'sidestep left' / 'sidestep right'
-        self.tried = set()         # the moves tried so far
-        self._blocked_at = 0
-        self.turn_check = None     # (ms, heading) the turn's progress was last checked at
+        self.stopped_heading = None   # where Roz faced when it stopped: rotations are from this
+        self.plan = []                # the attempts still to try: ('move', name, mm) or ('rotate', degrees)
+        self.attempts = 0
+        self.move = None              # the move under way (its name), or None
+        self.limit = 0
+        self.rotate_to = None
+        self.rotate_check = None
+        self.turn_check = None        # (ms, heading) the final turn's progress was last checked at
         self.turn_reversed = False
         self.watch = None
         self.stop_state = State('Stuck: Stop', 'Stuck', enter=self.enter_stop, update=self.handle_stop)
         self.scan_state = State('Stuck: Scan', 'Scan', enter=self.enter_scan, update=self.handle_scan)
         self.scanner = None
-        self.back_up_state = State('Stuck: Back Up', 'BackUp', enter=self.enter_back_up, update=self.handle_move)
-        self.sidestep_state = State('Stuck: Sidestep', 'Sidestep', enter=self.enter_sidestep, update=self.handle_move)
-        self.turn_state = State('Stuck: Turn', 'EscTurn', update=self.handle_turn)
+        self.move_state = State('Stuck: Move', 'EscMove', update=self.handle_move)
+        self.rotate_state = State('Stuck: Rotate', 'EscRot', update=self.handle_rotate)
+        self.turn_state = State('Stuck: Turn', 'EscTurn', enter=self._halt, update=self.handle_turn)
         self.detour_state = State('Stuck: Detour', 'Detour', enter=self.enter_detour, update=self.handle_detour)
         self.state_machine = FiniteStateMachine(self.stop_state, 'escape')
 
@@ -359,91 +384,127 @@ class Escape:
     def enter_scan(self):
         self._halt()
         self.scanner = Scanner(self.robot)
-        self.scans += 1
 
     def handle_scan(self):
         if not self.scanner.update():
             return
-        robot, scanner = self.robot, self.scanner
+        scanner = self.scanner
         # Not straight on again if this is the same trap again, or if nothing is in front at all (then
         # what stopped Roz is beside it or under it, and straight on would walk back into it).
         avoid = self.AVOID_AHEAD if self.level >= 1 or scanner.clear_ahead() else 0
         angle, why = scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN)
         # From the heading taken before the scan: the IMU is in the head, and the averaged heading
         # still holds head-turned readings for a few cycles after it.
+        self.stopped_heading = scanner.start_heading
         self.target_heading = (scanner.start_heading + angle) % 360
         flanks = scanner.flanks()
-        near = {side: d for side, d in flanks.items() if d < scanner.FLANK_NEAR}
-        if self.scans > 1:
-            # A move was blocked, so this is a rescan: the untried move with the most room.
-            self.move = self._next_move(flanks)
-        elif len(near) == 1:
-            side = 'right' if 'left' in near else 'left'          # away from the post
-            self.move = 'sidestep ' + side
-        else:
-            self.move = 'back up'
-        log('Escape: scanned {}; flanks L {} R {} mm; {}, then turn {:+d} ({}) to heading {}'.format(
-            scanner.summary(), flanks['left'], flanks['right'], self.move or 'every move tried', angle, why, self.target_heading), 'Stuck')
-        if self.move is None:            # every move tried and blocked: just the turn is left
-            self.state_machine.transition_to(self.turn_state)
-        else:
-            self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
+        self.plan = self._make_plan(flanks, angle)
+        log('Escape: scanned {}; flanks L {} R {} mm; {} attempts, starting with {}, then turn {:+d} ({}) to heading {}'.format(
+            scanner.summary(), flanks['left'], flanks['right'], len(self.plan), self.plan[0][1], angle, why,
+            self.target_heading), 'Stuck')
+        self._next_attempt()
 
-    # -- the watched move -----------------------------------------------------------
-
-    def _next_move(self, flanks):
-        """The next move not yet tried, or None: a sidestep to the side with more room first (or the
-        other sidestep), else backing up."""
+    def _make_plan(self, flanks, angle):
+        """Every attempt, in order: round by round, the moves (the scan's choice first), and from the
+        second round on a rotation each way first (toward the chosen gap first)."""
+        near = [side for side, d in flanks.items() if d < self.scanner.FLANK_NEAR]
         wider = 'right' if flanks.get('right', 0) >= flanks.get('left', 0) else 'left'
-        order = ['sidestep ' + wider, 'sidestep ' + ('left' if wider == 'right' else 'right'), 'back up']
-        if self.move and self.move.startswith('sidestep'):
-            order = ['sidestep ' + ('left' if self.move.endswith('right') else 'right'), 'back up']
-        return next((m for m in order if m not in self.tried), None)
+        narrower = 'left' if wider == 'right' else 'right'
+        if len(near) == 1:
+            first = 'sidestep ' + ('right' if near[0] == 'left' else 'left')      # away from the post
+        else:
+            first = 'back up'
+        order = [first, 'sidestep ' + wider, 'sidestep ' + narrower, 'back up', 'back ' + wider,
+                 'back ' + narrower, 'forward', 'forward ' + wider, 'forward ' + narrower]
+        moves = list(dict.fromkeys(order))           # no repeats, in that order
+        toward = 1 if angle >= 0 else -1
+        plan = []
+        for rotation, mm in self.ROUNDS:
+            mm = mm * (1 + 0.5 * self.level)
+            for sign in ([0] if rotation == 0 else [toward, -toward]):
+                if rotation:
+                    plan.append(('rotate', sign * rotation))
+                plan.extend(('move', name, mm) for name in moves)
+        return plan
 
-    def enter_back_up(self):
-        self.tried.add('back up')
-        self._start_move()
-        self.robot.forward_speed = -self.BACKUP_SPEED
-        self.limit = min(self.MAX_BACKUP_MM, self.BACKUP_MM * (1 + self.level))
-
-    def enter_sidestep(self):
-        self.tried.add(self.move)
-        self._start_move()
-        self.robot.motion.side_speed = self.SIDESTEP_SPEED if self.move.endswith('right') else -self.SIDESTEP_SPEED
-        self.limit = min(self.MAX_SIDESTEP_MM, self.SIDESTEP_MM * (1 + self.level))
-
-    def _start_move(self):
+    def _next_attempt(self):
+        """Start the next attempt in the plan, or turn if there's none left."""
         self._halt()
-        self.origin = self.robot.location
-        self.watch = MoveWatch(self.robot, self.detector)
+        while self.plan:
+            attempt = self.plan.pop(0)
+            if attempt[0] == 'move' and attempt[1].startswith('forward') and \
+                    self.robot.front_range < self.FORWARD_CLEAR:
+                continue                                  # something in front: not forward
+            self.attempts += 1
+            if attempt[0] == 'rotate':
+                self.rotate_to = (self.stopped_heading + attempt[1]) % 360
+                self.rotate_check = (fsm.millis(), self.robot.direct_heading)
+                log('Escape: attempt {}: rotate to {:+d} degrees'.format(self.attempts, attempt[1]), 'Stuck')
+                self._go(self.rotate_state)
+            else:
+                _, self.move, self.limit = attempt
+                forward, side = self.DIRECTIONS[self.move]
+                self.robot.forward_speed = forward * self.MOVE_SPEED
+                self.robot.motion.side_speed = side * self.MOVE_SPEED
+                self.origin = self.robot.location
+                self.watch = MoveWatch(self.robot, self.detector)
+                self.move_started = fsm.millis()
+                log('Escape: attempt {}: {} {:.0f} mm'.format(self.attempts, self.move, self.limit), 'Stuck')
+                self._go(self.move_state)
+            return
+        log('Escape: tried everything ({} attempts); turning and handing back'.format(self.attempts), 'Stuck')
+        self.move = None
+        self._go(self.turn_state)
+
+    def _go(self, state):
+        if self.state_machine.current_state is state and self.state_machine.next_state in (None, state):
+            return                       # already there (the machine won't re-enter a state)
+        self.state_machine.transition_to(state)
+
+    # -- the watched attempts -----------------------------------------------------------
 
     def handle_move(self):
-        state = self.state_machine.current_state
-        done = self._travelled() >= self.limit or state.elapsed_time() > 6000
-        if not done and self.watch.blocked():
-            self._blocked_at = self._travelled()
-            log('Escape: {} blocked after {:.0f} mm'.format(self.move, self._blocked_at), 'Stuck')
-            if self.move == 'back up' and self.scans < self.MAX_SCANS:
-                self.state_machine.transition_to(self.scan_state)     # caught both ways: look again
+        # Free once the flow has judged the move moving over at least one whole gait cycle and it has
+        # gone its distance; then it keeps going while it works, up to KEEP_GOING_MM, to get clear of
+        # whatever caught it before turning.
+        judged = self.watch.judgements
+        blocked = self.watch.blocked()
+        just_judged = self.watch.judgements > judged
+        travelled = self.watch.moved_mm      # by the flow: dead reckoning counts steps that slip
+        far_enough = travelled >= self.limit
+        if blocked:
+            if far_enough:
+                return self._freed('blocked after {:.0f} mm, but clear of the trap'.format(travelled))
+            log('Escape: {} blocked after {:.0f} mm'.format(self.move, travelled), 'Stuck')
+            return self._next_attempt()
+        if just_judged and far_enough and travelled >= max(self.limit, self.KEEP_GOING_MM):
+            return self._freed('got {:.0f} mm'.format(travelled))
+        if fsm.millis() - self.move_started > self.MOVE_MS:
+            if far_enough:
+                return self._freed('got {:.0f} mm'.format(travelled))
+            log('Escape: {} timed out after {:.0f} mm'.format(self.move, travelled), 'Stuck')
+            return self._next_attempt()
+
+    def _freed(self, how):
+        log('Escape: {} {}: free'.format(self.move, how), 'Stuck')
+        self.freed = True
+        self._halt()
+        self._go(self.turn_state)
+
+    def handle_rotate(self):
+        robot = self.robot
+        diff = heading_difference(self.rotate_to, robot.direct_heading)
+        if abs(diff) < 4:
+            self._next_attempt()
+            return
+        now = fsm.millis()
+        if now - self.rotate_check[0] > self.ROTATE_CHECK_MS:
+            if abs(heading_difference(robot.direct_heading, self.rotate_check[1])) < 5:
+                log('Escape: rotation blocked, {:+.0f} degrees short'.format(diff), 'Stuck')
+                self._next_attempt()          # the moves from here, wherever it got to
                 return
-            # Try each of the three moves before giving up. A post beside the rear legs is behind
-            # the scan's reach, so a sidestep's side is often a guess; a post under the neck,
-            # between the front legs, blocks both sidesteps and only backing up gets out.
-            following = self._next_move(self.scanner.flanks() if self.scanner else {'left': 0, 'right': 0})
-            if following is not None:
-                same_state = following.startswith('sidestep') and self.move.startswith('sidestep')
-                self.move = following
-                log('Escape: trying {} instead'.format(self.move), 'Stuck')
-                if same_state:
-                    self.enter_sidestep()            # the same state, so the machine won't re-enter it
-                    self.limit += self._blocked_at   # back across where it started, then the full step
-                else:
-                    self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
-                return
-            done = True
-        if done:
-            self._halt()
-            self.state_machine.transition_to(self.turn_state)
+            self.rotate_check = (now, robot.direct_heading)
+        robot.rotation_speed = -math.copysign(self.ROTATE_SPEED if abs(diff) > 15 else 0.2, diff)
 
     # -- turn and hand back -----------------------------------------------------------
 
@@ -465,10 +526,17 @@ class Escape:
         elif now - self.turn_check[0] > 1500:
             if abs(heading_difference(robot.direct_heading, self.turn_check[1])) < 10:
                 if self.turn_reversed:
-                    # Blocked both ways round: hand back now. Turning in place is watched too, so
-                    # it'll be caught again quickly, at a higher level (a longer move first).
-                    log('Escape: turn blocked both ways; giving up', 'Stuck')
                     robot.rotation_speed = 0
+                    self.turn_check, self.turn_reversed = None, False
+                    if self.plan:
+                        # Can't turn either way: not free yet. Carry on with the attempts from here.
+                        log('Escape: turn blocked both ways; not free yet, carrying on', 'Stuck')
+                        self.freed = False
+                        self._next_attempt()
+                        return
+                    # Nothing left to try: hand back. Turning in place is watched too, so it'll be
+                    # caught again, at a higher level (longer moves).
+                    log('Escape: turn blocked both ways; giving up', 'Stuck')
                     self._finish()
                     return
                 self.turn_reversed = True

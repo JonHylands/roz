@@ -146,22 +146,26 @@ The escape:
    - The body shifts 75 mm forward so the head is clear of the front legs.
    - The head sweeps ±45° over 3 s, recording L, F and R.
    - The IMU is in the head, so each reading's direction comes from the IMU yaw against the heading taken before the scan. The summary also checks the head yaw servo's sign (`RobotHead.YAW_SIGN`, assumed -1: a higher position turns left).
-2. Get free (Jon's case: a chair leg between the front and rear legs, where backing up far catches the front leg):
-   - A post near one flank: sidestep away from it with the IK (`side_speed`).
-   - Otherwise back up.
-   - The flow watches the move: if a back-up is blocked, rescan and sidestep. It tries each of the three moves (back up, sidestep left, sidestep right) before giving up. A post beside the rear legs is behind the scan's reach, so the side is often a guess. A post under the neck, between the front legs, blocks both sidesteps, and only backing up gets out.
-3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. If nothing was in front, it avoids straight on (what stopped Roz is beside or under it). The old code's suspected bugs are fixed and listed in `scan.py`'s docstring. The turn is watched as well: blocked, it goes round the other way; blocked both ways, it hands back, so the next detection comes in at a higher level.
+2. Get free, trying everything (Jon). After the scan, a plan of up to 44 attempts, tried until one works:
+   - Round 1: moves in eight directions, 120 mm each. The scan's choice goes first: a sidestep away from a post near one flank, else a back-up. Then the other sidestep, back up, the back diagonals, forward (only if the front reads over 400 mm) and the forward diagonals.
+   - Round 2: rotate 20° each way (toward the chosen gap first), and after each rotation all eight moves again, 200 mm each.
+   - Round 3: the same at 45°, 280 mm each. Distances grow by half again per level.
+   - The flow watches every move, so a blocked move ends after one gait cycle; the IMU watches every rotation.
+   - A move is free once the flow says it really moved its distance. It then keeps going while it works, up to 400 mm, to get clear before turning.
+   - This covers Jon's case (a chair leg between the front and rear legs, where backing up far catches the front leg) and a post under the neck (between the front legs).
+3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. If nothing was in front, it avoids straight on (what stopped Roz is beside or under it). The old code's suspected bugs are fixed and listed in `scan.py`'s docstring. The turn is watched as well: blocked, it goes round the other way; blocked both ways, Roz isn't free yet, and the plan carries on from there. With nothing left to try, it hands back, and the next detection comes in at a higher level.
 4. Hand back. Quick Trip walks 300 mm first.
 
 When stuck, dead reckoning goes back to where the gait started walking in place. Stuck again near the same spot, or within 15 s of the last escape, the level goes up: longer moves, and no heading within 45° of straight on. The viewer's map draws the scan as it goes.
 
-In the sim, Roz is now a footprint, not a circle. The body, the head (its front 290 mm ahead of the centre) and the tail (Jon's numbers: mounting plate 83 mm behind the centre, pivots 40 and 105 mm on from it, tip 322 mm behind) are solid. Each leg sweeps its stride from the coxa pivot, so a chair leg can catch any of them. A leg against a post snags rather than sliding along it. While turning in place the sim curls the last tail segment up (Jon's idea); `RobotTail.CURL_UNITS` is off on the robot until the curl direction is checked.
+In the sim, Roz is now a footprint, not a circle. The body, the head (its front 290 mm ahead of the centre) and the tail (Jon's numbers: mounting plate 83 mm behind the centre, pivots 40 and 105 mm on from it, tip 322 mm behind) are solid. Each leg sweeps its stride from the coxa pivot, so a chair leg can catch any of them. A leg against a post snags rather than sliding along it. While turning in place the tail's last segment bends sideways, toward the inside of the turn (Jon's ideas); `RobotTail.CURL_UNITS` is off on the robot until the bend direction is checked, and the sim turns it on.
 
 In the sim kitchen (`--world chairs`), with the footprint:
 - **Without detection:** four 5-minute Wanders were pinned for 225–296 s each (legs, tail and head on chair legs) and walked 1–18 m.
 - **With detection and the escape:** each walked 44–57 m, the longest block was 7.3 s, and 37 of 38 blocks over 3 s were caught, 1.3–3.0 s in. There were no false alarms.
 - **Adding the corner-turn fix** (Wander turns toward the side with more room, and keeps the last direction for 3 s) **and trying every move before giving up:** each walked 63–76 m, with 1–6 blocks over 3 s per run instead of 7–13. The longest block was 10.3 s, and there were no false alarms. 9 of the 11 blocks over 3 s were caught; the other 2 happened during an escape, where the escape's own watch handles them.
-- **The test trap** (a post beside the rear right leg): pinned without detection; with it, back up (front leg catches), sidestep right (blocked), sidestep left, and away, in 3 episodes and about a minute.
+- **With the try-everything escape:** 39–75 m each, longest block 7.4 s, 23 of 24 blocks over 3 s caught, and no false alarms. Every escape got free, and seed 1's chair trap (85 s before) is gone. Seed 0 walked only 39 m: it spent most of the run under the table, meeting a different chair leg every 12 s or so, which the range cones can't see between. That's for steering away from places where Roz got stuck, not for the escape.
+- **The test trap** (a post beside the rear right leg): pinned without detection. With the new escape it gets out in one episode, in about 34 s: back up, then forward (both freed it, but the turn was still blocked), then forward-left, 497 mm, and away.
 - With the earlier circle body, the same runs gave: pins 4.4 s at most, all 14 caught, no false alarms in the room, corridor, flow scales 0.3 and 4, 4× flow noise and 40% slip; ranges alone caught 7 of 12, flow alone 13 of 14.
 
 Still to do:
