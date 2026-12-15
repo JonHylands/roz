@@ -15,6 +15,18 @@ def round_to(x, quantum):
     return st_round(x / quantum) * quantum
 
 
+def heading_difference(a, b):
+    """a - b for headings in degrees, wrapped into [-180, 180): 359 - 1 is -2, not 358."""
+    return (a - b + 180) % 360 - 180
+
+
+def mean_heading(headings):
+    """Average of headings in degrees, as unit vectors, in [0, 360): 359 and 1 average to 0, not 180."""
+    x = sum(math.cos(math.radians(h)) for h in headings)
+    y = sum(math.sin(math.radians(h)) for h in headings)
+    return math.degrees(math.atan2(y, x)) % 360
+
+
 def clamp(x, low, high):
     return max(low, min(high, x))
 

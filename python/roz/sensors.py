@@ -4,7 +4,7 @@ import struct
 
 from .interface import BusError
 from .log import log
-from .support import Point, RingBuffer, millis, st_round
+from .support import Point, RingBuffer, mean_heading, st_round
 
 HEAD_BOARD_ID = 131
 POWER_BOARD_ID = 132
@@ -72,10 +72,11 @@ class IMUSensor(RobotSensor):
         self.yaw_history = RingBuffer(10)
 
     def average_yaw(self):
-        # Note: a plain average misbehaves when yaw wraps between 359 and 0.
+        """The last 10 yaw readings averaged as headings (task 6a). The Smalltalk averaged the plain
+        numbers, so readings either side of 0 (359, 1) averaged to about 180."""
         if self.yaw_history.is_empty():
             return -10000
-        return st_round(self.yaw_history.average())
+        return st_round(mean_heading(self.yaw_history)) % 360
 
     def update(self):
         data = self.read(6)

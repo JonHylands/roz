@@ -4,6 +4,7 @@ import sys
 import math
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -13,12 +14,12 @@ import time
 
 from roz import analyse, cyclelog, log
 from roz.interface import BusError, build_packet
-from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator
+from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator, steer_towards
 from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
 from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance
-from roz.support import Point, s_curve_factors, st_round
+from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
 
 log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
 
@@ -408,6 +409,66 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(m['health']['  achieved / commanded'][0], analyse.BAD)   # 0.50 of commanded
         self.assertEqual(m['health']['completed (notes)'], (analyse.BAD, 'not completed'))
         self.assertIn('chair course', lines[0])
+
+
+class HeadingWrapTests(unittest.TestCase):
+    """Task 6a: headings either side of 0/360 (suspected Smalltalk bugs, fixed here)."""
+
+    def test_difference_wraps(self):
+        self.assertEqual(heading_difference(359, 1), -2)
+        self.assertEqual(heading_difference(1, 359), 2)
+        self.assertEqual(heading_difference(90, 30), 60)
+        self.assertEqual(heading_difference(10, 190), -180)
+
+    def test_mean_heading(self):
+        self.assertAlmostEqual(heading_difference(mean_heading([359, 1, 0, 358, 2]), 0), 0, places=9)
+        self.assertAlmostEqual(mean_heading([80, 100]), 90)
+        self.assertAlmostEqual(mean_heading([350, 20]), 5)
+
+    def test_average_yaw_across_north(self):
+        imu = make_robot().sensor_manager.imu
+        for yaw in (358, 359, 0, 1, 2, 359, 0, 1, 358, 2):
+            imu.yaw_history.add(yaw)
+        self.assertEqual(imu.average_yaw(), 0)    # the plain average was 144
+        for yaw in (355,) * 10:
+            imu.yaw_history.add(yaw)
+        self.assertEqual(imu.average_yaw(), 355)
+
+    def test_steer_turns_the_short_way(self):
+        robot = make_robot()
+        for yaw in (359,) * 10:
+            robot.sensor_manager.imu.yaw_history.add(yaw)
+        # The target is along heading 1 (Point.polar frame): a 2 degree turn, increasing yaw.
+        steer_towards(robot, Point.polar(1000, 1.0))
+        self.assertLess(robot.rotation_speed, 0)          # negative rotation increases yaw
+        self.assertGreater(robot.rotation_speed, -0.05)   # and gently; it was +0.75, the long way
+
+    def test_quick_trip_starting_north(self):
+        """The sim's corridor starts Roz at yaw 0; before the fix Quick Trip walked into the wall."""
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, 'corridor', seed=2, step_seconds=0.02)
+        robot.interface.sim.p.stumbles_per_minute = 0
+        robot.trip_length_mm = 3000
+        navigator = QuickTripNavigator(robot)
+        sim = robot.interface.sim
+        start = (sim.x, sim.y)
+        clock = [0]
+        states = []
+        with mock.patch('roz.fsm.millis', lambda: clock[0]):
+            for _ in range(4000):               # 80 s of cycles, on the sim's clock
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                name = navigator.state_machine.current_state.name
+                if not states or states[-1] != name:
+                    states.append(name)
+                if name == 'Finished':
+                    break
+        self.assertEqual(states, ['Start', 'Walk To End Zone', 'Reached End Zone', 'Turn Around',
+                                  'Walk To Start Zone', 'Finished'])
+        self.assertAlmostEqual(navigator.start_heading, 0, delta=3)
+        self.assertEqual(sim.bumps, 0)                    # never touched the corridor walls
+        self.assertLess(math.dist(start, (sim.x, sim.y)), 250)   # back at the start zone
 
 
 class DeadReckoningTests(unittest.TestCase):

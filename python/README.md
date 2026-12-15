@@ -99,8 +99,9 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Deliberate differences from the Smalltalk
 
-These are robustness and smoothness fixes; none changes the kinematics. One changes navigation
-(the dead-reckoning scale, task 6b, at the end), with Jon's agreement.
+These are robustness and smoothness fixes; none changes the kinematics. Two change navigation
+(the heading wrap fixes, task 6a, and the dead-reckoning scale, task 6b, at the end), with Jon's
+agreement.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
@@ -117,6 +118,11 @@ These are robustness and smoothness fixes; none changes the kinematics. One chan
   same values are in the cycle log (`heading`, `yaw`, `pos`, `tgt_pos`).
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.
+- Headings wrap (task 6a). `average_yaw` averages the last 10 yaw readings as unit vectors, and
+  `steer_towards` and Quick Trip's turn-around wrap heading differences into -180..180
+  (`support.heading_difference`, `mean_heading`). The Smalltalk used plain numbers, so near north
+  readings of 359 and 1 averaged to about 180, and heading 359 against a desired 1 steered at full
+  speed the long way round. Quick Trip started facing north took a nonsense start heading.
 - Dead reckoning (task 6b) counts `forward_speed / push_step_count` per gait step: each foot pushes
   its stride (`forward_speed`) over half the gait cycle and the diagonal pairs take turns, so the
   body moves 2 x `forward_speed` per gait cycle (2.5 x per second for the 40-step Amble). The

@@ -2,7 +2,7 @@
 
 from .fsm import FiniteStateMachine, State
 from .log import log
-from .support import Point, clamp
+from .support import Point, clamp, heading_difference
 
 
 class Navigator:
@@ -46,7 +46,9 @@ class Navigator:
 def steer_towards(robot, target):
     """Proportional heading correction towards target. Returns distance to target."""
     desired_heading = (robot.location.bearing_to(target) - 90) % 360
-    delta_heading = robot.heading - desired_heading
+    # Wrapped (task 6a): the Smalltalk's plain difference made heading 359 vs desired 1 a 358 degree
+    # error, and a full-speed turn the long way round.
+    delta_heading = heading_difference(robot.heading, desired_heading)
     if abs(delta_heading) < 2:
         robot.rotation_speed = 0
     else:
@@ -251,7 +253,7 @@ class QuickTripNavigator(Navigator):
         robot = self.robot
         # (The Smalltalk logged these three values every cycle; the cycle log has yaw and pos.)
         desired_heading = (robot.location.bearing_to(self.start_zone_location) - 90) % 360
-        delta_heading = abs(robot.direct_heading - desired_heading)
+        delta_heading = abs(heading_difference(robot.direct_heading, desired_heading))   # wrapped (task 6a)
         # Slow the turn as we come round to face the start zone.
         if delta_heading < 90:
             robot.rotation_speed = 0.5
