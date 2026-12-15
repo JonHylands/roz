@@ -4,8 +4,20 @@ Updated 2026-12-14 (evening), checked against the repo at commit 5825c18. Curren
 
 Background and reasoning live in the planning docs:
 - Roz walking reliability (test runs, metrics, failure modes)
-- Roz mapping design
+- Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
+
+## Where we left off (2026-12-15, evening)
+
+Everything is committed and pushed. Done today, without the robot: the run timeline viewer (task 1a/17: live at 10 FPS, the map with Roz posed from the servo goals, follow Roz, replay at 1–10×), the analysis script (task 2), the heading wrap (6a), the dead-reckoning scale (6b), the 2D sim with Roz's real footprint and four worlds (20a), and stuck detection and escape (8). Wander also turns toward the open side in corners and flips a coin to explore openings in a wall it's following (see `python/README.md`).
+
+**Needs the robot** (details under each task):
+- Task 8: which way Head Yaw turns the head (the first scan's summary says if `YAW_SIGN` looks reversed); which way a positive `side_speed` moves the body; which way a higher Tail End bends the tail, then set `RobotTail.CURL_UNITS`; the blocked-walk run on the floor; whether legs in the air on the stand count as stuck (use `--no-stuck` on the stand until then).
+- Task 2's floor runs for the baseline; tasks 6, 6c and 7.
+
+**Mapping waits for the OAK-D Lite** (decided 2026-12-15). Doorway-crossing detection from the side ToF "squeeze" only works crossing square on; at 45° it largely vanishes, so exits, crossings and room bookkeeping wait for depth. Jon may fit the OAK-D Lite to the current robot, in place of 3 of the 5 laser range sensors. To check then: a powered hub or a USB Y-cable with separate 5 V for the OAK (the Pi Zero 2 W has one USB port and the USB2AX is on it; watch for back-feeding, and keep the grounds common); USB 2 bandwidth (fine for depth reduced on the camera). In code, synthesise virtual F/FL/FR ranges from the depth image so the navigators, stuck detection and the viewer keep working. The short-term "trap memory" idea was set aside: the design says obstacles aren't mapped.
+
+**Next without the robot:** task 3 (pitch-aware obstacle filtering: the sim's stumbles already cause phantom front turns, and the viewer flags them), a faster-than-real-time sim mode, or task 0. To score stuck detection and the escape in the sim: `cd python && python3 tools/evalstuck.py chairs Wander 300 4` (see its docstring).
 
 Work top to bottom. Each task lists what "done" means. Re-run the test runs after every behaviour change and compare against the baseline.
 
