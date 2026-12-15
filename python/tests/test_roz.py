@@ -438,7 +438,10 @@ class WorldSimTests(unittest.TestCase):
         sim = WorldSim('corridor', seed=1)
         sim.yaw = 0
         sim.pitch = -25
-        self.assertAlmostEqual(sim.ranges()[2], 120 / math.sin(math.radians(25)), delta=25)
+        self.assertAlmostEqual(sim.ranges()[2], 95 / math.sin(math.radians(25)), delta=25)
+        sim.p.cone_below = 13.5                  # without the ROI, the full cone sees it sooner
+        self.assertAlmostEqual(sim.ranges()[2], 95 / math.sin(math.radians(38.5)), delta=25)
+        sim.p.cone_below = 0
         sim.pitch = -2                           # standing: the floor is out of range
         self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
         self.assertGreater(sim.ranges()[0], 550)   # the side sensors don't

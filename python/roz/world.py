@@ -15,9 +15,9 @@ gait cycle and turns `rotation_speed` radians per gait cycle, and a gait cycle i
 (0.8 s for Amble). So forward_speed 120 is 150 mm/s, and rotation_speed 0.5 is about 36 deg/s. Real
 feet slip; `forward_scale` and `turn_scale` stand in for that until task 6c measures it.
 
-Guesses, to replace with measurements (see `SimParams`): the head height, how far below the beam's
-centre the floor starts to show, the cone width and the gait's pitch and roll rocking. The sensor
-directions (45 degrees apart) are real.
+Guesses, to replace with measurements (see `SimParams`): the beam's tilt, the gait's pitch and roll
+rocking, stumbles and slip. Real: the sensor directions (45 degrees apart), the head height (about
+95 mm) and the plan to set the ROI so the bottom of each cone is ignored (`cone_below` 0).
 
 World files are JSON: {"name", "walls": [[x1, y1, x2, y2], ...], "posts": [[x, y, radius], ...],
 "start": [x, y, yaw]}, in mm and degrees. Built in: `room`, `chairs`, `corridor`.
@@ -43,9 +43,11 @@ class SimParams:
     range_noise = 6           # standard deviation of each reading
     cone = 27                 # VL53L1X field of view
     cone_rays = 7             # rays cast across the cone; the nearest hit wins
-    head_height = 120         # guess: the front sensors' height above the floor
-    floor_offset = 0          # guess: the cone's lower edge is this far below level at pitch 0 (0 keeps
-                              # the floor out of range standing, and puts it ~690 mm away at pitch -10)
+    head_height = 95          # the front sensors' height above the floor (Jon: 90-100 mm)
+    mount_tilt = 0            # guess: the beam centre points this far above level at pitch 0
+    cone_below = 0            # how far the cone reaches below the beam centre: 13.5 for the full cone,
+                              # 0 with the ROI masking off its bottom half (the plan). With 0 the floor
+                              # shows ~545 mm away at pitch -10, and under 250 mm past about -22.
     rest_pitch = -2           # pitch standing still
     pitch_rock = (1.5, 6.5)   # pitch swing amplitude at speed 0 and extra at full speed (gait-locked)
     roll_rock = (0.5, 2.5)
@@ -53,7 +55,7 @@ class SimParams:
     forward_scale = 1.0       # real distance / gait distance (slip); task 6c measures this
     turn_scale = 1.0
     stumbles_per_minute = 1.5  # a stumble holds the nose well down for a moment (phantom obstacles)
-    stumble_pitch = (-34, -24)
+    stumble_pitch = (-28, -18)
     stumble_seconds = 0.35
     body_radius = 130         # Roz can't move closer than this to a wall or post
     flow_counts_per_mm = 1.0  # guess; task 7
@@ -195,7 +197,7 @@ class WorldSim:
             self.stumble_until = self.t + p.stumble_seconds
             self.stumble_pitch = self.rng.uniform(*p.stumble_pitch)
             self.events.append('stumble: nose to {:.0f} deg for {:.2f} s (floor at {:.0f} mm)'.format(
-                self.stumble_pitch, p.stumble_seconds, p.head_height / math.sin(math.radians(max(1, -self.stumble_pitch + p.floor_offset)))))
+                self.stumble_pitch, p.stumble_seconds, p.head_height / math.sin(math.radians(max(1, -self.stumble_pitch - p.mount_tilt + p.cone_below)))))
         if self.t < self.stumble_until:
             self.pitch = self.stumble_pitch + self.rng.gauss(0, 0.8)
         elif moving and gait_phase is not None:
@@ -219,7 +221,7 @@ class WorldSim:
     def floor_distance(self):
         """Where the front cones' lower edge meets the floor, or inf if it points above it."""
         p = self.p
-        down = -self.pitch + p.floor_offset
+        down = -self.pitch - p.mount_tilt + p.cone_below
         if down <= 0.5:
             return math.inf
         return p.head_height / math.sin(math.radians(down))
