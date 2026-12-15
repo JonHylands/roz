@@ -31,6 +31,9 @@
   #scroller { position: absolute; inset: 0; overflow-y: scroll; overflow-x: hidden; }
   #spacer { width: 1px; }
   #canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #splitter { width: 6px; flex: none; cursor: col-resize; margin-right: -3px; margin-left: -3px; z-index: 5; position: relative; }
+  #splitter:hover, #splitter.dragging { background: rgba(80,120,200,.35); }
+  body.splitting { cursor: col-resize; user-select: none; }
   #side { width: 380px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
   #mapPane { height: 360px; flex: none; border-bottom: 1px solid var(--line); resize: vertical; overflow: hidden; min-height: 160px; position: relative; }
   #mapCanvas { display: block; cursor: grab; }
@@ -108,6 +111,7 @@
       </div>
     </div>
   </div>
+  <div id="splitter" title="Drag to resize the map and detail panel; double-click to reset"></div>
   <div id="side">
     <div id="mapPane" title="Scroll to zoom, drag to pan, double-click to fit, click the path to go to that cycle. Drag the bottom edge to resize.">
       <canvas id="mapCanvas"></canvas><div id="mapLegend"></div>
@@ -1271,6 +1275,7 @@ function selectRun(r) {
   document.getElementById('replayBox').style.display =
     r && r.kind === 'cycle' && r.cycles.length && !(r.src && r.src.live) ? '' : 'none';
   MAP.view = null;
+  if (MAP.fitPane) MAP.fitPane(r);
   expanded = new Set();
   selected = null;
   ensureAnalysis(r);
@@ -2044,6 +2049,51 @@ function drawRoz(ctx, cx, cy, yaw, scale, pose) {
   ctx.lineCap = 'butt';
 }
 
+// The divider between the timeline and the side panel (map + detail) drags to resize the side
+// panel. Opening a run sizes the map to the run's own shape (so it fills the panel's width); as
+// the panel widens or narrows the map keeps its shape (growing taller, and the detail below it
+// shorter), down to a minimum detail height. The width is remembered; the map's own bottom edge
+// still resizes it. Double-click the divider to reset the width.
+function initSplitter() {
+  const bar = document.getElementById('splitter'), side = document.getElementById('side'), pane = MAP.pane;
+  const DEFAULT = 380, MIN = 260, MIN_TIMELINE = 400, DEFAULT_MAP_H = 360, MIN_MAP_H = 160, MIN_DETAIL_H = 120;
+  const clamp = w => Math.round(Math.max(MIN, Math.min(w, window.innerWidth - MIN_TIMELINE)));
+  const apply = w => { side.style.width = clamp(w) + 'px'; };
+  const setMapH = h => { pane.style.height = Math.round(Math.max(MIN_MAP_H, Math.min(h, side.clientHeight - MIN_DETAIL_H))) + 'px'; };
+  apply(Number(localStorage.getItem('roz.sideWidth')) || DEFAULT);
+  // The map pane height that shows the run's bounds at the panel's width (mapFit's padding,
+  // plus the legend line).
+  MAP.fitPane = r => {
+    if (!mapHasData(r)) return;
+    const [x0, y0, x1, y1] = mapData(r).bounds, pad = 24, W = side.clientWidth;
+    setMapH(2 * pad + (W - 2 * pad) * Math.max(200, y1 - y0) / Math.max(200, x1 - x0) + 20);
+  };
+  let x0 = 0, w0 = 0, ratio = 0;
+  bar.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    x0 = e.clientX; w0 = side.getBoundingClientRect().width;
+    ratio = pane.offsetHeight / w0;   // 0 while the map is hidden: then only the width changes
+    bar.setPointerCapture(e.pointerId); bar.classList.add('dragging'); document.body.classList.add('splitting');
+    e.preventDefault();
+  });
+  bar.addEventListener('pointermove', e => {
+    if (!bar.hasPointerCapture(e.pointerId)) return;
+    apply(w0 + x0 - e.clientX);
+    if (ratio) setMapH(ratio * side.getBoundingClientRect().width);
+  });
+  const end = e => {
+    if (!bar.hasPointerCapture(e.pointerId)) return;
+    bar.releasePointerCapture(e.pointerId); bar.classList.remove('dragging'); document.body.classList.remove('splitting');
+    localStorage.setItem('roz.sideWidth', String(side.getBoundingClientRect().width));
+  };
+  bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+  bar.addEventListener('dblclick', () => {
+    apply(DEFAULT); localStorage.removeItem('roz.sideWidth');
+    if (mapHasData(run)) MAP.fitPane(run); else setMapH(DEFAULT_MAP_H);
+  });
+  window.addEventListener('resize', () => apply(side.getBoundingClientRect().width));
+}
+
 function drawMap() {
   const cv = MAP.el;
   const show = MAP.shown && mapHasData(run);
@@ -2243,6 +2293,7 @@ function drawMap() {
   follow.checked = localStorage.getItem('rozMapFollow') === '1';
   follow.onchange = () => { localStorage.setItem('rozMapFollow', follow.checked ? '1' : '0'); requestDraw(); };
   new ResizeObserver(() => requestDraw()).observe(MAP.pane);
+  initSplitter();
 })();
 
 // =============================================================================
