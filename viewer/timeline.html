@@ -2105,20 +2105,23 @@ function drawMap() {
     }
     ctx.stroke(); ctx.setLineDash([]);
   };
-  const all = [0, run.cycles.length - 1];
+  // During a replay, only what has happened so far: the trail grows as it plays.
+  const upTo = replay.active ? replay.i : run.cycles.length - 1;
+  const all = [0, upTo];
   path(d.dr, 'rgba(138,92,214,.35)', 1.2, [4, 3], ...all);
   if (d.hasTruth) path(d.truth, 'rgba(47,111,222,.35)', 1.4, [], ...all);
-  if (vis) {   // the part of the run in view in the timeline, bolder
-    path(d.dr, '#8a5cd6', 2, [5, 3], vis[0], vis[1]);
-    if (d.hasTruth) path(d.truth, '#2f6fde', 2.4, [], vis[0], vis[1]);
+  if (vis && vis[0] <= upTo) {   // the part of the run in view in the timeline, bolder
+    path(d.dr, '#8a5cd6', 2, [5, 3], vis[0], Math.min(vis[1], upTo));
+    if (d.hasTruth) path(d.truth, '#2f6fde', 2.4, [], vis[0], Math.min(vis[1], upTo));
   }
 
   // marks: blocked steps, front triggers, suspects, targets, start
   const at = i => mapRozAt(d, i);
   ctx.fillStyle = 'rgba(192,54,54,.55)';
-  for (const i of d.bumps) { const p = at(i); ctx.fillRect(sx(p[0]) - 1.5, sy(p[1]) - 1.5, 3, 3); }
+  for (const i of d.bumps) { if (i > upTo) continue; const p = at(i); ctx.fillRect(sx(p[0]) - 1.5, sy(p[1]) - 1.5, 3, 3); }
   const an = run.analysis || { triggers: [] };
   for (const t of an.triggers) {
+    if (t.cycle > upTo) continue;
     const p = at(t.cycle); if (!p) continue;
     ctx.fillStyle = t.level === 'likely phantom' ? '#c2187a' : t.level ? '#e08a1e' : '#d64545';
     ctx.beginPath(); ctx.arc(sx(p[0]), sy(p[1]), t.level ? 4.5 : 3, 0, 2 * Math.PI); ctx.fill();

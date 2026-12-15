@@ -60,7 +60,8 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 
 **Replay.** For a cycle-log run that isn't live, **▶ Replay** plays it back in real time from the
 selected cycle (or the start), as if it were arriving live: the timeline moves through the seconds
-(cycle by cycle in an expanded second) and the map and Roz follow every cycle. The menu next to it
+(cycle by cycle in an expanded second) and the map and Roz follow every cycle. The map draws only
+the part of the run so far, so the trail grows as it plays; stopping brings back the whole run. The menu next to it
 sets the speed (1×, 2×, 5×, 10×). Space starts and stops it; clicking a row or using the arrow keys
 while it plays jumps it there. It stops at the end of the run.
 
