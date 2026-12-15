@@ -15,6 +15,17 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   value, with ranges and servo goals as tables. ↑ ↓ move the selection; ← collapses.
 - Find (top bar) jumps to the next event containing the text; Shift+Enter goes back. For example,
   `Avoiding front` steps through the front-obstacle turns.
+- **Suspected phantoms.** Each front-obstacle trigger is checked: if the raw front range fell 400 mm
+  or more in the 0.3 s before it (a wall approached at walking speed can't do that), it's a
+  *sudden drop*, and if the nose was also down it's a *likely phantom*. These show as magenta
+  events; `◀ suspect ▶` steps through them. "Nose down" is pitch at or beyond the top-bar setting
+  (default −7°; enter a positive value if the pitch sign turns out to be the other way).
+- **Run summary** (Summary button, Esc, or nothing selected): cycles, skipped and dropped records,
+  cycle timing and loop time, head read failures, errors, front and side avoidances, suspects,
+  floor readings (raw F under the trigger with the nose down, without a turn), time avoiding,
+  pitch range, dead-reckoned distance and bus voltage. Blue values jump to the first instance.
+- **Compare runs** puts every loaded run's figures side by side, and copies them as a Markdown table
+  for recording baselines (task 2). Click a column to open that run.
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
   lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
 

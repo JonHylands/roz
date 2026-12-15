@@ -37,6 +37,8 @@
   #detail table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   #detail td { padding: 1px 4px; vertical-align: top; border-bottom: 1px solid #f0eee9; }
   #detail td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
+  #detail table.fig td:first-child { white-space: normal; width: 62%; }
+  #detail table.fig td:last-child { white-space: nowrap; }
   #detail .low { color: var(--front); font-weight: 600; }
   #detail pre { white-space: pre-wrap; font-size: 11px; background: #f6f5f2; padding: 6px; border-radius: 4px; margin: 4px 0; }
   #detail .ev { padding: 2px 0; cursor: pointer; }
@@ -51,6 +53,16 @@
            color: var(--muted); gap: 8px; text-align: center; padding: 20px; }
   #empty .big { font-size: 16px; color: var(--ink); }
   body.drag #viewport { outline: 3px dashed var(--accent); outline-offset: -6px; }
+  #overlay { position: fixed; inset: 0; background: rgba(30,32,36,.35); display: none; align-items: flex-start; justify-content: center; z-index: 20; padding: 50px 20px; }
+  #overlay .box { background: #fff; border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.25); max-width: 95vw; max-height: 85vh; overflow: auto; padding: 14px 16px; }
+  #overlay table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #overlay th, #overlay td { padding: 3px 10px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
+  #overlay th { position: sticky; top: -14px; background: #fff; cursor: pointer; }
+  #overlay th:first-child, #overlay td:first-child { color: var(--muted); white-space: nowrap; }
+  #overlay .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  #overlay button { font: inherit; padding: 3px 9px; border: 1px solid #cfccc5; border-radius: 5px; background: #fff; cursor: pointer; }
+  #detail .link { color: var(--accent); cursor: pointer; }
+  #detail .link:hover { text-decoration: underline; }
   .kbd { border: 1px solid #cfccc5; border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fff; }
 </style>
 </head>
@@ -60,7 +72,13 @@
   <input type="file" id="files" multiple accept=".jsonl,.log,.txt,.json">
   <select id="runSelect" title="Runs in the loaded files"></select>
   <input id="find" placeholder="Find event text (Enter, Shift+Enter)" title="Jump to the next event whose source or text contains this">
+  <span title="Suspected phantom obstacles: front triggers after a sudden range drop (see the run summary)">
+    <button id="prevSuspect">◀</button><button id="nextSuspect">suspect ▶</button></span>
+  <label title="Pitch at or beyond this counts as nose down (negative: nose down is negative pitch; the sign is still to be confirmed on the robot)">nose-down pitch
+    <input id="noseDown" type="number" step="1" style="width:54px"> °</label>
   <button id="collapse" title="Collapse every expanded second">Collapse all</button>
+  <button id="summaryBtn" title="This run's figures">Summary</button>
+  <button id="compareBtn" title="Every loaded run's figures side by side, to copy as a baseline">Compare runs</button>
   <span id="status" style="color:var(--muted)"></span>
 </header>
 <div id="summary"></div>
@@ -82,6 +100,7 @@
   <div id="detail"></div>
 </div>
 <div id="tip"></div>
+<div id="overlay"><div class="box" id="overlayBox"></div></div>
 
 <script>
 'use strict';
@@ -101,8 +120,8 @@ function classify(src, msg) {
   return 'other';
 }
 
-const KIND_COLOR = { error: '#c03636', avoid: '#d6731e', mission: '#2f6fde', state: '#6b7178', volts: '#9aa0a6', other: '#8b8f94' };
-const KIND_RANK = { mission: 0, avoid: 1, error: 2, state: 3, other: 4, volts: 5 };
+const KIND_COLOR = { suspect: '#c2187a', error: '#c03636', avoid: '#d6731e', mission: '#2f6fde', state: '#6b7178', volts: '#9aa0a6', other: '#8b8f94' };
+const KIND_RANK = { suspect: -1, mission: 0, avoid: 1, error: 2, state: 3, other: 4, volts: 5 };
 
 function makeEvent(ms, src, msg, origin) {
   const ev = { ms, src, msg, kind: classify(src, msg), origin, extra: null, cycle: -1 };
@@ -421,6 +440,155 @@ class Run {
   }
 
   has(get) { return this.cycles.some(c => { const v = get(c); return v != null && !isNaN(v); }); }
+
+  // Replace the viewer's own marker events (suspected phantoms) and rebuild the indexes.
+  setFlags(flags) {
+    this.events = this.events.filter(e => e.origin !== 'viewer analysis').concat(flags);
+    this.events.sort((a, b) => a.ms - b.ms || (a.origin === 'viewer analysis') - (b.origin === 'viewer analysis'));
+    this.attachEvents();
+    this.buildSeconds();
+  }
+}
+
+// =============================================================================
+//   Analysis: suspected phantom obstacles, floor readings, run figures
+// =============================================================================
+
+let noseDownPitch = Number(localStorage.getItem('roz.noseDownPitch') || -7);
+function isNoseDown(p) { return p != null && (noseDownPitch < 0 ? p <= noseDownPitch : p >= noseDownPitch); }
+function noseNear(c, i, k) {   // nose down at any cycle within k of i (pitch and ranges update at different cycles)
+  for (let j = Math.max(0, i - k); j <= Math.min(c.length - 1, i + k); j++) if (isNoseDown(c[j].pitch)) return j;
+  return -1;
+}
+
+// A front trigger is suspect when the front range fell suddenly, which a wall approached at
+// walking speed can't do (150 mm/s covers 30 mm in 200 ms): "likely phantom" if the nose was
+// also down (the floor), "sudden drop" if not (something moved in front: a hand, a foot).
+function analyse(r) {
+  const c = r.cycles, out = { triggers: [], suspects: [], floorDips: [], ready: false };
+  if (!c.length || !c.some(x => x.rng_avg)) return out;
+  out.ready = true;
+  const trig = r.thresholds.front_obstacle;
+  let t0s = [...new Set(r.events.filter(e => e.msg === 'Avoiding front obstacle' && e.cycle >= 0).map(e => e.cycle))];
+  if (!t0s.length) for (let i = 1; i < c.length; i++) if (c[i].dec === 'front' && c[i - 1].dec !== 'front') t0s.push(i - 1);
+  t0s.sort((a, b) => a - b);
+  for (const t of t0s) {
+    const avgF = c[t].rng_avg ? c[t].rng_avg[2] : null;
+    let maxRaw = -1, maxI = -1, nose = null;
+    for (let j = Math.max(0, t - 15); j <= Math.max(0, t - 3); j++) {
+      const v = c[j].rng ? c[j].rng[2] : null;
+      if (v != null && v > maxRaw) { maxRaw = v; maxI = j; }
+    }
+    for (let j = Math.max(0, t - 10); j <= t; j++) {
+      const p = c[j].pitch;
+      if (p != null && (nose == null || (noseDownPitch < 0 ? p < nose : p > nose))) nose = p;
+    }
+    const sudden = avgF != null && maxI >= 0 && maxRaw - avgF >= 400;
+    const down = isNoseDown(nose);
+    const reasons = [];
+    if (sudden) reasons.push('F fell from ' + maxRaw + ' to avg ' + avgF + ' in ' + (c[t].ms - c[maxI].ms) + ' ms');
+    reasons.push((down ? 'nose down' : 'nose not down') + ' (pitch ' + nose + ')');
+    const level = sudden && down ? 'likely phantom' : sudden ? 'sudden drop' : null;
+    const item = { cycle: t, level, reasons, avgF };
+    out.triggers.push(item);
+    if (level) out.suspects.push(item);
+  }
+  // Floor readings: raw F under the trigger with the nose down, while not turning away.
+  let inDip = false;
+  for (let i = 0; i < c.length; i++) {
+    const v = c[i].rng ? c[i].rng[2] : null;
+    const under = v != null && v < trig;
+    const hit = under && c[i].dec !== 'front' && noseNear(c, i, 2) >= 0;
+    if (hit && !inDip) out.floorDips.push(i);
+    inDip = under && (inDip || hit);
+  }
+  return out;
+}
+
+function ensureAnalysis(r) {
+  if (r.analysedAt === noseDownPitch) return r.analysis;
+  r.analysis = analyse(r);
+  r.analysedAt = noseDownPitch;
+  r.setFlags(r.analysis.suspects.map(s => {
+    const e = makeEvent(r.cycles[s.cycle].ms, 'Viewer', s.level + ': ' + s.reasons.join(', '), 'viewer analysis');
+    e.kind = 'suspect';
+    return e;
+  }));
+  r.figures = null;
+  return r.analysis;
+}
+
+function pctl(sorted, p) { return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null; }
+
+// The run's figures: [{label, value, link}] where link is {cyc} or {ev}.
+function runFigures(r) {
+  if (r.figures) return r.figures;
+  const a = ensureAnalysis(r), c = r.cycles, h = r.header, F = [];
+  const add = (label, value, link) => F.push({ label, value: value == null ? '—' : String(value), link: link || null });
+  const evIdx = pred => r.events.map((e, i) => pred(e) ? i : -1).filter(i => i >= 0);
+  const firstEv = list => list.length ? { ev: list[0] } : null;
+  if (h) {
+    add('mission', (h.mission || '') + (h.navigator ? ' (' + h.navigator + ')' : ''));
+    add('start', h.start ? h.start.replace('T', ' ') : null);
+    const endMs = r.end ? r.end.ms : (c.length ? c[c.length - 1].ms : h.ms);
+    add('length', ((endMs - h.ms) / 1000).toFixed(1) + ' s');
+  } else {
+    add('missions', [...new Set(r.missionSpans.map(s => s.name))].join(', ') || 'none');
+    const w = r.wall(r.t0);
+    add('start', w != null ? fmtDate(w) + ' ' + fmtWall(w) : null);
+    add('length', ((r.t1 - r.t0) / 1000).toFixed(1) + ' s');
+  }
+  const real = r.kind === 'cycle';
+  if (real) {
+    add('cycles', c.length);
+    let skipped = 0;
+    for (let i = 1; i < c.length; i++) if (c[i].n != null && c[i - 1].n != null && c[i].n - c[i - 1].n > 1) skipped += c[i].n - c[i - 1].n - 1;
+    add('cycles skipped (n gaps)', skipped);
+    add('records dropped', r.end ? r.end.dropped : 'no end record');
+    const dts = [];
+    for (let i = 1; i < c.length; i++) dts.push(c[i].ms - c[i - 1].ms);
+    let maxDt = 0, maxDtI = -1;
+    dts.forEach((d, i) => { if (d > maxDt) { maxDt = d; maxDtI = i + 1; } });
+    add('cycle interval mean / max', dts.length ? (dts.reduce((x, y) => x + y, 0) / dts.length).toFixed(1) + ' / ' + maxDt + ' ms' : null, maxDtI >= 0 ? { cyc: maxDtI } : null);
+    const loops = c.map(x => x.loop_ms).filter(v => v != null).sort((x, y) => x - y);
+    const budget = h && h.cycle_ms || 20;
+    const over = c.findIndex(x => x.loop_ms > budget);
+    if (loops.length) add('loop ms p95 / max', pctl(loops, 0.95) + ' / ' + loops[loops.length - 1]);
+    if (loops.length) add('loops over ' + budget + ' ms', c.filter(x => x.loop_ms > budget).length, over >= 0 ? { cyc: over } : null);
+    const fails = c.findIndex(x => x.head_ok === false);
+    add('head read failures', c.filter(x => x.head_ok === false).length, fails >= 0 ? { cyc: fails } : null);
+  }
+  const errs = evIdx(e => e.kind === 'error');
+  add('error and warning events', errs.length, firstEv(errs));
+  const fronts = evIdx(e => e.msg === 'Avoiding front obstacle');
+  add('front avoidances', a.ready ? a.triggers.length : fronts.length, a.ready && a.triggers.length ? { cyc: a.triggers[0].cycle } : firstEv(fronts));
+  if (a.ready) {
+    const likely = a.suspects.filter(s => s.level === 'likely phantom'), sudden = a.suspects.filter(s => s.level === 'sudden drop');
+    add('  likely phantoms (sudden drop, nose down)', likely.length, likely.length ? { cyc: likely[0].cycle } : null);
+    add('  other sudden drops (nose not down)', sudden.length, sudden.length ? { cyc: sudden[0].cycle } : null);
+  }
+  const lefts = evIdx(e => e.msg === 'Avoiding left side obstacle'), rights = evIdx(e => e.msg === 'Avoiding right side obstacle');
+  add('side avoidances left / right', lefts.length + ' / ' + rights.length, firstEv(lefts.concat(rights).sort((x, y) => x - y)));
+  const oa = r.navSpans.filter(s => s.name === 'Obstacle Avoidance').reduce((t, s) => t + (s.ms1 - s.ms0), 0);
+  if (r.navSpans.length) add('time in Obstacle Avoidance', (oa / 1000).toFixed(1) + ' s');
+  if (a.ready) add('floor readings (raw F under trigger, nose down, no turn)', a.floorDips.length, a.floorDips.length ? { cyc: a.floorDips[0] } : null);
+  if (real && c.some(x => x.pitch != null)) {
+    const ps = c.map(x => x.pitch).filter(v => v != null);
+    add('pitch min / max', Math.min(...ps) + ' / ' + Math.max(...ps) + ' °');
+  }
+  if (real && c.some(x => x.pos)) {
+    let path = 0;
+    for (let i = 1; i < c.length; i++) if (c[i].pos && c[i - 1].pos) path += Math.hypot(c[i].pos[0] - c[i - 1].pos[0], c[i].pos[1] - c[i - 1].pos[1]);
+    const last = c[c.length - 1].pos, first = c[0].pos;
+    add('dead-reckoned path / net (task 6b)', Math.round(path) + ' / ' + Math.round(Math.hypot(last[0] - first[0], last[1] - first[1])) + ' mm');
+  }
+  if (r.volts.length) {
+    const vs = r.volts.map(v => v.v);
+    const lowI = r.volts.findIndex(v => v.v === Math.min(...vs));
+    add('bus volts first / min / last', vs[0].toFixed(1) + ' / ' + Math.min(...vs).toFixed(1) + ' / ' + vs[vs.length - 1].toFixed(1), firstEv(evIdx(e => e.volts != null && e.ms === r.volts[lowI].ms)));
+  }
+  r.figures = F;
+  return F;
 }
 
 // --- loading and merging -----------------------------------------------------
@@ -826,6 +994,10 @@ const cssCache = {};
 function getCss(name) { return cssCache[name] || (cssCache[name] = getComputedStyle(document.documentElement).getPropertyValue(name).trim()); }
 
 let cycleEvents = null;   // cycle index -> [event indexes]
+function buildCycleEvents() {
+  cycleEvents = new Map();
+  run.events.forEach((e, idx) => { if (e.cycle >= 0) { const l = cycleEvents.get(e.cycle); if (l) l.push(idx); else cycleEvents.set(e.cycle, [idx]); } });
+}
 function eventsOfCycle(i) { return cycleEvents.get(i) || []; }
 
 // =============================================================================
@@ -843,8 +1015,8 @@ function selectRun(r) {
   run = r;
   expanded = new Set();
   selected = null;
-  cycleEvents = new Map();
-  r.events.forEach((e, idx) => { if (e.cycle >= 0) { const l = cycleEvents.get(e.cycle); if (l) l.push(idx); else cycleEvents.set(e.cycle, [idx]); } });
+  ensureAnalysis(r);
+  buildCycleEvents();
   lanes = makeLanes(r);
   document.getElementById('empty').style.display = 'none';
   buildRows();
@@ -1109,7 +1281,10 @@ document.addEventListener('keydown', ev => {
       rebuildKeepingScroll(s);
       showDetail();
     }
-  } else if (ev.key === 'Escape') { selected = null; showDetail(); requestDraw(); }
+  } else if (ev.key === 'Escape') {
+    if (document.getElementById('overlay').style.display === 'flex') hideOverlay();
+    else { selected = null; showDetail(); requestDraw(); }
+  }
 });
 
 document.getElementById('collapse').addEventListener('click', () => {
@@ -1128,7 +1303,71 @@ document.getElementById('find').addEventListener('keydown', ev => {
   if (ev.key !== 'Enter' || !run) return;
   const q = ev.target.value.trim().toLowerCase();
   if (!q) return;
-  const back = ev.shiftKey;
+  jumpToEvent(e => (e.src + ': ' + e.msg).toLowerCase().includes(q), ev.shiftKey, 'event matching “' + ev.target.value + '”');
+});
+document.getElementById('nextSuspect').addEventListener('click', () => run && jumpToEvent(e => e.kind === 'suspect', false, 'suspected phantom'));
+document.getElementById('prevSuspect').addEventListener('click', () => run && jumpToEvent(e => e.kind === 'suspect', true, 'suspected phantom'));
+
+const noseInput = document.getElementById('noseDown');
+noseInput.value = noseDownPitch;
+noseInput.addEventListener('change', () => {
+  const v = Number(noseInput.value);
+  if (!v || isNaN(v)) { noseInput.value = noseDownPitch; return; }
+  noseDownPitch = v;
+  localStorage.setItem('roz.noseDownPitch', String(v));
+  if (!run) return;
+  if (selected && selected.t === 'e') selected = { t: 's', s: selected.s };
+  ensureAnalysis(run);
+  buildCycleEvents();
+  buildRows();
+  requestDraw();
+  showDetail();
+});
+
+document.getElementById('summaryBtn').addEventListener('click', () => { if (run) { selected = null; showDetail(); requestDraw(); } });
+document.getElementById('compareBtn').addEventListener('click', showCompare);
+document.getElementById('overlay').addEventListener('click', ev => { if (ev.target.id === 'overlay') hideOverlay(); });
+function hideOverlay() { document.getElementById('overlay').style.display = 'none'; }
+
+function compareRuns() {
+  const list = runs.filter(r => r.kind === 'cycle');
+  return list.length ? list : runs.filter(r => r.missionSpans.length);
+}
+function compareTable() {
+  const list = compareRuns();
+  const cols = list.map(r => runFigures(r));
+  const labels = [];
+  for (const F of cols) for (const f of F) if (!labels.includes(f.label)) labels.push(f.label);
+  const cell = (F, l) => { const f = F.find(x => x.label === l); return f ? f.value : ''; };
+  const heads = list.map(r => r.header ? (r.header.mission || 'run') + ' ' + (r.header.start || '').slice(11) : r.title.replace(/^text · /, '').slice(0, 40));
+  return { list, labels, cols, heads, cell };
+}
+function showCompare() {
+  if (!runs.length) return;
+  const T = compareTable();
+  let html = '<div class="bar"><b>Runs compared</b> <span style="color:var(--muted)">(' + T.list.length + (T.list[0] && T.list[0].kind === 'cycle' ? ' cycle-log runs' : ' text-log runs with a mission') +
+             '; click a column to open it)</span><span style="flex:1"></span><button id="copyMd">Copy as Markdown</button><button id="closeOv">Close</button></div>';
+  html += '<table><tr><th></th>' + T.heads.map((h, i) => '<th data-run="' + runs.indexOf(T.list[i]) + '">' + esc(h) + '</th>').join('') + '</tr>';
+  for (const l of T.labels) html += '<tr><td>' + esc(l) + '</td>' + T.cols.map(F => '<td>' + esc(T.cell(F, l)) + '</td>').join('') + '</tr>';
+  html += '</table><div style="color:var(--muted);margin-top:8px">Nose down means pitch ' + (noseDownPitch < 0 ? '≤ ' : '≥ ') + noseDownPitch + ' °. A likely phantom is a front trigger after the raw front range fell 400 mm or more within about 0.3 s, with the nose down.</div>';
+  const box = document.getElementById('overlayBox');
+  box.innerHTML = html;
+  document.getElementById('overlay').style.display = 'flex';
+  document.getElementById('closeOv').onclick = hideOverlay;
+  document.getElementById('copyMd').onclick = () => {
+    const md = ['| | ' + T.heads.join(' | ') + ' |', '|---|' + T.heads.map(() => '---|').join('')]
+      .concat(T.labels.map(l => '| ' + l.trim() + ' | ' + T.cols.map(F => T.cell(F, l).replace(/\|/g, '\\|')).join(' | ') + ' |')).join('\n');
+    navigator.clipboard.writeText(md).then(() => flash('Copied ' + T.labels.length + ' rows as Markdown'), () => flash('Copy failed: the browser blocked the clipboard'));
+  };
+  box.querySelectorAll('th[data-run]').forEach(th => th.onclick = () => {
+    const i = Number(th.dataset.run);
+    document.getElementById('runSelect').value = i;
+    selectRun(runs[i]);
+    hideOverlay();
+  });
+}
+
+function jumpToEvent(match, back, what) {
   const evs = run.events;
   let fromMs = -Infinity;
   if (selected) {
@@ -1136,14 +1375,13 @@ document.getElementById('find').addEventListener('keydown', ev => {
     else if (selected.t === 'e') fromMs = evs[selected.e].ms;
     else fromMs = run.t0 + selected.s * 1000 + (back ? 0 : -1);
   } else if (back) fromMs = Infinity;
-  const match = e => (e.src + ': ' + e.msg).toLowerCase().includes(q);
   const msOf = e => e.cycle >= 0 ? run.cycles[e.cycle].ms : e.ms;
   let found = -1;
   if (!back) { for (let i = 0; i < evs.length; i++) if (msOf(evs[i]) > fromMs && match(evs[i])) { found = i; break; } }
   else { for (let i = evs.length - 1; i >= 0; i--) if (msOf(evs[i]) < fromMs && match(evs[i])) { found = i; break; } }
-  if (found < 0) { flash('No ' + (back ? 'earlier' : 'later') + ' event matching “' + ev.target.value + '”'); return; }
+  if (found < 0) { flash('No ' + (back ? 'earlier' : 'later') + ' ' + what); return; }
   selectEvent(found);
-});
+}
 
 function flash(msg) {
   const st = document.getElementById('status');
@@ -1245,8 +1483,14 @@ function showDetail() {
   const el = document.getElementById('detail');
   if (!run) { el.innerHTML = ''; return; }
   if (!selected) {
+    let fig = '<h3>Run summary</h3><table class="fig">';
+    for (const f of runFigures(run)) {
+      const link = f.link ? (f.link.cyc != null ? ' data-cyc="' + f.link.cyc + '"' : ' data-ev="' + f.link.ev + '"') : '';
+      fig += '<tr><td>' + esc(f.label.trim()) + '</td><td' + (link ? ' class="link"' + link + ' title="Go to the first one"' : '') + '>' + esc(f.value) + '</td></tr>';
+    }
+    fig += '</table>';
     el.innerHTML = '<h2>' + esc(run.title) + '</h2><div class="sub">Click a second to expand it; click a cycle or event for its details. ' +
-      '↑ ↓ to move, → ← to expand and collapse.</div>' + legendHtml();
+      '↑ ↓ to move, → ← to expand and collapse. Esc comes back here.</div>' + fig + legendHtml();
     return;
   }
   let html = '';
@@ -1309,7 +1553,7 @@ function legendHtml() {
     item(getCss('--left'), 'decision: obstacle on the left, veering right') +
     item(getCss('--right'), 'decision: obstacle on the right, veering left') +
     '<h3>Events</h3>' +
-    Object.entries({ mission: 'mission start and end', avoid: 'avoidance', error: 'errors and warnings', state: 'state changes', other: 'other' })
+    Object.entries({ suspect: 'suspected phantom (viewer analysis)', mission: 'mission start and end', avoid: 'avoidance', error: 'errors and warnings', state: 'state changes', other: 'other' })
       .map(([k, t]) => item(KIND_COLOR[k], t)).join('');
 }
 
