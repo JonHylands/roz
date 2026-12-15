@@ -177,6 +177,7 @@ POWER_BOARD_ID = 132
 
 POWER_BOARD_UART = 3
 POWER_BOARD_CONTROL_PIN = 'B9'
+POWER_SWITCH_PIN = 'D9'
 
 
 class BioloidDevice:
@@ -292,7 +293,10 @@ class PowerBoard:
     self.gatePin = pyb.Pin(pyb.Pin('D5'), pyb.Pin.OUT_PP)
     self.gatePin.value(0)
     self.statPin = pyb.Pin(pyb.Pin('D6'), pyb.Pin.IN)
-    self.userSwitchPin = pyb.Pin(pyb.Pin('D9'), pyb.Pin.IN, pyb.Pin.PULL_UP)
+    # The power button's second pole connects 3.3 V to SWITCH_PIN, which is Feather D9 (power-r2
+    # schematic). Nothing else pulls it down, so it needs the internal pull-down; pressed reads 1.
+    # (This used to read Pin.cpu.A13, which isn't on the Feather header, and set D9 to pull up.)
+    self.switchPin = pyb.Pin(POWER_SWITCH_PIN, pyb.Pin.IN, pyb.Pin.PULL_DOWN)
     self.gpioA4Pin = pyb.Pin(pyb.Pin('A0'), pyb.Pin.IN, pyb.Pin.PULL_UP)
     self.gpioA5Pin = pyb.Pin(pyb.Pin('A1'), pyb.Pin.IN, pyb.Pin.PULL_UP)
     self.gpioA6Pin = pyb.Pin(pyb.Pin('A2'), pyb.Pin.IN, pyb.Pin.PULL_UP)
@@ -314,7 +318,7 @@ class PowerBoard:
           print('Switched from {} power to {} power'.format(self.lastPowerStatus, self.powerStatus))
         self.lastPowerStatus = self.powerStatus
       self.device.controlTable[CONTROL_PLUGGED_IN] = 1 if self.powerStatus == 'wall' else 0
-      self.device.controlTable[CONTROL_USER_SWITCH] = self.userSwitchPin.value()
+      self.device.controlTable[CONTROL_USER_SWITCH] = self.switchPin.value()
       self.device.controlTable[CONTROL_GPIO_A4] = self.gpioA4Pin.value()
       self.device.controlTable[CONTROL_GPIO_A5] = self.gpioA5Pin.value()
       self.device.controlTable[CONTROL_GPIO_A6] = self.gpioA6Pin.value()
@@ -342,7 +346,6 @@ class PowerBoard:
 
   def enteringPoweredUpWaitingState(self):
     print("Entering powered up waiting state")
-    self.switchPin = pyb.Pin(pyb.Pin.cpu.A13, pyb.Pin.IN, pyb.Pin.PULL_DOWN)
 
   def handlePoweredUpWaitingState(self):
     if not self.switchPin.value():
@@ -422,7 +425,7 @@ def crashed(power):
   gate = pyb.Pin(pyb.Pin('D5'), pyb.Pin.OUT_PP)
   shuttingDown = power is not None and power.isShuttingDown()
   gate.value(0 if shuttingDown else 1)
-  button = pyb.Pin(pyb.Pin.cpu.A13, pyb.Pin.IN, pyb.Pin.PULL_DOWN)
+  button = pyb.Pin(POWER_SWITCH_PIN, pyb.Pin.IN, pyb.Pin.PULL_DOWN)
   np = neopixel.NeoPixel(pyb.Pin(pyb.Pin('D8'), pyb.Pin.OUT_PP), 1)
   released = False
   pressedAt = None
