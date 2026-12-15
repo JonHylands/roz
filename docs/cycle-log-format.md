@@ -44,6 +44,15 @@ not zero, and must skip record kinds they don't know.
   cones turn with the head; only the scan (task 8) moves it. `sign` -1 (a higher position turns the
   head left) is inferred, not yet checked on the robot. The IMU and the flow sensor are in the head
   too, so during a scan `yaw` (and `heading`) follow the head, not the body.
+- `coxa` lets the viewer draw the legs from above: `{"units_per_radian": ..., "legs": [{"leg",
+  "servo", "neutral", "sign", "x_sign", "y_sign", "pivot", "reach"}, ...]}`. The coxa angle (radians)
+  = `sign` x (`goal[servo]` - `neutral`) / `units_per_radian`, and the foot is at `pivot` + `reach` x
+  (`x_sign` sin a, `y_sign` cos a), body frame mm (x forward, y right). That ignores the femur and
+  tibia, so the length is the foot's at rest.
+- `tail` is a list, one per tail joint (`Tail Base`, `Tail End`): `{"joint", "servo", "centre",
+  "degrees_per_unit", "sign"}`. The viewer draws each as a sideways bend of `sign` x
+  (`goal[servo]` - `centre`) x `degrees_per_unit` degrees; positive (right) and the axis are
+  assumptions, not checked on the robot.
 - `sim` is there only for runs on the simulated world (`python3 -m roz --sim`, `roz/world.py`):
   `{"world": {...}, "params": {...}, "range_angles": [-90, -45, 0, 45, 90]}`. `world` is the world
   file (walls as `[x1, y1, x2, y2]`, posts as `[x, y, radius]`, `start` as `[x, y, yaw]`, in mm),

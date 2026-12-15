@@ -16,6 +16,7 @@ Record format: docs/cycle-log-format.md.
 import collections
 import datetime
 import json
+import math
 import multiprocessing
 import os
 import queue
@@ -150,6 +151,27 @@ class CycleLog:
             record['head_yaw'] = {'servo': [s.id for s in robot.servos].index(yaw_servo.id),
                                   'centre': head.YAW_CENTRE, 'degrees_per_unit': head.YAW_DEGREES_PER_UNIT,
                                   'sign': head.YAW_SIGN}
+        legs = getattr(robot, 'legs', None)
+        if legs and hasattr(robot, 'BODY_HALF_LENGTH'):
+            # For drawing Roz from above (the viewer's map): each leg swings about its coxa pivot.
+            # Coxa angle (radians) = sign x (goal - neutral) / units_per_radian; the foot is then
+            # pivot + reach x (x_sign sin a, y_sign cos a), body frame (x forward, y right).
+            ids = [s.id for s in robot.servos]
+            coxae = []
+            for leg in legs:
+                joint = leg.coxa_joint
+                coxae.append({'leg': leg.name, 'servo': ids.index(joint.servo.id),
+                              'neutral': round(joint.neutral * joint.servo.conversion_ratio), 'sign': joint.sign,
+                              'x_sign': leg.x_sign, 'y_sign': leg.y_sign,
+                              'pivot': [robot.BODY_HALF_LENGTH * leg.x_sign, robot.BODY_HALF_WIDTH * leg.y_sign],
+                              'reach': round(math.hypot(leg.end_position.x, leg.end_position.y), 1)})
+            record['coxa'] = {'units_per_radian': legs[0].coxa_joint.servo.conversion_ratio, 'legs': coxae}
+        tail = getattr(robot, 'tail', None)
+        if tail is not None:
+            # Tail joints as sideways bends: degrees = (goal - 511) x 300/1024 (sign assumed +1, right).
+            ids = [s.id for s in robot.servos]
+            record['tail'] = [{'joint': j.name, 'servo': ids.index(j.servo.id), 'centre': 511,
+                               'degrees_per_unit': 300 / 1024, 'sign': 1} for j in tail.joints]
         sim_header = getattr(robot.interface, 'log_header', None)   # the simulated world, if any
         if sim_header is not None:
             record['sim'] = sim_header()

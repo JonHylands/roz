@@ -1956,12 +1956,38 @@ function mapVisibleCycles() {
   return [Math.max(0, lo), Math.min(run.cycles.length - 1, Math.max(lo, hi))];
 }
 
-// Roz from above, to scale, in the sim's footprint (body frame mm: x forward, y right). Jon's
-// numbers: the head's front 290 mm ahead of the centre; the tail's mounting plate 83 mm behind, its
-// pivots 40 and 105 mm on from that, the tip 134 mm past the second. The legs run from the coxa
-// pivots (+-84, +-49) to the feet at rest (+-124, +-149). Body and head widths are guesses. Too
-// small to see, it's a dot with a heading tick.
-function drawRoz(ctx, cx, cy, yaw, scale, c) {
+// Roz from above, to scale (body frame mm: x forward, y right), posed from the cycle's servo goals:
+// each leg swings about its coxa pivot by the coxa angle (fixed length: the foot at rest), the neck
+// and head turn with Head Yaw, and the tail's two segments bend sideways at Tail Base and Tail End.
+// Jon's numbers: the head's front 290 mm ahead of the centre; the tail's mounting plate 83 mm
+// behind, its pivots 40 and 105 mm on from that, the tip 134 mm past the second. Body and head
+// widths, the head yaw pivot (the neck's base) and the tail servos' signs are guesses. Too small to
+// see, it's a dot with a heading tick.
+const ROZ_COXA = {   // as the run header's 'coxa', for logs from before it was there
+  units_per_radian: 180 / Math.PI * 1023 / 300,
+  legs: [
+    { leg: 'LF', servo: 0, neutral: 673, sign: -1, x_sign: 1, y_sign: -1, pivot: [84, -49], reach: 107.7 },
+    { leg: 'RF', servo: 1, neutral: 350, sign: 1, x_sign: 1, y_sign: 1, pivot: [84, 49], reach: 107.7 },
+    { leg: 'LR', servo: 6, neutral: 350, sign: 1, x_sign: -1, y_sign: -1, pivot: [-84, -49], reach: 107.7 },
+    { leg: 'RR', servo: 7, neutral: 673, sign: -1, x_sign: -1, y_sign: 1, pivot: [-84, 49], reach: 107.7 },
+  ] };
+const ROZ_TAIL = [{ servo: 13, centre: 511, degrees_per_unit: 300 / 1024, sign: 1 },
+                  { servo: 14, centre: 511, degrees_per_unit: 300 / 1024, sign: 1 }];
+
+function rozPose(r, c, headYaw) {
+  // From a cycle: feet (body frame), the head's yaw and each tail joint's bend, in degrees.
+  const goal = c && c.goal, h = (r && r.header) || {};
+  const coxa = h.coxa || ROZ_COXA, tail = h.tail || ROZ_TAIL;
+  const feet = coxa.legs.map(L => {
+    const g = goal && goal[L.servo];
+    const a = g == null ? Math.atan2(40, 100) : L.sign * (g - L.neutral) / coxa.units_per_radian;
+    return { pivot: L.pivot, foot: [L.pivot[0] + L.reach * L.x_sign * Math.sin(a), L.pivot[1] + L.reach * L.y_sign * Math.cos(a)] };
+  });
+  const bends = tail.map(T => { const g = goal && goal[T.servo]; return g == null ? 0 : T.sign * (g - T.centre) * T.degrees_per_unit; });
+  return { feet, headYaw: headYaw || 0, tail: bends };
+}
+
+function drawRoz(ctx, cx, cy, yaw, scale, pose) {
   const ang = yaw * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
   const P = (bx, by) => [cx + (bx * ca - by * sa) * scale, cy + (bx * sa + by * ca) * scale];
   const path = pts => { ctx.beginPath(); pts.forEach(([bx, by], i) => { const [px, py] = P(bx, by); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); };
@@ -1973,33 +1999,43 @@ function drawRoz(ctx, cx, cy, yaw, scale, c) {
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + 9 * ca, cy + 9 * sa); ctx.stroke();
     return;
   }
+  pose = pose || rozPose(null, null, 0);
   const lw = mm => Math.max(1, mm * scale);
+  const turn = (pts, ox, oy, deg) => {     // rotate body-frame points about (ox, oy); positive = clockwise from above (right)
+    const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    return pts.map(([x, y]) => [ox + (x - ox) * c - (y - oy) * s, oy + (x - ox) * s + (y - oy) * c]);
+  };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  // Legs: thigh from the coxa pivot to the knee, shin to the foot.
-  for (const fx of [1, -1]) for (const fy of [1, -1]) {
+  // Legs, from the coxa pivots.
+  for (const { pivot, foot } of pose.feet) {
     ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(16);
-    path([[84 * fx, 49 * fy], [110 * fx, 110 * fy], [124 * fx, 149 * fy]]); ctx.stroke();
-    ctx.fillStyle = '#2b333b'; dot(124 * fx, 149 * fy, 12); ctx.fill();
-    ctx.fillStyle = '#7d8a96'; dot(84 * fx, 49 * fy, 10); ctx.fill();
+    path([pivot, foot]); ctx.stroke();
+    ctx.fillStyle = '#2b333b'; dot(foot[0], foot[1], 12); ctx.fill();
+    ctx.fillStyle = '#7d8a96'; dot(pivot[0], pivot[1], 10); ctx.fill();
   }
-  // Tail: two segments, the pivots as dots.
+  // Tail: the mounting part, then a segment bent at each servo (Tail Base at -123, Tail End at -188).
+  const [b1, b2] = [pose.tail[0] || 0, pose.tail[1] || 0];
+  const base = [-123, 0];
+  const joint = turn([[-188, 0]], base[0], base[1], -b1)[0];        // the tail points back: a right bend is -angle here
+  const tip = turn([[joint[0] - 134, joint[1]]], joint[0], joint[1], -(b1 + b2))[0];
   ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(22);
-  path([[-83, 0], [-123, 0], [-188, 0]]); ctx.stroke();
-  ctx.lineWidth = lw(16); path([[-188, 0], [-322, 0]]); ctx.stroke();
-  ctx.fillStyle = '#7d8a96'; dot(-123, 0, 9); ctx.fill(); dot(-188, 0, 9); ctx.fill();
-  // Neck, body, head.
-  ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(30); path([[110, 0], [185, 0]]); ctx.stroke();
+  path([[-83, 0], base, joint]); ctx.stroke();
+  ctx.lineWidth = lw(16); path([joint, tip]); ctx.stroke();
+  ctx.fillStyle = '#7d8a96'; dot(base[0], base[1], 9); ctx.fill(); dot(joint[0], joint[1], 9); ctx.fill();
+  // Body.
   ctx.fillStyle = fill; ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
   path([[-110, -55], [-95, -62], [95, -62], [110, -55], [110, 55], [95, 62], [-95, 62], [-110, 55]]);
   ctx.closePath(); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#9fbcec';
-  path([[180, -45], [270, -50], [290, -30], [290, 30], [270, 50], [180, 45]]); ctx.closePath(); ctx.fill(); ctx.stroke();
-  // The five range sensors' directions, short ticks from the head (turned with the head yaw).
-  const hy = (c && c.headYaw) || 0;
-  ctx.strokeStyle = ink; ctx.lineWidth = 1;
+  // Neck and head, turned by Head Yaw about the neck's base.
+  const hy = pose.headYaw, H = pts => turn(pts, 110, 0, hy);
+  ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(30); path(H([[110, 0], [185, 0]])); ctx.stroke();
+  ctx.fillStyle = '#9fbcec'; ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
+  path(H([[180, -45], [270, -50], [290, -30], [290, 30], [270, 50], [180, 45]])); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // The five range sensors' directions, short ticks from the head.
+  ctx.lineWidth = 1;
   for (const a of [-90, -45, 0, 45, 90]) {
-    const r = (a + hy) * Math.PI / 180;
-    path([[270, 0], [270 + 45 * Math.cos(r), 45 * Math.sin(r)]]); ctx.stroke();
+    const r = a * Math.PI / 180;
+    path(H([[270, 0], [270 + 45 * Math.cos(r), 45 * Math.sin(r)]])); ctx.stroke();
   }
   ctx.lineCap = 'butt';
 }
@@ -2130,7 +2166,9 @@ function drawMap() {
           }
         }
       }
-      drawRoz(ctx, sx(X), sy(Y), yaw, v.scale, { headYaw: fc.true ? d.headYaw(fi) : 0 });
+      // The sim's truth yaw is the body's; on the robot the yaw is the head IMU's, so take the head's off.
+      const hyaw = d.headYaw(fi);
+      drawRoz(ctx, sx(X), sy(Y), fc.true ? yaw : yaw - hyaw, v.scale, rozPose(run, fc, hyaw));
       if (fc.true && fc.pos) {   // where Roz thinks it is
         const q = [fc.pos[0] + d.off[0], fc.pos[1] + d.off[1]];
         ctx.strokeStyle = '#8a5cd6'; ctx.setLineDash([3, 2]);
