@@ -243,9 +243,9 @@ def footprint_margin(world, p, x, y, yaw, feet=None, tail_curl=0.0):
     return best
 
 
-def footprint_hit(world, p, x, y, yaw, feet=None):
+def footprint_hit(world, p, x, y, yaw, feet=None, tail_curl=0.0):
     """What Roz's footprint touches at a pose: None, or (part name, what it touches)."""
-    margin, part, thing = footprint_margin(world, p, x, y, yaw, feet)
+    margin, part, thing = footprint_margin(world, p, x, y, yaw, feet, tail_curl)
     return None if margin >= 0 else (part, thing)
 
 
@@ -446,7 +446,12 @@ class WorldSimInterface(SimInterface):
         if tail is not None:
             if not tail.CURL_UNITS and self.sim.p.tail_curl_units:
                 tail.CURL_UNITS = self.sim.p.tail_curl_units     # this robot's tail curls, in the sim
-            self.sim.tail_curl = tail.curl
+            sim = self.sim
+            fm = lambda curl: footprint_margin(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet, curl)[0]
+            # Straightening the tail into a wall or post: it can't, so it stays as it is until
+            # there's room (the real one would brush against it).
+            if not (tail.curl < sim.tail_curl and fm(tail.curl) < min(0, fm(sim.tail_curl))):
+                sim.tail_curl = tail.curl
         orientation = getattr(robot, 'orientation', None)
         if orientation is not None:
             self.sim.body_shift = -orientation.forward_offset   # forward_offset -75 puts the body 75 mm forward

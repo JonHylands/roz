@@ -7,7 +7,7 @@
   :root {
     --bg: #fbfaf8; --panel: #ffffff; --ink: #1f2328; --muted: #6b7178; --faint: #9aa0a6;
     --line: #e4e2dd; --sel: #dbe9ff; --hover: #f1efe9; --accent: #2f6fde;
-    --front: #d64545; --left: #e08a1e; --right: #8a5cd6; --stuck: #1f8f8f; --err: #c03636;
+    --front: #d64545; --left: #e08a1e; --right: #8a5cd6; --stuck: #1f8f8f; --explore: #3d9a50; --err: #c03636;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: var(--ink);
   }
   * { box-sizing: border-box; }
@@ -1090,7 +1090,7 @@ function makeLanes(r) {
   if (r.has(c => c.dec !== undefined ? 0 : null)) L.push({
     id: 'dec', title: 'dec', w: 16, fixed: true,
     draw(ctx, row, x, y, w, h) {
-      const DC = { front: getCss('--front'), 'side-left': getCss('--left'), 'side-right': getCss('--right'), stuck: getCss('--stuck') };
+      const DC = { front: getCss('--front'), 'side-left': getCss('--left'), 'side-right': getCss('--right'), stuck: getCss('--stuck'), explore: getCss('--explore') };
       let a, b;
       if (row.t === 's') [a, b] = r.cyclesOf(row.s); else if (row.t === 'c') { a = row.i; b = row.i + 1; } else return;
       if (a >= b) return;
@@ -1830,6 +1830,7 @@ function legendHtml() {
     item(getCss('--left'), 'decision: obstacle on the left, veering right') +
     item(getCss('--right'), 'decision: obstacle on the right, veering left') +
     item(getCss('--stuck'), 'decision: stuck, escaping (back up, look, turn)') +
+    item(getCss('--explore'), 'decision: turning into an opening in the wall it was following') +
     '<h3>Events</h3>' +
     Object.entries({ suspect: 'suspected phantom (viewer analysis)', mission: 'mission start and end', avoid: 'avoidance', error: 'errors and warnings', state: 'state changes', other: 'other' })
       .map(([k, t]) => item(KIND_COLOR[k], t)).join('');

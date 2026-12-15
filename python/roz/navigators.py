@@ -1,5 +1,6 @@
 """Navigators decide what the robot does each cycle, using a state machine."""
 
+import math
 import random
 
 from . import fsm
@@ -88,6 +89,48 @@ def steer_towards(robot, target):
 
 # =============================================================================
 
+class OpeningWatch:
+    """Watches one side sensor while walking, for an opening in a wall Roz is following (new
+    behaviour, Jon). Following: the side reading has been under WALL_NEAR for WALL_MM of walking.
+    An opening: the reading then goes past OPEN_FAR (or out of range) and stays there for OPEN_MM
+    of walking, so the gap is wide enough for Roz and not just the space between chair legs (the
+    head is 270 mm ahead of the centre, so the centre is then about 230 mm past the opening's
+    near edge). update() returns True once per opening; the wall has to come back before the next."""
+    WALL_NEAR = 600
+    WALL_MM = 500
+    OPEN_FAR = 1000
+    OPEN_MM = 500
+
+    def __init__(self, side):
+        self.side = side
+        self.reset()
+
+    def reset(self):
+        self.state = 'idle'        # idle, along (a wall, not yet long enough), following, opening
+        self.since = None          # where (dead reckoning) the current state started
+
+    def update(self, reading, location):
+        near, far = reading < self.WALL_NEAR, reading >= self.OPEN_FAR
+        if self.state == 'idle':
+            if near:
+                self.state, self.since = 'along', location
+        elif self.state == 'along':
+            if not near:
+                self.reset()
+            elif location.dist(self.since) >= self.WALL_MM:
+                self.state = 'following'
+        elif self.state == 'following':
+            if far:
+                self.state, self.since = 'opening', location
+        elif self.state == 'opening':
+            if not far:
+                self.state = 'following'               # too narrow: still the same wall
+            elif location.dist(self.since) >= self.OPEN_MM:
+                self.reset()
+                return True
+        return False
+
+
 class RandomWalkNavigator(Navigator):
     """Wander forwards, veering away from side obstacles and turning in place at front ones.
 
@@ -102,6 +145,8 @@ class RandomWalkNavigator(Navigator):
         self.handling_side_obstacle = False
         self.side_obstacle = None  # 'side-left' or 'side-right' while veering (cycle log only)
         self.turn = None           # 'left' or 'right': the front-obstacle turn under way
+        self.openings = {'left': OpeningWatch('left'), 'right': OpeningWatch('right')}
+        self.explore_target = None # heading the turn into an opening is going for
         self.last_turn = None      # (direction, ms) of the last front-obstacle turn
         self.waiting_for_button_state = State('Waiting for button', 'WaitButton',
                                               enter=robot.stop, update=self.handle_waiting_for_button)
@@ -112,6 +157,7 @@ class RandomWalkNavigator(Navigator):
                                               enter=self.enter_obstacle_avoidance,
                                               update=self.handle_obstacle_avoidance,
                                               exit=self.exit_obstacle_avoidance)
+        self.explore_state = State('Explore Opening', 'Explore', enter=self.enter_explore, update=self.handle_explore)
         self.shutdown_state = State('Shutdown', 'Shutdown', enter=self.enter_shutdown)
         self.state_machine = FiniteStateMachine(self.walking_state, 'navigation')
 
@@ -130,7 +176,7 @@ class RandomWalkNavigator(Navigator):
     def wants_stuck_detection(self):
         # Walking (walking in place), or turning in place at a front obstacle (a leg or the tail on a post).
         current = self.state_machine.current_state
-        return current in (self.walking_state, self.obstacle_avoidance_state) and \
+        return current in (self.walking_state, self.obstacle_avoidance_state, self.explore_state) and \
             self.state_machine.next_state in (None, current)
 
     def resume_after_escape(self):
@@ -152,6 +198,8 @@ class RandomWalkNavigator(Navigator):
             return 'stuck'
         if self.state_machine.current_state is self.obstacle_avoidance_state:
             return 'front'
+        if self.state_machine.current_state is self.explore_state:
+            return 'explore'
         return self.side_obstacle
 
     def enter_walking(self):
@@ -159,6 +207,7 @@ class RandomWalkNavigator(Navigator):
         self.robot.rotation_speed = self.robot.FORWARD_ROT_Z
         self.handling_side_obstacle = False
         self.side_obstacle = None
+        self.reset_openings()      # after a turn or an escape: the wall has to be found again
 
     def handle_walking(self):
         robot = self.robot
@@ -172,6 +221,9 @@ class RandomWalkNavigator(Navigator):
             self.state_machine.transition_to(self.obstacle_avoidance_state)
             self.handling_side_obstacle = False
             self.side_obstacle = None
+            return
+
+        if self.check_openings():
             return
 
         if robot.right_range < robot.SIDE_SENSOR_OBSTACLE or robot.front_right_range < robot.SIDE_SENSOR_OBSTACLE:
@@ -206,6 +258,51 @@ class RandomWalkNavigator(Navigator):
     ROOM_MARGIN = 150        # mm more room one side needs, over its two sensors, to be chosen
     ROOM_CAP = 1300          # readings past this (or none) count as this
 
+    # An opening in a wall Roz is following: a coin flip says whether to turn into it (Jon).
+    EXPLORE_CHANCE = 0.5
+    EXPLORE_TURN = 90         # degrees toward the opening
+    EXPLORE_SPEED = 0.5       # rotation speed, as the front-obstacle turn
+    EXPLORE_MS = 8000         # give up turning after this
+
+    def check_openings(self):
+        robot = self.robot
+        readings = {'left': robot.left_range, 'right': robot.right_range}
+        for side, watch in self.openings.items():
+            if watch.update(readings[side], robot.location):
+                if random.random() < self.EXPLORE_CHANCE:
+                    log('Opening on the {}: exploring it'.format(side), 'Navigator')
+                    self.explore_side = side
+                    self.state_machine.transition_to(self.explore_state)
+                    return True
+                log('Opening on the {}: walking on'.format(side), 'Navigator')
+        return False
+
+    def reset_openings(self):
+        for watch in self.openings.values():
+            watch.reset()
+
+    def enter_explore(self):
+        robot = self.robot
+        robot.stop()
+        turn = self.EXPLORE_TURN if self.explore_side == 'right' else -self.EXPLORE_TURN   # right: yaw increases
+        self.explore_target = (robot.direct_heading + turn) % 360
+        self.handling_side_obstacle = False
+        self.side_obstacle = None
+        self.reset_openings()
+
+    def handle_explore(self):
+        robot = self.robot
+        if robot.button_pressed():
+            self.state_machine.transition_to(self.shutdown_state)
+            return
+        diff = heading_difference(self.explore_target, robot.direct_heading)
+        if abs(diff) < 5 or self.explore_state.elapsed_time() > self.EXPLORE_MS:
+            robot.rotation_speed = 0
+            self.state_machine.transition_to(self.walking_state)
+            return
+        speed = self.EXPLORE_SPEED if abs(diff) > 20 else 0.2
+        robot.rotation_speed = -math.copysign(speed, diff)      # positive rotation decreases yaw
+
     def enter_obstacle_avoidance(self):
         robot = self.robot
         robot.stop()
@@ -224,6 +321,7 @@ class RandomWalkNavigator(Navigator):
         else:
             turn = 'left' if random.random() < 0.5 else 'right'
             why = 'random (left {:.0f}, right {:.0f})'.format(left, right)
+        self.reset_openings()      # a turn: whatever wall it was following is gone
         log('Front obstacle: turning {}, {}'.format(turn, why), 'Navigator')
         if turn == 'left':
             robot.rotate_avoid_obstacle_left()

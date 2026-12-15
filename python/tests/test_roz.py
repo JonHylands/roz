@@ -577,7 +577,7 @@ class WorldSimTests(unittest.TestCase):
             navigator.update()
             decisions.add(navigator.decision)
             log_fields.append(robot.interface.log_cycle())
-            self.assertIsNone(footprint_hit(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet))
+            self.assertIsNone(footprint_hit(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet, sim.tail_curl))
         self.assertGreater(math.dist(start, (sim.x, sim.y)) + sim.travelled, 1000)
         self.assertTrue(decisions - {None})      # it met something and avoided it
         self.assertEqual(len(log_fields[0]['true']), 3)
@@ -786,6 +786,46 @@ class CornerTurnTests(unittest.TestCase):
         self.assertTrue(all('turning left' in t for t in turns), turns)
         self.assertIn('more room', turns[0])
         self.assertTrue(180 < sim.yaw % 360 < 330, sim.yaw)   # turned left, away from both walls, not round
+
+
+class OpeningTests(unittest.TestCase):
+    """Following a wall on the right, a 1 m doorway opens into a room: a coin flip says whether
+    Wander turns into it."""
+    WORLD = {'name': 'doorway',
+             'walls': [[0, -200, 6000, -200], [6000, -200, 6000, 1000], [0, 1000, 0, -200],
+                       [0, 1000, 2500, 1000], [3500, 1000, 6000, 1000],                     # the right wall, a doorway
+                       [2000, 1000, 2000, 3000], [2000, 3000, 4000, 3000], [4000, 3000, 4000, 1000]],  # the room
+             'posts': [], 'start': [600, 600, 0]}                 # the right wall 400 mm away
+
+    def walk(self, coin, seconds=20):
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, self.WORLD, seed=1, step_seconds=0.02)
+        robot.interface.sim.p.stumbles_per_minute = 0
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        clock = [0]
+        said = []
+        deepest = 0
+        record = lambda m, c=None: said.append(m) if m.startswith('Opening') else None
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('roz.navigators.log', record), \
+                mock.patch('random.random', lambda: coin):
+            for _ in range(int(seconds * 50)):
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                deepest = max(deepest, sim.y)
+        return said, deepest, sim
+
+    def test_heads_explores_the_opening(self):
+        said, deepest, sim = self.walk(0.3)
+        self.assertEqual(said[:1], ['Opening on the right: exploring it'])
+        self.assertGreater(deepest, 1600)                 # well into the room
+        self.assertEqual(sim.bumps, 0)                    # through the doorway without touching it
+
+    def test_tails_walks_on(self):
+        said, deepest, _ = self.walk(0.9, seconds=12)
+        self.assertEqual(said[:1], ['Opening on the right: walking on'])
+        self.assertLess(deepest, 1000)                    # stayed in the corridor
 
 
 class LegTrapTests(unittest.TestCase):
