@@ -92,14 +92,20 @@ def steer_towards(robot, target):
 class OpeningWatch:
     """Watches one side sensor while walking, for an opening in a wall Roz is following (new
     behaviour, Jon). Following: the side reading has been under WALL_NEAR for WALL_MM of walking.
-    An opening: the reading then goes past OPEN_FAR (or out of range) and stays there for OPEN_MM
-    of walking, so the gap is wide enough for Roz and not just the space between chair legs (the
-    head is 270 mm ahead of the centre, so the centre is then about 230 mm past the opening's
-    near edge). update() returns True once per opening; the wall has to come back before the next."""
+    An opening: the reading then goes past OPEN_FAR (or out of range).
+
+    The cones are 27 degrees either side, so they meet an opening's edges (and its own side walls)
+    early: a 900 mm opening 300 mm away reads open for only about 430 mm of walking. So the opening
+    counts if it reads open for OPEN_MIN_MM, and Roz turns when the far edge comes into view: the
+    cone sees it about 150 mm early and the head is 270 mm ahead of the centre, which puts the body
+    about 420 mm short of the far edge, near the middle of a usual doorway. A very wide opening
+    turns after OPEN_MAX_MM. Closing before OPEN_MIN_MM: too narrow, still the same wall.
+    update() returns True once per opening; the wall has to come back before the next."""
     WALL_NEAR = 600
     WALL_MM = 500
     OPEN_FAR = 1000
-    OPEN_MM = 500
+    OPEN_MIN_MM = 300
+    OPEN_MAX_MM = 700
 
     def __init__(self, side):
         self.side = side
@@ -123,11 +129,12 @@ class OpeningWatch:
             if far:
                 self.state, self.since = 'opening', location
         elif self.state == 'opening':
-            if not far:
-                self.state = 'following'               # too narrow: still the same wall
-            elif location.dist(self.since) >= self.OPEN_MM:
+            open_mm = location.dist(self.since)
+            if (not far and open_mm >= self.OPEN_MIN_MM) or open_mm >= self.OPEN_MAX_MM:
                 self.reset()
                 return True
+            if not far:
+                self.state = 'following'               # too narrow: still the same wall
         return False
 
 

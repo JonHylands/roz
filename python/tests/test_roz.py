@@ -822,6 +822,19 @@ class OpeningTests(unittest.TestCase):
         self.assertGreater(deepest, 1600)                 # well into the room
         self.assertEqual(sim.bumps, 0)                    # through the doorway without touching it
 
+    def test_a_kitchen_doorway_seen_through_wide_cones(self):
+        # The left readings from the sim run of 2026-12-15 14:42 passing the kitchen's 900 mm
+        # opening: the wall at 270 mm, then open for only ~430 mm of walking (the cones meet the
+        # edges early), then the annex's far wall. It counts, and fires as the far edge appears.
+        from roz.navigators import OpeningWatch
+        watch = OpeningWatch('left')
+        readings = [270] * 40 + [1300] * 22 + [800] * 5        # 20 mm a cycle: 800, 440, 100 mm
+        fired = [i for i, r in enumerate(readings) if watch.update(r, Point(0, 20 * i))]
+        self.assertEqual(fired, [62])                          # the first cycle the far edge shows
+        watch = OpeningWatch('left')                           # a gap between chair legs: too narrow
+        readings = [270] * 40 + [1300] * 10 + [270] * 30
+        self.assertFalse(any(watch.update(r, Point(0, 20 * i)) for i, r in enumerate(readings)))
+
     def test_tails_walks_on(self):
         said, deepest, _ = self.walk(0.9, seconds=12)
         self.assertEqual(said[:1], ['Opening on the right: walking on'])

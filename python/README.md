@@ -141,8 +141,9 @@ at the end), with Jon's agreement.
   with at least 150 mm more room (side plus 45-degree readings, capped at 1300). Random only when
   the room is about even. Each turn logs why (`Front obstacle: turning left, more room ...`).
 - Exploring openings (new behaviour, Jon): while Wander walks along a wall (a side reading under
-  600 mm for 500 mm of walking) and the wall opens up (over 1000 mm, or out of range, for 500 mm
-  of walking, so the gap fits Roz), it flips a coin: heads, it turns 90 degrees into the opening
+  600 mm for 500 mm of walking) and the wall opens up (over 1000 mm, or out of range, for at least
+  300 mm of walking, so the gap fits Roz), it flips a coin when the far edge comes into view (or
+  after 700 mm open), which puts the body near the middle of a doorway: heads, it turns 90 degrees into the opening
   (state `Explore Opening`, decision `explore`); tails, it walks on. One flip per opening; the
   wall has to come back first. `navigators.OpeningWatch`; the odds are `EXPLORE_CHANCE`.
 - Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place
