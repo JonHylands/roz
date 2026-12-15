@@ -7,7 +7,7 @@
   :root {
     --bg: #fbfaf8; --panel: #ffffff; --ink: #1f2328; --muted: #6b7178; --faint: #9aa0a6;
     --line: #e4e2dd; --sel: #dbe9ff; --hover: #f1efe9; --accent: #2f6fde;
-    --front: #d64545; --left: #e08a1e; --right: #8a5cd6; --err: #c03636;
+    --front: #d64545; --left: #e08a1e; --right: #8a5cd6; --stuck: #1f8f8f; --err: #c03636;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 13px; color: var(--ink);
   }
   * { box-sizing: border-box; }
@@ -624,6 +624,16 @@ function runMetrics(r) {
   } else {
     m.seconds_avoiding = r.navSpans.filter(s => s.name === 'Obstacle Avoidance').reduce((t, s) => t + s.ms1 - s.ms0, 0) / 1000;
   }
+  const stucks = evIdx(e => e.src === 'Stuck' && /^Stuck \(/.test(e.msg));
+  m.stuck_detected = stucks.length;
+  if (stucks.length) m.links.stuck = { ev: stucks[0] };
+  if (real) {
+    let es = 0;
+    for (let i = 0; i + 1 < c.length; i++) if (/^Stuck: /.test(c[i].nav || '')) es += c[i + 1].ms - c[i].ms;
+    m.seconds_escaping = es / 1000;
+  } else {
+    m.seconds_escaping = r.navSpans.filter(s => /^Stuck: /.test(s.name)).reduce((t, s) => t + s.ms1 - s.ms0, 0) / 1000;
+  }
 
   // motion: each cycle is one gait step; a foot pushes its stride (fwd) over half the gait cycle and
   // the diagonal pairs take turns, so the body moves fwd / (stepCount / 2) per step (as LocationManager)
@@ -745,6 +755,7 @@ function runHealth(m) {
   const r = m.achieved_ratio;
   if (r != null && !(r >= 0.8 && r <= 1.25)) flag('  achieved / commanded', 'bad', 'achieved ' + r.toFixed(2) + ' of commanded');
   else if (r != null && !(r >= 0.9 && r <= 1.1)) flag('  achieved / commanded', 'warn', 'achieved ' + r.toFixed(2) + ' of commanded');
+  if (m.stuck_detected) flag('stuck episodes detected', 'warn', m.stuck_detected + ' stuck');
   for (const [k, label] of [['snags', 'snags (notes)'], ['stuck', 'stuck episodes (notes)'], ['interventions', 'interventions (notes)']]) {
     if (m[k]) flag(label, 'warn', m[k] + ' ' + label.split(' (')[0]);
   }
@@ -783,6 +794,7 @@ const METRIC_ROWS = [
   ['  other sudden drops', m => f1(m.sudden_drops), 'sudden'],
   ['side avoidances L / R', m => m.side_left + ' / ' + m.side_right, 'side'],
   ['time avoiding front obstacles', m => f1(m.seconds_avoiding, ' s')],
+  ['stuck episodes detected', m => m.stuck_detected + ' (' + f1(m.seconds_escaping) + ' s escaping)', 'stuck'],
   ['floor readings', m => f1(m.floor_readings), 'floor'],
   ['commanded distance', m => m.commanded_mm == null ? '—' : Math.round(m.commanded_mm) + ' mm'],
   ['measured distance (notes)', m => f1(m.measured_mm, ' mm')],
@@ -1075,7 +1087,7 @@ function makeLanes(r) {
   if (r.has(c => c.dec !== undefined ? 0 : null)) L.push({
     id: 'dec', title: 'dec', w: 16, fixed: true,
     draw(ctx, row, x, y, w, h) {
-      const DC = { front: getCss('--front'), 'side-left': getCss('--left'), 'side-right': getCss('--right') };
+      const DC = { front: getCss('--front'), 'side-left': getCss('--left'), 'side-right': getCss('--right'), stuck: getCss('--stuck') };
       let a, b;
       if (row.t === 's') [a, b] = r.cyclesOf(row.s); else if (row.t === 'c') { a = row.i; b = row.i + 1; } else return;
       if (a >= b) return;
@@ -1814,6 +1826,7 @@ function legendHtml() {
     item(getCss('--front'), 'decision: front obstacle (turning in place)') +
     item(getCss('--left'), 'decision: obstacle on the left, veering right') +
     item(getCss('--right'), 'decision: obstacle on the right, veering left') +
+    item(getCss('--stuck'), 'decision: stuck, escaping (back up, look, turn)') +
     '<h3>Events</h3>' +
     Object.entries({ suspect: 'suspected phantom (viewer analysis)', mission: 'mission start and end', avoid: 'avoidance', error: 'errors and warnings', state: 'state changes', other: 'other' })
       .map(([k, t]) => item(KIND_COLOR[k], t)).join('');

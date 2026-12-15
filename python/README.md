@@ -17,6 +17,7 @@ is no longer needed, and `simple_pid` went with the old dead-reckoning navigator
     python3 -m roz --sim --live --mission Wander          # and watch it: http://localhost:8765/
     python3 -m roz --sim --world none ...                # the plain fake bus (ranges fixed at 1200 mm)
     python3 -m roz --mission Straight --seconds 1         # bench test: stand, walk 1 s, lie down
+    python3 -m roz --no-stuck ...                         # without stuck detection (task 8), as the Smalltalk ran
     python3 -m roz.tools scan | voltage | pose | sensors | led ID
 
 Ports default to `/dev/ttyACM0` (servo bus) and `/dev/ttyAMA0` (URC bridge). Override them with
@@ -59,6 +60,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `world.py` | (new) the fake bus in a 2D world: true pose at the gait's speed scale, ToF cones cast against walls, posts and the floor, gait-locked pitch and roll, stumbles (task 20a) |
 | `cyclelog.py` | (new) cycle log records, publisher, logger process |
 | `receiver.py` | (new) desktop side of the cycle log stream (and the live viewer with `--live`) |
+| `stuck.py` | (new) stuck detection from the IMU, front range and optical flow, and the escape (task 8) |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
 
 ## Run flow
@@ -99,9 +101,9 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Deliberate differences from the Smalltalk
 
-These are robustness and smoothness fixes; none changes the kinematics. Two change navigation
-(the heading wrap fixes, task 6a, and the dead-reckoning scale, task 6b, at the end), with Jon's
-agreement.
+These are robustness and smoothness fixes; none changes the kinematics. Three change navigation
+(the heading wrap fixes, task 6a, the dead-reckoning scale, task 6b, and stuck detection, task 8,
+at the end), with Jon's agreement.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
@@ -130,3 +132,7 @@ agreement.
   2026-12-15 (old scale) show dead reckoning at 0.80-0.82 of the gait's distance. Quick Trip
   still aims for 4.63 m by default, but now 4.63 m of gait distance, where it used to walk about
   5.8 m of gait distance (less with slip); `--trip-mm` sets the length.
+- Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place
+  (`stuck.py`) and, when stuck, back up, look, turn to the most open side and hand back (Quick
+  Trip walks a 300 mm detour first). States show as `Stuck: ...` in the cycle log and the
+  telemetry, with decision `stuck`. `--no-stuck` turns it off.

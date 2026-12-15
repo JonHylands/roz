@@ -79,7 +79,7 @@ written to any run file. They are still in the text log.
 | `fwd`, `side` | float, 1 dp | Commanded forward and side speed: stride per gait cycle, in mm. As set by the navigator this cycle, so they drive the next cycle's IK. |
 | `rot` | float, 2 dp | Commanded rotation speed. Positive values decrease yaw (a compass turn to the left). |
 | `nav` | string | Current navigator state name, for example `Walking` or `Obstacle Avoidance`. |
-| `dec` | string or null | Avoidance decision in force this cycle: `front`, `side-left` (obstacle on the left, turning right), `side-right`, or null. |
+| `dec` | string or null | Avoidance decision in force this cycle: `front`, `side-left` (obstacle on the left, turning right), `side-right`, `stuck` (the escape from walking in place is driving, task 8; `nav` then names its state, `Stuck: Stop`, `Back Up`, `Look`, `Turn` or `Detour`), or null. |
 | `rng` | int[5] | Raw ToF ranges in mm, in `ranges` order, as read this cycle. |
 | `rng_avg` | int[5] | The 5-sample averages the navigators actually use. |
 | `pitch`, `roll` | int | Head IMU angles in whole degrees, as the head board publishes them. Pitch goes negative as the nose drops *(sign to be confirmed on the robot)*. |
@@ -107,6 +107,12 @@ changes the run's state goes here as well as in the text log: state transitions,
 starts and ends, mission start and end, errors. That way a cycle log alone is enough for the
 viewer, and per-cycle chatter (such as heading and distance-to-zone lines) moves out of the text
 log into `c` records.
+
+Stuck detection (task 8) logs with `src` `Stuck`: `Stuck (episode N, level L): ...` when it calls
+Roz stuck, with the evidence (the gait's travel, turn, pitch and roll swing, the front readings and
+range progress, the net flow counts and flow progress, and each source's vote), then `Escape:
+looked ...; turning ...` and `Escape: done, handing back`. `roz.analyse` and the viewer count the
+first kind as stuck episodes detected.
 
 A `c` record is stamped when its cycle's work is done, so the events a cycle logs carry slightly
 *earlier* `ms` values than its `c` record (for example `Avoiding front obstacle` at 2166431, then

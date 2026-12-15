@@ -17,6 +17,7 @@ from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator, steer_towards
 from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
+from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance
 from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
@@ -567,6 +568,108 @@ class WorldSimTests(unittest.TestCase):
         self.assertGreater(math.dist(start, (sim.x, sim.y)) + sim.travelled, 1000)
         self.assertTrue(decisions - {None})      # it met something and avoided it
         self.assertEqual(len(log_fields[0]['true']), 3)
+
+
+class StuckTests(unittest.TestCase):
+    """Task 8: stuck detection (IMU, front range and flow together) and the escape."""
+
+    class FakeRobot:
+        """Just what StuckDetector reads, fed one cycle at a time."""
+        def __init__(self):
+            from types import SimpleNamespace as NS
+            self.gait = NS(step_count=40, push_step_count=20)
+            self.run_ik = True
+            self.forward_speed = 120
+            self.sensor_manager = NS(front_range=NS(raw=None), imu=NS(pitch=0, roll=0, yaw=90),
+                                     flow=NS(x=0, y=0))
+
+    def feed(self, cycles, front, flow_per_cycle, yaw_per_cycle=0.0, rock=True, flow_scale=1.0):
+        """Run the detector for some 20 ms cycles; front(i) gives the front reading. Returns the cycle
+        it called stuck at, or None."""
+        robot = self.FakeRobot()
+        det = StuckDetector(robot)
+        sm = robot.sensor_manager
+        flow, yaw = 0.0, 90.0
+        for i in range(cycles):
+            sm.front_range.raw = front(i)
+            sm.imu.pitch = round(-2 + (6 * math.sin(2 * math.pi * i / 40) if rock else 0))
+            yaw += yaw_per_cycle
+            sm.imu.yaw = round(yaw) % 360
+            flow += flow_per_cycle * flow_scale
+            sm.flow.x, sm.flow.y = round(flow * 0.6), round(flow * 0.8)   # axes don't matter
+            if det.update(True):
+                self.det = det
+                return i
+        self.det = det
+        return None
+
+    def test_walking_in_place_against_something_in_view(self):
+        self.assertLess(self.feed(400, lambda i: 600, 0), 130)      # judged after 3 gait cycles (2.4 s)
+        self.assertIn('range stuck', self.det.evidence['votes'])
+
+    def test_walking_in_place_in_open_space_takes_the_flow(self):
+        self.assertLess(self.feed(400, lambda i: 1300, 0), 130)
+        self.assertEqual(self.det.evidence['votes'], ['flow stuck'])
+
+    def test_walking_towards_a_wall_is_not_stuck(self):
+        self.assertIsNone(self.feed(300, lambda i: 1100 - 6 * (i % 40) - 240 * (i // 40) % 900, 6))
+
+    def test_the_floor_in_the_nose_dip_is_not_stuck(self):
+        # Open floor: out of range except the floor at ~520 mm for a quarter of each gait cycle.
+        self.assertIsNone(self.feed(600, lambda i: 520 if i % 40 < 10 else 1300, 6))
+
+    def test_flow_overrules_a_flat_front_range(self):
+        # Passing a chair at the cone edge holds the front reading, but the floor goes by.
+        self.assertIsNone(self.feed(600, lambda i: 800, 6))
+
+    def test_turning_and_a_still_body_are_not_judged(self):
+        self.assertIsNone(self.feed(400, lambda i: 600, 0, yaw_per_cycle=0.2))   # 24 deg over the window
+        self.assertIsNone(self.feed(400, lambda i: 600, 0, rock=False))          # the gait isn't stepping
+
+    def test_flow_scale_is_learned_from_the_range(self):
+        # Walking at a wall (range drops 6 mm per cycle) with flow at 4 counts per mm: the scale is learned.
+        self.feed(1000, lambda i: 1100 - 6 * (i % 120), 6, flow_scale=4)
+        self.assertAlmostEqual(self.det.flow_counts_per_mm, 4, delta=0.3)
+
+    def kitchen(self, seed, detect):
+        robot = Roz(urc_port_name=None)
+        robot.stuck_detection = detect
+        robot.interface = WorldSimInterface(robot, 'chairs', seed=seed, step_seconds=0.02)
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        clock = [0]
+        longest = spell = 0
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('random.random', lambda: 0.3):
+            for _ in range(5000):              # 100 s on the sim's clock
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                spell = spell + 1 if sim.blocked_since is not None else 0
+                longest = max(longest, spell)
+        return longest * 0.02, navigator, sim
+
+    def test_kitchen_wander_gets_unstuck(self):
+        """The kitchen's table and chair legs sit in the gaps between the range cones."""
+        pinned, _, _ = self.kitchen(2, detect=False)
+        self.assertGreater(pinned, 30)                 # pinned on a leg for most of the run
+        pinned, navigator, sim = self.kitchen(2, detect=True)
+        self.assertLess(pinned, 6)                     # detected within a few seconds, and escaped
+        self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
+
+    def test_escape_turns_to_the_most_open_side(self):
+        robot = make_robot()
+        robot.update()
+        for sensor, value in (('left_range', 300), ('front_left_range', 400), ('front_right_range', 500), ('right_range', 1200)):
+            getattr(robot.sensor_manager, sensor).range = value
+        escape = Escape(robot)
+        clock = [0]
+        with mock.patch('roz.fsm.millis', lambda: clock[0]):
+            for _ in range(500):        # the robot isn't updated, so the back-up ends on its 5 s limit
+                clock[0] += 20
+                escape.update()
+                if escape.state is escape.turn_state:
+                    break
+        self.assertEqual(escape.target_heading, (robot.heading + 90) % 360)   # right, the open side
 
 
 class MissionEndTests(unittest.TestCase):

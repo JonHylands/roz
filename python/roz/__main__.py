@@ -40,12 +40,15 @@ def main():
     parser.add_argument('--trip-mm', type=float,
                         help='Quick Trip: distance to the end zone in mm (default 4630, the competition length)')
     parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
+    parser.add_argument('--no-stuck', action='store_true',
+                        help='turn off stuck detection and the escape (task 8), as the Smalltalk ran')
     args = parser.parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port)
     robot.mission_seconds = args.seconds
     robot.trip_length_mm = args.trip_mm
+    robot.stuck_detection = not args.no_stuck
     if args.sim:
         if args.world == 'none':
             from .sim import SimInterface

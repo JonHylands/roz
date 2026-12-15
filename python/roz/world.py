@@ -60,6 +60,9 @@ class SimParams:
     stumble_seconds = 0.35
     body_radius = 130         # Roz can't move closer than this to a wall or post
     flow_counts_per_mm = 1.0  # guess; task 7
+    flow_bob = 1.0            # the head's pitching sweeps the floor under the flow sensor: head_height x
+                              # pitch change (radians) mm of apparent motion, times this (guess)
+    flow_noise = 0.5          # counts per 20 ms step, standard deviation (guess)
 
 
 def _box(x1, y1, x2, y2):
@@ -200,6 +203,7 @@ class WorldSim:
             self.stumble_pitch = self.rng.uniform(*p.stumble_pitch)
             self.events.append('stumble: nose to {:.0f} deg for {:.2f} s (floor at {:.0f} mm)'.format(
                 self.stumble_pitch, p.stumble_seconds, p.head_height / math.sin(math.radians(max(1, -self.stumble_pitch - p.mount_tilt + p.cone_below)))))
+        last_pitch = self.pitch
         if self.t < self.stumble_until:
             self.pitch = self.stumble_pitch + self.rng.gauss(0, 0.8)
         elif moving and gait_phase is not None:
@@ -209,6 +213,9 @@ class WorldSim:
         else:
             self.pitch = p.rest_pitch + self.rng.gauss(0, p.imu_noise / 2)
             self.roll = self.rng.gauss(0, p.imu_noise / 2)
+        # Flow also sees the head bob (it cancels over a gait cycle) and noise, stuck or not.
+        bob = p.head_height * math.radians(self.pitch - last_pitch) * p.flow_bob
+        self.flow[0] += (bob + self.rng.gauss(0, p.flow_noise)) * p.flow_counts_per_mm if moving else 0
 
     def cone_distance(self, angle):
         """Nearest hit across a sensor's cone, in the world."""

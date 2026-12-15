@@ -366,6 +366,12 @@ def analyse(run, nose_down=NOSE_DOWN_PITCH):
         if a.get('nav') == 'Obstacle Avoidance':
             avoiding += b['ms'] - a['ms']
     m['seconds_avoiding'] = avoiding / 1000
+    m['stuck_detected'] = sum(1 for e in run.events if e.get('src') == 'Stuck' and str(e.get('msg', '')).startswith('Stuck ('))
+    escaping = 0
+    for a, b in zip(c, c[1:]):
+        if str(a.get('nav') or '').startswith('Stuck: '):
+            escaping += b['ms'] - a['ms']
+    m['seconds_escaping'] = escaping / 1000
     m['floor_readings'] = len(floor_readings(run, nose_down))
 
     m['commanded_mm'] = sum(stride_mm(run, x) for x in c)
@@ -461,6 +467,8 @@ def health(m):
         flag('  achieved / commanded', BAD, 'achieved {:.2f} of commanded'.format(r))
     elif r is not None and not 0.9 <= r <= 1.1:
         flag('  achieved / commanded', WARN, 'achieved {:.2f} of commanded'.format(r))
+    if m['stuck_detected']:
+        flag('stuck episodes detected', WARN, '{} stuck'.format(m['stuck_detected']))
     for key, label in (('snags', 'snags (notes)'), ('stuck', 'stuck episodes (notes)'), ('interventions', 'interventions (notes)')):
         if m[key]:
             flag(label, WARN, '{} {}'.format(m[key], label.split(' (')[0]))
@@ -507,6 +515,7 @@ ROWS = [
     ('  other sudden drops', lambda m: str(m['sudden_drops'])),
     ('side avoidances L / R', lambda m: '{} / {}'.format(m['side_left'], m['side_right'])),
     ('time avoiding front obstacles', lambda m: f1(m['seconds_avoiding'], ' s')),
+    ('stuck episodes detected', lambda m: '{} ({} s escaping)'.format(m['stuck_detected'], f1(m['seconds_escaping']))),
     ('floor readings', lambda m: str(m['floor_readings'])),
     ('commanded distance', lambda m: '{:.0f} mm'.format(m['commanded_mm'])),
     ('measured distance (notes)', lambda m: f1(m['measured_mm'], ' mm')),

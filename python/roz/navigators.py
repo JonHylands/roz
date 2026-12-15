@@ -2,18 +2,23 @@
 
 from .fsm import FiniteStateMachine, State
 from .log import log
+from .stuck import StuckWatch
 from .support import Point, clamp, heading_difference
 
 
 class Navigator:
     name = 'Navigator'
     uses_ik = True
+    escape_detour_mm = None   # set (mm, 0 for none) to watch for getting stuck (task 8; not in the Smalltalk)
 
     def __init__(self, robot):
         self.robot = robot
         self.finished = False
         robot.run_ik = self.uses_ik
         self.state_machine = None
+        self.stuck_watch = None
+        if self.escape_detour_mm is not None and getattr(robot, 'stuck_detection', True):
+            self.stuck_watch = StuckWatch(robot, self.escape_detour_mm)
 
     @property
     def target_location(self):
@@ -24,12 +29,20 @@ class Navigator:
         return 'None'
 
     @property
+    def escaping(self):
+        return self.stuck_watch is not None and self.stuck_watch.escaping
+
+    @property
     def telemetry_description(self):
+        if self.escaping:
+            return self.stuck_watch.escape.state.telemetry_description
         return self.state_machine.current_state.telemetry_description
 
     @property
     def state_name(self):
         """The current state's name, for the cycle log."""
+        if self.escaping:
+            return self.stuck_watch.escape.state.name
         if self.state_machine is None:
             return None
         return self.state_machine.current_state.name
@@ -40,7 +53,21 @@ class Navigator:
         return None
 
     def update(self):
+        watch = self.stuck_watch
+        if watch is not None and watch.escaping:
+            if watch.step_escape():
+                return
+            self.resume_after_escape()
         self.state_machine.update()
+        if watch is not None:
+            watch.check(self.wants_stuck_detection())
+
+    def wants_stuck_detection(self):
+        """True in the states where Roz walks somewhere and the stuck watch should judge it."""
+        return False
+
+    def resume_after_escape(self):
+        """The escape has handed back, facing somewhere clear: carry on."""
 
 
 def steer_towards(robot, target):
@@ -65,6 +92,7 @@ class RandomWalkNavigator(Navigator):
     """
     name = 'Random Walk Navigator'
     WATCHDOG_INTERVAL_MS = 2000
+    escape_detour_mm = 0
 
     def __init__(self, robot):
         super().__init__(robot)
@@ -88,7 +116,18 @@ class RandomWalkNavigator(Navigator):
 
     def update(self):
         self.watchdog_state_machine.update()
+        if self.escaping and self.robot.button_pressed():
+            self.stuck_watch.escape = None
+            self.state_machine.transition_to(self.shutdown_state)
         super().update()
+
+    def wants_stuck_detection(self):
+        return self.state_machine.current_state is self.walking_state and self.state_machine.next_state in (None, self.walking_state)
+
+    def resume_after_escape(self):
+        self.enter_walking()
+        if self.state_machine.current_state is not self.walking_state:
+            self.state_machine.transition_to(self.walking_state)
 
     def handle_waiting_for_button(self):
         if self.robot.button_pressed():
@@ -100,6 +139,8 @@ class RandomWalkNavigator(Navigator):
 
     @property
     def decision(self):
+        if self.escaping:
+            return 'stuck'
         if self.state_machine.current_state is self.obstacle_avoidance_state:
             return 'front'
         return self.side_obstacle
@@ -190,6 +231,7 @@ class QuickTripNavigator(Navigator):
     name = 'Quick Trip Navigator'
     TRIP_LENGTH = 4630   # mm
     ARRIVED_DISTANCE = 100  # mm
+    escape_detour_mm = 300  # after an escape, walk this far before steering back to the target
 
     def __init__(self, robot):
         super().__init__(robot)
@@ -218,6 +260,16 @@ class QuickTripNavigator(Navigator):
     @property
     def target_name(self):
         return self._target_name
+
+    @property
+    def decision(self):
+        return 'stuck' if self.escaping else None
+
+    def wants_stuck_detection(self):
+        return self.state_machine.current_state in (self.walk_to_end_zone_state, self.walk_to_start_zone_state)
+
+    def resume_after_escape(self):
+        self.robot.forward_speed = self.robot.START_FORWARD_SPEED
 
     def handle_start(self):
         if self.start_state.elapsed_time() > 600:
