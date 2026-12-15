@@ -464,6 +464,7 @@ function noseNear(c, i, k) {   // nose down at any cycle within k of i (pitch an
   return -1;
 }
 
+// python/roz/analyse.py uses the same rules (front_triggers, floor_readings): change both together.
 // A front trigger is suspect when the front range fell suddenly, which a wall approached at
 // walking speed can't do (150 mm/s covers 30 mm in 200 ms): "likely phantom" if the nose was
 // also down (the floor), "sudden drop" if not (something moved in front: a hand, a foot).

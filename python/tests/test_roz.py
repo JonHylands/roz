@@ -10,7 +10,7 @@ import queue
 import socket
 import time
 
-from roz import cyclelog, log
+from roz import analyse, cyclelog, log
 from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator
 from roz.receiver import LiveHub, RunWriter, serve_live
@@ -343,6 +343,55 @@ class LiveViewerTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             os.unlink(page.name)
+
+
+class AnalyseTests(unittest.TestCase):
+    """The task 2 analysis (roz/analyse.py), on the viewer's committed sample run."""
+
+    SAMPLE = os.path.join(os.path.dirname(__file__), '..', '..', 'viewer', 'samples', '2026-12-15_09-30-10_wander.jsonl')
+
+    def sample(self):
+        runs = analyse.read_runs(self.SAMPLE)
+        self.assertEqual(len(runs), 1)
+        return runs[0]
+
+    def test_agrees_with_the_viewer(self):
+        # The same figures the timeline viewer's run summary shows for this sample.
+        m = analyse.analyse(self.sample())
+        self.assertEqual((m['cycles'], m['front_triggers'], m['likely_phantoms'], m['sudden_drops']), (2960, 4, 1, 0))
+        self.assertEqual([t['n'] for t in m['triggers'] if t['level']], [1483])
+        self.assertEqual(m['floor_readings'], 49)
+        self.assertEqual((m['side_left'], m['side_right'], m['head_read_failures']), (3, 2, 7))
+        self.assertEqual((m['volts_first'], m['volts_min'], m['volts_last']), (12.3, 11.4, 12.2))
+
+    def test_motion_and_gait(self):
+        m = analyse.analyse(self.sample())
+        # The sample dead-reckons from the commanded speed, so the two distances agree.
+        self.assertAlmostEqual(m['commanded_mm'], m['dead_reckoned_mm'], delta=m['commanded_mm'] * 0.01)
+        self.assertLess(abs(m['drift_deg_per_m']), 2)
+        self.assertEqual(len(m['turns']), 3)          # the three front-obstacle turns in place
+        self.assertGreater(m['pitch_swing_median'], 10)   # the simulated trot rocking
+        self.assertEqual(len(m['pitch_profile']), 40)
+
+    def test_a_nose_down_setting_changes_the_phantom_call(self):
+        m = analyse.analyse(self.sample(), nose_down=-20)   # nothing is that far down
+        self.assertEqual((m['likely_phantoms'], m['sudden_drops'], m['floor_readings']), (0, 1, 0))
+
+    def test_notes_and_markdown(self):
+        d = tempfile.mkdtemp(prefix='roz-test-analyse-')
+        path = os.path.join(d, 'run.jsonl')
+        with open(self.SAMPLE, 'rb') as src, open(path, 'wb') as dst:
+            dst.write(src.read())
+        with open(os.path.join(d, 'run.notes.json'), 'w') as f:
+            json.dump({'test': 'chair course', 'measured_mm': 3936, 'snags': 2, 'completed': False}, f)
+        m = analyse.analyse(analyse.read_runs(path)[0])
+        self.assertAlmostEqual(m['achieved_ratio'], 3936 / m['commanded_mm'])
+        table = analyse.markdown_table([m, analyse.analyse(self.sample())])
+        lines = table.splitlines()
+        self.assertEqual(len(lines), 2 + len(analyse.ROWS))
+        self.assertTrue(all(line.count(' | ') >= 2 for line in lines[2:]))
+        self.assertIn('| snags (notes) | 2 | — |', table)
+        self.assertIn('chair course', lines[0])
 
 
 class MissionEndTests(unittest.TestCase):

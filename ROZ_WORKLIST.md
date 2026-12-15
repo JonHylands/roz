@@ -56,6 +56,7 @@ Can be built without the robot, in this order:
 Runs: 3 m straight walk, 90° turn in place, chair course (chair legs in the path), a change between the house's floor types, blocked walk (nose against a wall).
 Metrics: heading drift per metre, distance achieved vs commanded, snags per run, stuck episodes (detected vs missed), false forward-obstacle detections, body pitch/roll swing per gait cycle, runs completed without intervention.
 **Done when:** a script runs the analysis on a log and prints the metrics, and baseline numbers are saved.
+**Status (2026-12-15):** the script is done: `python3 -m roz.analyse logs/runs/` (`--markdown` for a baseline table). It measures everything above except snags, stuck episodes and runs completed, which come from a `.notes.json` beside each run until tasks 8 and 10 can detect them; the notes also carry the tape-measured distance for "achieved vs commanded". False forward detections use the viewer's suspected-phantom rule. Heading drift is measured on stretches walked with rot 0, per commanded metre. Still to do: the floor runs, then save the baseline. The first bench runs already show dead reckoning at about 1.64× the commanded distance, as task 6b predicts.
 
 ---
 

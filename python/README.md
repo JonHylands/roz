@@ -54,7 +54,8 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `support.py` | Point3D, Metro, RingBuffer, Orientation, Motion, IKSolution, Squeak `rounded`/`bearingToPoint:` |
 | `sim.py` | (new) fake bus for running without hardware |
 | `cyclelog.py` | (new) cycle log records, publisher, logger process |
-| `receiver.py` | (new) desktop side of the cycle log stream |
+| `receiver.py` | (new) desktop side of the cycle log stream (and the live viewer with `--live`) |
+| `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
 
 ## Run flow
 
