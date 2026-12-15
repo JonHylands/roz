@@ -98,6 +98,7 @@ Headings run 0–360, but several places treat them as plain numbers:
 - `IMUSensor.average_yaw` averages raw yaw values (the code comment already notes it misbehaves across 359/0), and `heading` is what `steer_towards` uses.
 - `steer_towards` computes `robot.heading - desired_heading` without wrapping, so heading 359 vs desired 1 gives 358 and a full-speed turn the wrong way.
 - Quick Trip's turn-around uses `abs(direct_heading - desired_heading)`, also unwrapped.
+**Reproduced in the sim (2026-12-15):** `python3 -m roz --sim --world corridor --mission "Quick Trip"` starts Roz at yaw 0. IMU noise flips yaw between 359 and 1, the averaged heading comes out as 179, 119, 90, 72…, Quick Trip takes one as its start heading, and walks into the corridor wall for the whole run. A fix should make that run go straight down the corridor and back.
 Fix: average headings as unit vectors (or unwrap first), and wrap every heading difference into -180..180. Flag as a suspected Smalltalk bug, per CLAUDE.md.
 **Done when:** a unit test covers headings either side of 0/360, and Quick Trip works when started facing near north.
 
