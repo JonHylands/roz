@@ -12,7 +12,9 @@ is no longer needed, and `simple_pid` went with the old dead-reckoning navigator
 
     python3 -m roz                         # stand, then take missions from the URC
     python3 -m roz --mission Wander        # no URC: stand and run one mission now
-    python3 -m roz --sim --mission "Quick Trip" --echo   # no hardware at all
+    python3 -m roz --sim --mission "Quick Trip" --echo   # no hardware: Roz in a simulated room
+    python3 -m roz --sim --world chairs --mission Wander  # worlds: room, chairs, corridor, a JSON file
+    python3 -m roz --sim --world none ...                # the plain fake bus (ranges fixed at 1200 mm)
     python3 -m roz --mission Straight --seconds 1         # bench test: stand, walk 1 s, lie down
     python3 -m roz.tools scan | voltage | pose | sensors | led ID
 
@@ -53,6 +55,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`) |
 | `support.py` | Point3D, Metro, RingBuffer, Orientation, Motion, IKSolution, Squeak `rounded`/`bearingToPoint:` |
 | `sim.py` | (new) fake bus for running without hardware |
+| `world.py` | (new) the fake bus in a 2D world: true pose at the gait's speed scale, ToF cones cast against walls, posts and the floor, gait-locked pitch and roll, stumbles (task 20a) |
 | `cyclelog.py` | (new) cycle log records, publisher, logger process |
 | `receiver.py` | (new) desktop side of the cycle log stream (and the live viewer with `--live`) |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |

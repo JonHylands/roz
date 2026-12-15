@@ -25,6 +25,10 @@ def main():
     parser.add_argument('--mission', choices=sorted(MISSIONS),
                         help='run this mission immediately, without the URC')
     parser.add_argument('--sim', action='store_true', help='use a simulated bus (no hardware)')
+    parser.add_argument('--world', default='room',
+                        help='with --sim: a built-in world (room, chairs, corridor), a world JSON file, '
+                             'or "none" for the plain fake bus')
+    parser.add_argument('--sim-seed', type=int, help='with --sim: random seed for the world model')
     parser.add_argument('--log-dir', default=os.getenv('ROZ_LOG_DIR', 'logs'), help='log directory')
     parser.add_argument('--echo', action='store_true', help='also print log lines to the console')
     parser.add_argument('--log-port', type=int, default=int(os.getenv('ROZ_LOG_PORT', cyclelog.DEFAULT_PORT)),
@@ -37,8 +41,12 @@ def main():
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port)
     robot.mission_seconds = args.seconds
     if args.sim:
-        from .sim import SimInterface
-        robot.interface = SimInterface(robot)
+        if args.world == 'none':
+            from .sim import SimInterface
+            robot.interface = SimInterface(robot)
+        else:
+            from .world import WorldSimInterface
+            robot.interface = WorldSimInterface(robot, args.world, seed=args.sim_seed)
     if not args.no_cycle_log:
         # Start the logger before pinning, so its process doesn't inherit the control core.
         robot.cycle_log = cyclelog.CycleLog(log_dir=args.log_dir, port=args.log_port).start()

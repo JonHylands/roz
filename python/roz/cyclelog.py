@@ -142,6 +142,9 @@ class CycleLog:
         if gait is not None:
             record['gait'] = {'name': gait.name, 'step_count': gait.step_count,
                               'lift_height': gait.lift_height}
+        sim_header = getattr(robot.interface, 'log_header', None)   # the simulated world, if any
+        if sim_header is not None:
+            record['sim'] = sim_header()
         self.publisher.publish(record)
 
     def end_run(self):
@@ -191,6 +194,9 @@ def cycle_record(robot, navigator, n, loop_ms):
         t = navigator.target_location
         record['tgt'] = target
         record['tgt_pos'] = [round(t.x, 1), round(t.y, 1)]
+    sim_fields = getattr(robot.interface, 'log_cycle', None)   # the simulated world's true pose
+    if sim_fields is not None:
+        record.update(sim_fields())
     return record
 
 

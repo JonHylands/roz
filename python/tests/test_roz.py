@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import math
 import tempfile
 import unittest
 
@@ -16,6 +17,7 @@ from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, St
 from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
 from roz.sim import SimInterface
+from roz.world import WorldSim, WorldSimInterface, clearance
 from roz.support import Point, s_curve_factors, st_round
 
 log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
@@ -406,6 +408,66 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(m['health']['  achieved / commanded'][0], analyse.BAD)   # 0.50 of commanded
         self.assertEqual(m['health']['completed (notes)'], (analyse.BAD, 'not completed'))
         self.assertIn('chair course', lines[0])
+
+
+class WorldSimTests(unittest.TestCase):
+
+    def test_sensors_see_the_walls(self):
+        sim = WorldSim('corridor', seed=1)   # 300 mm from the end wall, in the middle of a 1.2 m corridor
+        sim.yaw = 180                          # facing the end wall
+        left, front_left, front, front_right, right = sim.ranges()
+        self.assertAlmostEqual(front, 300, delta=25)
+        self.assertAlmostEqual(left, 600, delta=25)
+        self.assertAlmostEqual(right, 600, delta=25)
+        self.assertLess(front_left, 430)         # the 45 degree cones reach the corner first
+        sim.yaw = 0                              # 5.7 m of corridor ahead: out of range
+        self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
+
+    def test_speed_scale_follows_the_gait(self):
+        sim = WorldSim('corridor', seed=1)
+        sim.p.stumbles_per_minute = 0
+        x0 = sim.x
+        for i in range(40):                      # one Amble gait cycle at full speed
+            sim.step(0.02, 120, 0, 0, i / 40, 0.8, 120)
+        self.assertAlmostEqual(sim.x - x0, 120, places=6)   # forward_speed mm per gait cycle
+        for i in range(40):
+            sim.step(0.02, 0, 0, 0.5, i / 40, 0.8, 120)
+        self.assertAlmostEqual(sim.yaw, 360 - math.degrees(0.5), places=6)   # positive rotation decreases yaw
+
+    def test_nose_down_sees_the_floor(self):
+        sim = WorldSim('corridor', seed=1)
+        sim.yaw = 0
+        sim.pitch = -25
+        self.assertAlmostEqual(sim.ranges()[2], 120 / math.sin(math.radians(25)), delta=25)
+        sim.pitch = -2                           # standing: the floor is out of range
+        self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
+        self.assertGreater(sim.ranges()[0], 550)   # the side sensors don't
+
+    def test_walls_block(self):
+        sim = WorldSim('corridor', seed=1)
+        sim.yaw = 180
+        for _ in range(200):
+            sim.step(0.02, 120, 0, 0, 0, 0.8, 120)
+        self.assertGreaterEqual(clearance(sim.world, sim.x, sim.y), sim.p.body_radius)
+        self.assertGreater(sim.bumps, 0)
+
+    def test_wander_in_a_room(self):
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, 'room', seed=3, step_seconds=0.02)
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        start = (sim.x, sim.y)
+        log_fields = []
+        decisions = set()
+        for _ in range(3000):                   # 60 s of cycles, without waiting for them
+            robot.update()
+            navigator.update()
+            decisions.add(navigator.decision)
+            log_fields.append(robot.interface.log_cycle())
+            self.assertGreaterEqual(clearance(sim.world, sim.x, sim.y), sim.p.body_radius - 1e-6)
+        self.assertGreater(math.dist(start, (sim.x, sim.y)) + sim.travelled, 1000)
+        self.assertTrue(decisions - {None})      # it met something and avoided it
+        self.assertEqual(len(log_fields[0]['true']), 3)
 
 
 class MissionEndTests(unittest.TestCase):
