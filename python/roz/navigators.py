@@ -225,7 +225,8 @@ class QuickTripNavigator(Navigator):
         self.robot.forward_speed = self.robot.START_FORWARD_SPEED
         self.start_heading = self.robot.heading
         self.start_zone_location = Point(0, 0)
-        self.end_zone_location = Point.polar(self.TRIP_LENGTH, self.start_heading)
+        length = getattr(self.robot, 'trip_length_mm', None) or self.TRIP_LENGTH
+        self.end_zone_location = Point.polar(length, self.start_heading)
         self._target_location = self.end_zone_location
         self._target_name = 'End Zone'
         log('Start Heading: {}'.format(self.start_heading), 'QuickTrip')

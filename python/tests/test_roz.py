@@ -410,6 +410,41 @@ class AnalyseTests(unittest.TestCase):
         self.assertIn('chair course', lines[0])
 
 
+class DeadReckoningTests(unittest.TestCase):
+
+    def test_scale_comes_from_the_gait(self):
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, 'corridor', seed=1, step_seconds=0.02)
+        robot.interface.sim.p.stumbles_per_minute = 0
+        robot.interface.sim.p.imu_noise = 0      # a steady heading, so the walk is straight
+        robot.update()                           # the first IMU reading
+        start = robot.location
+        robot.forward_speed = 120
+        for _ in range(robot.gait.step_count):  # one gait cycle
+            robot.update()
+        walked = math.dist((start.x, start.y), (robot.location.x, robot.location.y))
+        self.assertAlmostEqual(walked, 240, places=6)   # 2 x forward_speed per gait cycle
+        # and it agrees with the simulated world, which takes the same steps
+        self.assertAlmostEqual(robot.interface.sim.travelled, 240, delta=1e-6)
+
+    def test_no_distance_without_the_gait(self):
+        robot = make_robot()
+        robot.update()
+        robot.run_ik = False
+        robot.forward_speed = 120
+        for _ in range(40):
+            robot.update()
+        self.assertEqual((robot.location.x, robot.location.y), (0.0, 0.0))
+
+    def test_quick_trip_length_is_a_parameter(self):
+        robot = make_robot()
+        robot.update()
+        robot.trip_length_mm = 2900
+        navigator = QuickTripNavigator(robot)
+        navigator.enter_walk_to_end_zone()
+        self.assertAlmostEqual(math.hypot(navigator.end_zone_location.x, navigator.end_zone_location.y), 2900)
+
+
 class WorldSimTests(unittest.TestCase):
 
     def test_sensors_see_the_walls(self):
@@ -428,10 +463,10 @@ class WorldSimTests(unittest.TestCase):
         sim.p.stumbles_per_minute = 0
         x0 = sim.x
         for i in range(40):                      # one Amble gait cycle at full speed
-            sim.step(0.02, 120, 0, 0, i / 40, 0.8, 120)
-        self.assertAlmostEqual(sim.x - x0, 120, places=6)   # forward_speed mm per gait cycle
-        for i in range(40):
-            sim.step(0.02, 0, 0, 0.5, i / 40, 0.8, 120)
+            sim.step(0.02, 120, 0, 0, i / 40, 0.4, 120)
+        self.assertAlmostEqual(sim.x - x0, 240, places=6)   # a stride (forward_speed) per half cycle
+        for i in range(20):
+            sim.step(0.02, 0, 0, 0.5, i / 40, 0.4, 120)
         self.assertAlmostEqual(sim.yaw, 360 - math.degrees(0.5), places=6)   # positive rotation decreases yaw
 
     def test_nose_down_sees_the_floor(self):
@@ -450,7 +485,7 @@ class WorldSimTests(unittest.TestCase):
         sim = WorldSim('corridor', seed=1)
         sim.yaw = 180
         for _ in range(200):
-            sim.step(0.02, 120, 0, 0, 0, 0.8, 120)
+            sim.step(0.02, 120, 0, 0, 0, 0.4, 120)
         self.assertGreaterEqual(clearance(sim.world, sim.x, sim.y), sim.p.body_radius)
         self.assertGreater(sim.bumps, 0)
 

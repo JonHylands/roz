@@ -99,7 +99,8 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Deliberate differences from the Smalltalk
 
-These are robustness and smoothness fixes; none changes the kinematics or navigation logic.
+These are robustness and smoothness fixes; none changes the kinematics. One changes navigation
+(the dead-reckoning scale, task 6b, at the end), with Jon's agreement.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - `MISSION-ENDED` before any mission is ignored.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
@@ -116,3 +117,10 @@ These are robustness and smoothness fixes; none changes the kinematics or naviga
   same values are in the cycle log (`heading`, `yaw`, `pos`, `tgt_pos`).
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.
+- Dead reckoning (task 6b) counts `forward_speed / push_step_count` per gait step: each foot pushes
+  its stride (`forward_speed`) over half the gait cycle and the diagonal pairs take turns, so the
+  body moves 2 x `forward_speed` per gait cycle (2.5 x per second for the 40-step Amble). The
+  Smalltalk used `forward_speed * 2` per second of wall time, 20% short; the bench runs of
+  2026-12-15 (old scale) show dead reckoning at 0.80-0.82 of the gait's distance. Quick Trip
+  still aims for 4.63 m by default, but now 4.63 m of gait distance, where it used to walk about
+  5.8 m of gait distance (less with slip); `--trip-mm` sets the length.

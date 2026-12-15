@@ -625,8 +625,9 @@ function runMetrics(r) {
     m.seconds_avoiding = r.navSpans.filter(s => s.name === 'Obstacle Avoidance').reduce((t, s) => t + s.ms1 - s.ms0, 0) / 1000;
   }
 
-  // motion: each cycle is one gait step, 1/step_count of a stride (fwd)
-  const stride = x => (x.fwd || 0) / stepCount;
+  // motion: each cycle is one gait step; a foot pushes its stride (fwd) over half the gait cycle and
+  // the diagonal pairs take turns, so the body moves fwd / (stepCount / 2) per step (as LocationManager)
+  const stride = x => (x.fwd || 0) / Math.floor(stepCount / 2);
   m.commanded_mm = real ? c.reduce((t, x) => t + stride(x), 0) : null;
   let path = 0, anyPos = false;
   for (let i = 1; i < c.length; i++) {

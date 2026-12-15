@@ -171,7 +171,14 @@ class SensorGroup(RobotSensor):
 
 
 class LocationManager:
-    """Dead reckoning from commanded forward speed and IMU heading."""
+    """Dead reckoning from commanded forward speed and IMU heading.
+
+    Counted per gait step, from the gait itself (task 6b). Each foot pushes back its whole stride,
+    `forward_speed` mm, over half the gait cycle (`push_step_count` steps), and the diagonal pairs
+    take turns, so the body moves forward_speed / push_step_count mm every step: 2 x forward_speed
+    per gait cycle, or 2.5 x forward_speed per second for the 40-step Amble. (The Smalltalk used
+    forward_speed x 2 per second of wall time, 20% short.) Slip is not counted; task 6c measures it.
+    """
 
     def __init__(self, robot):
         self.robot = robot
@@ -179,19 +186,14 @@ class LocationManager:
 
     def reset(self):
         self.position = Point(0.0, 0.0)
-        self.last_update_time = None
 
     def update(self):
-        if self.robot.direct_heading is None:
+        """Called once per cycle, before the gait takes its step."""
+        robot = self.robot
+        gait = getattr(robot, 'gait', None)
+        if robot.direct_heading is None or gait is None or not getattr(robot, 'run_ik', False):
             return
-        now = millis()
-        if self.last_update_time is None:
-            self.last_update_time = now
-            return
-        delta = now - self.last_update_time
-        self.last_update_time = now
-        distance_per_second = self.robot.motion.forward_speed * 2  # 2 gait cycles per second
-        self.update_position_from(delta / 1000.0 * distance_per_second)
+        self.update_position_from(robot.motion.forward_speed / gait.push_step_count)
 
     def update_position_from(self, distance_covered):
         self.position = self.position + Point.polar(distance_covered, self.robot.direct_heading)

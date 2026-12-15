@@ -243,9 +243,11 @@ def floor_readings(run, nose_down=NOSE_DOWN_PITCH):
 
 
 def stride_mm(run, c):
-    """Commanded distance for one cycle: each cycle is one gait step, 1/step_count of a stride (fwd)."""
+    """Commanded distance for one cycle (one gait step): a foot pushes its stride (fwd) over half the
+    gait cycle and the diagonal pairs take turns, so the body moves fwd / (step_count / 2) per step
+    (the same as LocationManager)."""
     f = c.get('fwd')
-    return (f or 0) / run.step_count
+    return (f or 0) / (run.step_count // 2)
 
 
 def straight_stretches(run):

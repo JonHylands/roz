@@ -37,12 +37,15 @@ def main():
     parser.add_argument('--live', action='store_true',
                         help='also serve the live timeline viewer (http://localhost:8765/), as roz.receiver --live does')
     parser.add_argument('--live-port', type=int, default=8765, help='its port (default %(default)s)')
+    parser.add_argument('--trip-mm', type=float,
+                        help='Quick Trip: distance to the end zone in mm (default 4630, the competition length)')
     parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
     args = parser.parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port)
     robot.mission_seconds = args.seconds
+    robot.trip_length_mm = args.trip_mm
     if args.sim:
         if args.world == 'none':
             from .sim import SimInterface

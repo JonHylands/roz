@@ -7,7 +7,9 @@ or two raw readings dip under the threshold, so the 5-sample average stays above
 stumble holds the nose down long enough for the average to drop too, and the navigator turns away
 from an obstacle that isn't there (the phantom-obstacle turn).
 
-Formats: docs/cycle-log-format.md. Standard library only.
+Formats: docs/cycle-log-format.md. Standard library only. (Written before python/roz/world.py, the
+simulated world that runs the real robot code; this stays as the generator of the committed sample.
+Its room uses compass angles and its own guessed sensor angles; only `pos` follows the robot's frame.)
 
     python3 make_sample_log.py                     # 3 minutes, into viewer/samples/
     python3 make_sample_log.py --seconds 60 --out /tmp/x
@@ -321,9 +323,10 @@ class Sim:
             self.flow_acc[1] += rng.gauss(0, 0.8) + self.rot * 6
             self.flow = [((st_round(self.flow_acc[0]) + 497 + 32768) % 65536) - 32768,
                          ((st_round(self.flow_acc[1]) - 475 + 32768) % 65536) - 32768]
-            dr = self.fwd / (STEP_COUNT * CYCLE_MS / 1000.0) * dt
-            self.pos[0] += dr * math.sin(math.radians(self.yaw))
-            self.pos[1] -= dr * math.cos(math.radians(self.yaw))
+            # As LocationManager: forward_speed per half gait cycle, along Point.polar(yaw).
+            dr = self.fwd / (STEP_COUNT // 2 * CYCLE_MS / 1000.0) * dt
+            self.pos[0] += dr * math.cos(math.radians(self.yaw))
+            self.pos[1] += dr * math.sin(math.radians(self.yaw))
 
             self.cycles.append({
                 'k': 'c', 'ms': self.ms, 'n': n, 'step': step,

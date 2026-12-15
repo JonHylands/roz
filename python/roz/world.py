@@ -10,9 +10,10 @@ Frame: the same as the robot's dead reckoning (`Point.polar(d, yaw)`): yaw 0 poi
 90 along +y. Drawn with y down the screen, a left turn (yaw decreasing) turns anticlockwise. The
 true pose starts at the world's `start`; dead reckoning starts at (0, 0) when Roz stands up.
 
-Speed scale, from the gait (`GaitGenerator.do_step`): each foot pushes back `forward_speed` mm per
-gait cycle and turns `rotation_speed` radians per gait cycle, and a gait cycle is step_count x 20 ms
-(0.8 s for Amble). So forward_speed 120 is 150 mm/s, and rotation_speed 0.5 is about 36 deg/s. Real
+Speed scale, from the gait (`GaitGenerator.do_step`): each foot pushes back its stride,
+`forward_speed` mm and `rotation_speed` radians, over half the gait cycle, and the diagonal pairs
+take turns. So the body moves a stride every half cycle (0.4 s for Amble): forward_speed 120 is
+300 mm/s, and rotation_speed 0.5 is about 72 deg/s. Real
 feet slip; `forward_scale` and `turn_scale` stand in for that until task 6c measures it.
 
 Guesses, to replace with measurements (see `SimParams`): the beam's tilt, the gait's pitch and roll
@@ -161,14 +162,15 @@ class WorldSim:
         self.stumble_until = -1.0
         self.travelled = 0.0       # true distance walked, mm
 
-    def step(self, dt, forward, side, rotation, gait_phase, period_s, max_forward):
-        """Advance dt seconds with the commanded speeds (mm and radians per gait cycle)."""
+    def step(self, dt, forward, side, rotation, gait_phase, push_s, max_forward):
+        """Advance dt seconds with the commanded speeds: mm and radians per stride, where a stride takes
+        push_s seconds (half the gait cycle)."""
         self.t += dt
         p = self.p
-        turn = -math.degrees(rotation) / period_s * p.turn_scale * dt     # positive rotation: yaw decreases
+        turn = -math.degrees(rotation) / push_s * p.turn_scale * dt     # positive rotation: yaw decreases
         self.yaw = (self.yaw + turn) % 360
-        v_fwd = forward / period_s * p.forward_scale * dt
-        v_side = side / period_s * p.forward_scale * dt
+        v_fwd = forward / push_s * p.forward_scale * dt
+        v_side = side / push_s * p.forward_scale * dt
         a = math.radians(self.yaw)
         dx = v_fwd * math.cos(a) - v_side * math.sin(a)
         dy = v_fwd * math.sin(a) + v_side * math.cos(a)
@@ -285,10 +287,10 @@ class WorldSimInterface(SimInterface):
         motion, gait = robot.motion, getattr(robot, 'gait', None)
         stepping = gait is not None and getattr(robot, 'run_ik', False)
         if stepping:
-            period = gait.step_count * robot.CYCLE_TIME_MS / 1000.0
+            push = gait.push_step_count * robot.CYCLE_TIME_MS / 1000.0
             phase = gait.step / gait.step_count
             self.sim.step(dt, motion.forward_speed, motion.side_speed, motion.rotation_speed,
-                          phase, period, robot.MAX_FORWARD_SPEED)
+                          phase, push, robot.MAX_FORWARD_SPEED)
         else:
             self.sim.step(dt, 0, 0, 0, None, 1.0, robot.MAX_FORWARD_SPEED)
 
