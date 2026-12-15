@@ -158,7 +158,7 @@ The escape:
 
 When stuck, dead reckoning goes back to where the gait started walking in place. Stuck again near the same spot, or within 15 s of the last escape, the level goes up: longer moves, and no heading within 45° of straight on. The viewer's map draws the scan as it goes.
 
-In the sim, Roz is now a footprint, not a circle. The body, the head (its front 290 mm ahead of the centre) and the tail (Jon's numbers: mounting plate 83 mm behind the centre, pivots 40 and 105 mm on from it, tip 322 mm behind) are solid. Each leg sweeps its stride from the coxa pivot, so a chair leg can catch any of them. A leg against a post snags rather than sliding along it. While turning in place the tail's last segment bends sideways, toward the inside of the turn (Jon's ideas); `RobotTail.CURL_UNITS` is off on the robot until the bend direction is checked, and the sim turns it on.
+In the sim, Roz is now a footprint, not a circle. The body, the head (its front 290 mm ahead of the centre) and the tail (Jon's numbers: mounting plate 83 mm behind the centre, pivots 40 and 105 mm on from it, tip 322 mm behind) are solid. Each leg sweeps its stride from the coxa pivot, so a chair leg can catch any of them. A leg against a post snags rather than sliding along it. While turning in place the tail's last segment bends sideways, toward the inside of the turn, and while stepping sideways, toward the trailing side (Jon's ideas); `RobotTail.CURL_UNITS` is off on the robot until the bend direction is checked, and the sim turns it on.
 
 In the sim kitchen (`--world chairs`), with the footprint:
 - **Without detection:** four 5-minute Wanders were pinned for 225–296 s each (legs, tail and head on chair legs) and walked 1–18 m.

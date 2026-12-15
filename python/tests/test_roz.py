@@ -650,7 +650,7 @@ class StuckTests(unittest.TestCase):
     def test_a_turn_that_turns_is_not_stuck(self):
         self.assertIsNone(self.feed_turn(300, -1.4, 4))
 
-    def test_the_tail_curls_toward_the_turn_only_while_turning_in_place(self):
+    def test_the_tail_tucks_turning_in_place_and_stepping_sideways(self):
         robot = Roz(urc_port_name=None)
         robot.interface = WorldSimInterface(robot, 'room', seed=1, step_seconds=0.02)   # the sim turns curling on
         robot.run_ik = True
@@ -666,6 +666,16 @@ class StuckTests(unittest.TestCase):
             robot.update()
         self.assertEqual(robot.tail.curl, 1.0)
         self.assertGreater(robot.tail.joint_named('Tail End').servo.desired_position, 511)
+        robot.motion.rotation_speed, robot.motion.side_speed = 0.0, 60       # stepping right: tucks left
+        for _ in range(50):
+            robot.update()
+        self.assertEqual(robot.tail.curl, -1.0)
+        robot.motion.side_speed = -45                     # back-left diagonal (escape): tucks right
+        robot.motion.forward_speed = -45
+        for _ in range(50):
+            robot.update()
+        self.assertEqual(robot.tail.curl, 1.0)
+        robot.motion.side_speed = 0
         robot.motion.rotation_speed, robot.motion.forward_speed = 0.5, 120    # turning while walking: straight
         for _ in range(30):
             robot.update()

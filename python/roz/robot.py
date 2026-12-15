@@ -135,8 +135,8 @@ class RobotHead(RobotAppendage):
 
 
 class RobotTail(RobotAppendage):
-    # Curling the tail's last segment sideways while turning in place, toward the inside of the turn
-    # (Jon), keeps its tip (322 mm behind the centre) from sweeping into chair legs. CURL_UNITS is how
+    # Curling the tail's last segment sideways while turning in place, toward the inside of the turn,
+    # and while stepping sideways, toward the trailing side (Jon), keeps its tip (322 mm behind the centre) from sweeping into chair legs. CURL_UNITS is how
     # far Tail End moves from 511 when fully curled to the right (a higher position bends it right:
     # assumed, as the viewer's `tail` header says); curling left is the same the other way. None
     # (off) until checked on the robot. The sim turns it on.
@@ -641,8 +641,14 @@ class Robot:
             tail = getattr(self, 'tail', None)
             if tail is not None and tail.CURL_UNITS:
                 turning_in_place = abs(m.rotation_speed) > 0.05 and abs(m.forward_speed) < 5 and abs(m.side_speed) < 5
-                # Toward the inside of the turn: a positive rotation_speed turns left (yaw decreases).
-                tail.curl_target = (-1.0 if m.rotation_speed > 0 else 1.0) if turning_in_place else 0.0
+                if turning_in_place:
+                    # Toward the inside of the turn: a positive rotation_speed turns left (yaw decreases).
+                    tail.curl_target = -1.0 if m.rotation_speed > 0 else 1.0
+                elif abs(m.side_speed) >= 5:
+                    # Stepping sideways (or diagonally): toward the trailing side, the space just left.
+                    tail.curl_target = -1.0 if m.side_speed > 0 else 1.0
+                else:
+                    tail.curl_target = 0.0
             self.do_ik()
             self.gait.do_step()
 
