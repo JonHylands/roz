@@ -1944,6 +1944,54 @@ function mapVisibleCycles() {
   return [Math.max(0, lo), Math.min(run.cycles.length - 1, Math.max(lo, hi))];
 }
 
+// Roz from above, to scale, in the sim's footprint (body frame mm: x forward, y right). Jon's
+// numbers: the head's front 290 mm ahead of the centre; the tail's mounting plate 83 mm behind, its
+// pivots 40 and 105 mm on from that, the tip 134 mm past the second. The legs run from the coxa
+// pivots (+-84, +-49) to the feet at rest (+-124, +-149). Body and head widths are guesses. Too
+// small to see, it's a dot with a heading tick.
+function drawRoz(ctx, cx, cy, yaw, scale, c) {
+  const ang = yaw * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+  const P = (bx, by) => [cx + (bx * ca - by * sa) * scale, cy + (bx * sa + by * ca) * scale];
+  const path = pts => { ctx.beginPath(); pts.forEach(([bx, by], i) => { const [px, py] = P(bx, by); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); };
+  const dot = (bx, by, r) => { const [px, py] = P(bx, by); ctx.beginPath(); ctx.arc(px, py, Math.max(1.2, r * scale), 0, 2 * Math.PI); };
+  const ink = '#1f4fa8', fill = '#c9d9f5';
+  if (scale * 600 < 14) {
+    ctx.fillStyle = fill; ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + 9 * ca, cy + 9 * sa); ctx.stroke();
+    return;
+  }
+  const lw = mm => Math.max(1, mm * scale);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // Legs: thigh from the coxa pivot to the knee, shin to the foot.
+  for (const fx of [1, -1]) for (const fy of [1, -1]) {
+    ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(16);
+    path([[84 * fx, 49 * fy], [110 * fx, 110 * fy], [124 * fx, 149 * fy]]); ctx.stroke();
+    ctx.fillStyle = '#2b333b'; dot(124 * fx, 149 * fy, 12); ctx.fill();
+    ctx.fillStyle = '#7d8a96'; dot(84 * fx, 49 * fy, 10); ctx.fill();
+  }
+  // Tail: two segments, the pivots as dots.
+  ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(22);
+  path([[-83, 0], [-123, 0], [-188, 0]]); ctx.stroke();
+  ctx.lineWidth = lw(16); path([[-188, 0], [-322, 0]]); ctx.stroke();
+  ctx.fillStyle = '#7d8a96'; dot(-123, 0, 9); ctx.fill(); dot(-188, 0, 9); ctx.fill();
+  // Neck, body, head.
+  ctx.strokeStyle = '#4a5866'; ctx.lineWidth = lw(30); path([[110, 0], [185, 0]]); ctx.stroke();
+  ctx.fillStyle = fill; ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
+  path([[-110, -55], [-95, -62], [95, -62], [110, -55], [110, 55], [95, 62], [-95, 62], [-110, 55]]);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#9fbcec';
+  path([[180, -45], [270, -50], [290, -30], [290, 30], [270, 50], [180, 45]]); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // The five range sensors' directions, short ticks from the head (turned with the head yaw).
+  const hy = (c && c.headYaw) || 0;
+  ctx.strokeStyle = ink; ctx.lineWidth = 1;
+  for (const a of [-90, -45, 0, 45, 90]) {
+    const r = (a + hy) * Math.PI / 180;
+    path([[270, 0], [270 + 45 * Math.cos(r), 45 * Math.sin(r)]]); ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+}
+
 function drawMap() {
   const cv = MAP.el;
   const show = MAP.shown && mapHasData(run);
@@ -2064,10 +2112,7 @@ function drawMap() {
           }
         }
       }
-      const R = Math.max(5, 130 * v.scale), ang = yaw * Math.PI / 180;
-      ctx.fillStyle = 'rgba(47,111,222,.18)'; ctx.strokeStyle = '#1f4fa8'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(sx(X), sy(Y), R, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(sx(X), sy(Y)); ctx.lineTo(sx(X) + R * 1.5 * Math.cos(ang), sy(Y) + R * 1.5 * Math.sin(ang)); ctx.stroke();
+      drawRoz(ctx, sx(X), sy(Y), yaw, v.scale, { headYaw: fc.true ? d.headYaw(fi) : 0 });
       if (fc.true && fc.pos) {   // where Roz thinks it is
         const q = [fc.pos[0] + d.off[0], fc.pos[1] + d.off[1]];
         ctx.strokeStyle = '#8a5cd6'; ctx.setLineDash([3, 2]);

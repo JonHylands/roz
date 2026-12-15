@@ -135,10 +135,28 @@ class RobotHead(RobotAppendage):
 
 
 class RobotTail(RobotAppendage):
+    # Curling the tail's last segment while turning in place keeps its tip (322 mm behind the centre)
+    # from sweeping into chair legs (Jon). CURL_UNITS is how far Tail End moves from 511 when fully
+    # curled, and its sign which way: None (off) until checked on the robot, since the wrong way
+    # would drive the tail into the floor. The sim turns it on.
+    CURL_UNITS = None
+    CURL_STEP = 0.05        # fraction of the full curl per cycle (0.4 s to curl or straighten)
+
+    def __init__(self, name, joints, robot=None):
+        super().__init__(name, joints, robot)
+        self.curl = 0.0          # 0 straight .. 1 fully curled
+        self.curl_target = 0.0
 
     def do_ik(self):
+        if self.curl_target > self.curl:
+            self.curl = min(self.curl_target, self.curl + self.CURL_STEP)
+        elif self.curl_target < self.curl:
+            self.curl = max(self.curl_target, self.curl - self.CURL_STEP)
         for joint in self.joints:
-            joint.servo.desired_position = 511
+            position = 511
+            if joint.name == 'Tail End' and self.CURL_UNITS:
+                position = int(round(511 + self.CURL_UNITS * self.curl))
+            joint.servo.desired_position = position
 
 
 class RozLeg(RobotAppendage):
@@ -618,6 +636,11 @@ class Robot:
         self.sensor_manager.update()
         if self.run_ik:
             self.ik_step = self.gait.step  # the step this cycle's IK used (for the cycle log)
+            m = self.motion
+            tail = getattr(self, 'tail', None)
+            if tail is not None and tail.CURL_UNITS:
+                turning_in_place = abs(m.rotation_speed) > 0.05 and abs(m.forward_speed) < 5 and abs(m.side_speed) < 5
+                tail.curl_target = 1.0 if turning_in_place else 0.0
             self.do_ik()
             self.gait.do_step()
 

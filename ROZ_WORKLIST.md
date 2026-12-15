@@ -139,21 +139,29 @@ Recovery as the escape layer: stop, (rear look,) back up a step or two, run the 
 - The front range uses the longest reading in each gait cycle, so the floor in the nose dip doesn't count. On its own (no flow vote), it must say stuck 3 judgements in a row.
 - The flow uses the net vector length over whole gait cycles: the head bob cancels, and the axes and signs don't matter. Its scale is learned as counts per mm of gait travel while the range shows Roz moving, so usual walking reads 1 whatever the slip.
 
+It also watches turning in place (Wander's front-obstacle turn, Quick Trip's turn around, the escape's own turn): over 2 gait cycles, if the IMU turns under a quarter of the commanded turn and the flow (swept sideways by the head) doesn't say moving, Roz is stuck. A leg or the tail can be on a post.
+
 The escape:
-1. Stop and back up 150 mm (blind).
-2. Scan 270° standing still (`scan.py`): the old rPi Python's LIDAR scan (`TestNavigator`, the "Roz LIDAR Scan" video), with the Smalltalk prepare step.
+1. Stop and scan 270° standing still (`scan.py`): the old rPi Python's LIDAR scan (`TestNavigator`, the "Roz LIDAR Scan" video), with the Smalltalk prepare step.
    - The body shifts 75 mm forward so the head is clear of the front legs.
    - The head sweeps ±45° over 3 s, recording L, F and R.
    - The IMU is in the head, so each reading's direction comes from the IMU yaw against the heading taken before the scan. The summary also checks the head yaw servo's sign (`RobotHead.YAW_SIGN`, assumed -1: a higher position turns left).
-3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. The old code's suspected bugs are fixed and listed in `scan.py`'s docstring.
+2. Get free (Jon's case: a chair leg between the front and rear legs, where backing up far catches the front leg):
+   - A post near one flank: sidestep away from it with the IK (`side_speed`).
+   - Otherwise back up.
+   - The flow watches the move: if it's blocked, rescan and sidestep. A blocked sidestep tries the other side, since a post beside the rear legs is behind the scan's reach, so the side is often a guess.
+3. Turn to the middle of the widest gap of readings at the 1000 mm cap that the body fits through. If nothing was in front, it avoids straight on (what stopped Roz is beside or under it). The old code's suspected bugs are fixed and listed in `scan.py`'s docstring. The turn is watched as well: blocked, it goes round the other way; blocked both ways, it hands back, so the next detection comes in at a higher level.
 4. Hand back. Quick Trip walks 300 mm first.
 
-Stuck again near the same spot, it backs up further and won't head within 45° of straight on. The viewer's map draws the scan as it goes.
+When stuck, dead reckoning goes back to where the gait started walking in place. Stuck again near the same spot, or within 15 s of the last escape, the level goes up: longer moves, and no heading within 45° of straight on. The viewer's map draws the scan as it goes.
 
-In the sim kitchen (`--world chairs`), the table and chair legs sit in the gaps between the range cones. (The sim now sees a post anywhere in a cone, not only on one of its 7 rays.)
-- **Without detection:** four 5-minute Wanders were pinned for 177–254 s each, up to 136 s at a time, and walked only 11–29 m.
-- **With detection and the scan:** the longest pin is 4.4 s, and each walked 52–58 m. All 14 pins over 3 s were caught, 2.8–4.1 s in. The learned flow scale came out 0.99 (true 1.0). There were no false alarms in any case tried: the kitchen, 218 m of room wandering, the corridor, flow scales of 0.3 and 4 counts/mm, 4× the flow noise, and 40% slip.
-- **Each sensor alone:** ranges alone caught 7 of 12; flow alone caught 13 of 14.
+In the sim, Roz is now a footprint, not a circle. The body, the head (its front 290 mm ahead of the centre) and the tail (Jon's numbers: mounting plate 83 mm behind the centre, pivots 40 and 105 mm on from it, tip 322 mm behind) are solid. Each leg sweeps its stride from the coxa pivot, so a chair leg can catch any of them. A leg against a post snags rather than sliding along it. While turning in place the sim curls the last tail segment up (Jon's idea); `RobotTail.CURL_UNITS` is off on the robot until the curl direction is checked.
+
+In the sim kitchen (`--world chairs`), with the footprint:
+- **Without detection:** four 5-minute Wanders were pinned for 225–296 s each (legs, tail and head on chair legs) and walked 1–18 m.
+- **With detection and the escape:** each walked 44–57 m, the longest block was 7.3 s, and 37 of 38 blocks over 3 s were caught, 1.3–3.0 s in. There were no false alarms.
+- **The test trap** (a post beside the rear right leg): pinned without detection; with it, back up (front leg catches), sidestep right (blocked), sidestep left, and away, in 3 episodes and about a minute.
+- With the earlier circle body, the same runs gave: pins 4.4 s at most, all 14 caught, no false alarms in the room, corridor, flow scales 0.3 and 4, 4× flow noise and 40% slip; ranges alone caught 7 of 12, flow alone 13 of 14.
 
 Still to do:
 - On the stand, check which way a higher Head Yaw turns the head. The first scan's summary says whether `YAW_SIGN` looks reversed; the scan's angles come from the IMU either way.
@@ -163,6 +171,9 @@ Still to do:
   - the real flow scale (each `Stuck` event logs the learned scale).
 - On the stand, check that legs in the air don't count as stuck. Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must. Use `--no-stuck` for bench runs until then.
 - The rear look before backing up; the back-up is blind for now. The scan's ±135° corners see part of the rear.
+- On the stand, check which way `side_speed` moves the body (positive is assumed right) and the real distance per cycle sideways.
+- Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.
+- Task 10's servo load would say which leg is caught, so the sidestep wouldn't have to guess.
 - SQUAL as a gate on the flow, after task 5.
 
 ### 9. Head stabilisation

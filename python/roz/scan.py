@@ -44,6 +44,8 @@ class Scanner:
     MAX_BREAK = 2           # closed readings in a row that don't end a run (noise dropouts)
     BODY_HALF_WIDTH = 180   # mm: half Roz's width (~130) plus a margin
     SENSORS = (('left_range', -90), ('front_range', 0), ('right_range', 90))
+    FLANK_FROM = 100        # degrees: readings at least this far round look back along a flank
+    FLANK_NEAR = 350        # mm: something nearer than this there is beside the body (a leg's reach)
 
     def __init__(self, robot):
         self.robot = robot
@@ -131,9 +133,18 @@ class Scanner:
         """Where to turn: (angle, why). The widest gap the body fits through, outside +-avoid_ahead
         degrees if there is one; if none fits, the most open direction; if everything is close, 180."""
         need = self.needed_width()
-        fits = [(b - a, (a + b) / 2) for a, b in self.gaps() if b - a >= need]
-        outside = [g for g in fits if abs(g[1]) >= avoid_ahead]
-        best = max(outside or fits, default=None)
+        gaps = self.gaps()
+        if avoid_ahead:
+            # Only the parts of each gap at least avoid_ahead off straight on.
+            parts = []
+            for a, b in gaps:
+                if a < -avoid_ahead:
+                    parts.append((a, min(b, -avoid_ahead)))
+                if b > avoid_ahead:
+                    parts.append((max(a, avoid_ahead), b))
+            gaps = parts
+        fits = [(b - a, (a + b) / 2) for a, b in gaps if b - a >= need]
+        best = max(fits, default=None)
         if best is not None:
             return round(best[1]), 'gap {:.0f} degrees wide'.format(best[0])
         if not self.samples:
@@ -149,6 +160,22 @@ class Scanner:
         if best_angle is None or best_mean < boxed_in:
             return 180, 'boxed in (best {:.0f} mm)'.format(best_mean)
         return round(best_angle), 'no gap fits; most open, {:.0f} mm'.format(best_mean)
+
+    def clear_ahead(self, half_angle=30):
+        """Is everything within half_angle of straight on open (at the cap)? Then what stopped Roz isn't
+        in front of it: it's beside or under it."""
+        ahead = [r for a, r in self.samples if abs(a) <= half_angle]
+        return bool(ahead) and min(ahead) >= self.MAX_RANGE - self.OPEN_SLACK
+
+    def flanks(self):
+        """The nearest reading looking back along each flank (|angle| >= FLANK_FROM), in mm:
+        {'left': ..., 'right': ...}; MAX_RANGE where there was nothing."""
+        out = {'left': self.MAX_RANGE, 'right': self.MAX_RANGE}
+        for angle, rng in self.samples:
+            if abs(angle) >= self.FLANK_FROM:
+                side = 'left' if angle < 0 else 'right'
+                out[side] = min(out[side], min(rng, self.MAX_RANGE))
+        return out
 
     def head_sign_check(self):
         """How far the IMU (in the head) turned over the sweep, against what the servo goals said:

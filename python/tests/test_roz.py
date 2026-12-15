@@ -16,11 +16,11 @@ from roz import analyse, cyclelog, log
 from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator, steer_towards
 from roz.receiver import LiveHub, RunWriter, serve_live
-from roz.robot import Roz, generate_step_positions
+from roz.robot import RobotTail, Roz, generate_step_positions
 from roz.scan import Scanner
 from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
-from roz.world import WorldSim, WorldSimInterface, clearance
+from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit
 from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
 
 log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
@@ -523,13 +523,13 @@ class DeadReckoningTests(unittest.TestCase):
 class WorldSimTests(unittest.TestCase):
 
     def test_sensors_see_the_walls(self):
-        sim = WorldSim('corridor', seed=1)   # 300 mm from the end wall, in the middle of a 1.2 m corridor
-        sim.yaw = 180                          # facing the end wall
+        sim = WorldSim('corridor', seed=1)   # 500 mm from the end wall, in the middle of a 1.2 m corridor
+        sim.yaw = 180                          # facing the end wall; the sensors are on the head, 270 mm on
         left, front_left, front, front_right, right = sim.ranges()
-        self.assertAlmostEqual(front, 300, delta=25)
+        self.assertAlmostEqual(front, 500 - sim.p.head_forward, delta=25)
         self.assertAlmostEqual(left, 600, delta=25)
         self.assertAlmostEqual(right, 600, delta=25)
-        self.assertLess(front_left, 430)         # the 45 degree cones reach the corner first
+        self.assertLess(front_left, 330)         # the 45 degree cones reach the corner first
         sim.yaw = 0                              # 5.7 m of corridor ahead: out of range
         self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
 
@@ -561,7 +561,7 @@ class WorldSimTests(unittest.TestCase):
         sim.yaw = 180
         for _ in range(200):
             sim.step(0.02, 120, 0, 0, 0, 0.4, 120)
-        self.assertGreaterEqual(clearance(sim.world, sim.x, sim.y), sim.p.body_radius)
+        self.assertIsNone(footprint_hit(sim.world, sim.p, sim.x, sim.y, sim.yaw))   # stopped short
         self.assertGreater(sim.bumps, 0)
 
     def test_wander_in_a_room(self):
@@ -577,7 +577,7 @@ class WorldSimTests(unittest.TestCase):
             navigator.update()
             decisions.add(navigator.decision)
             log_fields.append(robot.interface.log_cycle())
-            self.assertGreaterEqual(clearance(sim.world, sim.x, sim.y), sim.p.body_radius - 1e-6)
+            self.assertIsNone(footprint_hit(sim.world, sim.p, sim.x, sim.y, sim.yaw, sim.feet))
         self.assertGreater(math.dist(start, (sim.x, sim.y)) + sim.travelled, 1000)
         self.assertTrue(decisions - {None})      # it met something and avoided it
         self.assertEqual(len(log_fields[0]['true']), 3)
@@ -592,9 +592,17 @@ class StuckTests(unittest.TestCase):
             from types import SimpleNamespace as NS
             self.gait = NS(step_count=40, push_step_count=20)
             self.run_ik = True
-            self.forward_speed = 120
+            self.motion = NS(forward_speed=120, side_speed=0, rotation_speed=0.0)
             self.sensor_manager = NS(front_range=NS(raw=None), imu=NS(pitch=0, roll=0, yaw=90),
                                      flow=NS(x=0, y=0))
+
+        @property
+        def forward_speed(self):
+            return self.motion.forward_speed
+
+        @property
+        def location(self):
+            return Point(0, 0)
 
     def feed(self, cycles, front, flow_per_cycle, yaw_per_cycle=0.0, rock=True, flow_scale=1.0):
         """Run the detector for some 20 ms cycles; front(i) gives the front reading. Returns the cycle
@@ -615,6 +623,48 @@ class StuckTests(unittest.TestCase):
                 return i
         self.det = det
         return None
+
+    def feed_turn(self, cycles, yaw_per_cycle, flow_per_cycle=0.0):
+        """Turning in place at rotation 0.5 (about 1.4 degrees a cycle, yaw decreasing)."""
+        robot = self.FakeRobot()
+        robot.motion.forward_speed, robot.motion.rotation_speed = 0, 0.5
+        det = StuckDetector(robot)
+        sm = robot.sensor_manager
+        yaw, flow = 90.0, 0.0
+        for i in range(cycles):
+            yaw += yaw_per_cycle
+            flow += flow_per_cycle
+            sm.imu.yaw = round(yaw) % 360
+            sm.flow.x, sm.flow.y = 0, round(flow)
+            if det.update(True):
+                self.det = det
+                return i
+        self.det = det
+        return None
+
+    def test_a_blocked_turn_in_place_is_stuck(self):
+        self.assertLess(self.feed_turn(300, 0), 90)                 # judged after 2 gait cycles
+        self.assertEqual(self.det.stuck_kind, 'turning')
+        self.assertIn('imu stuck', self.det.evidence['votes'])
+
+    def test_a_turn_that_turns_is_not_stuck(self):
+        self.assertIsNone(self.feed_turn(300, -1.4, 4))
+
+    def test_the_tail_curls_only_while_turning_in_place(self):
+        robot = Roz(urc_port_name=None)
+        robot.interface = WorldSimInterface(robot, 'room', seed=1, step_seconds=0.02)   # the sim turns curling on
+        robot.run_ik = True
+        robot.update()
+        self.assertTrue(robot.tail.CURL_UNITS)
+        robot.motion.rotation_speed = 0.5
+        for _ in range(30):
+            robot.update()
+        self.assertEqual(robot.tail.curl, 1.0)
+        robot.motion.rotation_speed, robot.motion.forward_speed = 0.5, 120    # turning while walking: straight
+        for _ in range(30):
+            robot.update()
+        self.assertEqual(robot.tail.curl, 0.0)
+        self.assertFalse(RobotTail.CURL_UNITS)         # off on the robot until its direction is checked
 
     def test_walking_in_place_against_something_in_view(self):
         self.assertLess(self.feed(400, lambda i: 600, 0), 130)      # judged after 3 gait cycles (2.4 s)
@@ -666,7 +716,7 @@ class StuckTests(unittest.TestCase):
         pinned, _, _ = self.kitchen(2, detect=False)
         self.assertGreater(pinned, 30)                 # pinned on a leg for most of the run
         pinned, navigator, sim = self.kitchen(2, detect=True)
-        self.assertLess(pinned, 6)                     # detected within a few seconds, and escaped
+        self.assertLess(pinned, 10)                    # detected in ~3 s, a 4 s scan, and away
         self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
 
     def test_scan_covers_270_degrees_and_finds_the_corridor(self):
@@ -707,6 +757,47 @@ class StuckTests(unittest.TestCase):
         # Turned left (the near end, yaw 180, is 300 mm away). After backing up Roz stands nearer one
         # wall, so the open run's middle leans towards the far wall: about 20 degrees off the axis.
         self.assertLess(abs(heading_difference(sim.yaw, 0)), 30)
+
+
+class LegTrapTests(unittest.TestCase):
+    """Jon's case: a chair leg beside the body, between the front and rear legs. Walking on, the rear
+    leg hits it; backing up far, the front leg would. The escape should sidestep away from it."""
+
+    def trap_robot(self, detect=True):
+        world = {'name': 'trap', 'walls': [[0, 0, 5000, 0], [5000, 0, 5000, 4000], [5000, 4000, 0, 4000],
+                                           [0, 4000, 0, 0]],
+                 'posts': [[970, 2165, 15]],          # 30 mm behind the centre, in reach of the right feet
+                 'start': [1000, 2000, 0]}
+        robot = Roz(urc_port_name=None)
+        robot.stuck_detection = detect
+        robot.interface = WorldSimInterface(robot, world, seed=4, step_seconds=0.02)
+        robot.interface.sim.p.stumbles_per_minute = 0
+        return robot
+
+    def run_for(self, robot, seconds):
+        navigator = RandomWalkNavigator(robot)
+        sim = robot.interface.sim
+        clock = [0]
+        moves = []
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('random.random', lambda: 0.3):
+            for _ in range(int(seconds * 50)):
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                if navigator.escaping and navigator.stuck_watch.escape.move not in moves:
+                    moves.append(navigator.stuck_watch.escape.move)
+        return navigator, sim, moves
+
+    def test_without_detection_the_rear_leg_pins_it(self):
+        _, sim, _ = self.run_for(self.trap_robot(detect=False), 20)
+        self.assertLess(math.dist((sim.x, sim.y), (1000, 2000)), 150)
+        self.assertEqual(sim.blocked_by[0], 'rear right leg')
+
+    def test_escape_sidesteps_away_from_the_post(self):
+        navigator, sim, moves = self.run_for(self.trap_robot(), 70)
+        self.assertIn('sidestep left', moves)                       # away from the post, on the right
+        self.assertGreater(math.dist((sim.x, sim.y), (970, 2165)), 600)   # and got well away from it
+        self.assertIsNone(sim.blocked_since)
 
 
 class ScanHeadSignTests(unittest.TestCase):

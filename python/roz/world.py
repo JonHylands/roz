@@ -60,7 +60,29 @@ class SimParams:
     stumbles_per_minute = 1.5  # a stumble holds the nose well down for a moment (phantom obstacles)
     stumble_pitch = (-28, -18)
     stumble_seconds = 0.35
-    body_radius = 130         # Roz can't move closer than this to a wall or post
+    # Roz's footprint, in the body frame (x forward, y right, mm), for what can touch a wall or post:
+    # the body, the head (its front 290 mm ahead of the centre, Jon), the tail (Jon: the mounting
+    # plate 83 mm behind the centre, the pivots 40 and 105 mm on from it, the tip 134 mm past the second: 322 mm behind), and each leg from its coxa pivot (+-84, +-49) to
+    # its foot at rest (+-124, +-149, from LEG_DEFINITIONS), as a capsule. So a chair leg can stand
+    # between the front and rear legs: walking on, the rear leg hits it; backing up, the front leg
+    # does. The body's and head's widths, the neck, and where on the head the range sensors sit
+    # (head_forward, plus the scan's body shift) are guesses.
+    body_box = (-110, 110, -60, 60)
+    head_box = (180, 290, -50, 50)
+    neck = ((110, 0), (180, 0))
+    tail = ((-83, 0), (-188, 0), (-322, 0))    # mounting plate, the Tail End pivot, tip (Jon; Tail Base
+                                               # pivots at -123, and stays centred)
+    tail_radius = 15
+    tail_curl_units = 300     # the sim curls the tail's last segment up while turning in place
+                              # (RobotTail.CURL_UNITS; off on the robot until checked): a full curl
+                              # lifts it clear of the floor plan
+    legs = (((84, -49), (124, -149)), ((84, 49), (124, 149)),
+            ((-84, -49), (-124, -149)), ((-84, 49), (-124, 149)))
+    leg_names = ('front left leg', 'front right leg', 'rear left leg', 'rear right leg')
+    leg_radius = 14
+    snag = 0.3                # touching something, a move must take that part away by this much of its
+                              # length; sliding along it (or into it) is blocked: legs snag on posts
+    head_forward = 270        # mm ahead of the body centre: the range sensors (and the head IMU)
     flow_counts_per_mm = 1.0  # guess; task 7
     flow_bob = 1.0            # the head's pitching sweeps the floor under the flow sensor: head_height x
                               # pitch change (radians) mm of apparent motion, times this (guess)
@@ -92,7 +114,7 @@ WORLDS = {
     },
     'corridor': {
         # 6 m straight, 1.2 m wide: for heading drift and Straight runs.
-        'name': 'corridor', 'start': [300, 600, 0],
+        'name': 'corridor', 'start': [500, 600, 0],
         'walls': _box(0, 0, 6000, 1200), 'posts': [],
     },
 }
@@ -148,6 +170,85 @@ def clearance(world, x, y):
     return best
 
 
+def _seg_point(ax, ay, bx, by, px, py):
+    """Distance from point p to segment ab."""
+    ex, ey = bx - ax, by - ay
+    l2 = ex * ex + ey * ey
+    u = 0 if l2 == 0 else max(0, min(1, ((px - ax) * ex + (py - ay) * ey) / l2))
+    return math.hypot(px - ax - u * ex, py - ay - u * ey)
+
+
+def _seg_seg(a, b, c, d):
+    """Distance between segments ab and cd; if they cross, minus how far the shorter end of ab pokes
+    through cd (so backing a part out of a wall counts as getting clearer)."""
+    def cross(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)):
+        return -min(_seg_point(*c, *d, *a), _seg_point(*c, *d, *b))
+    return min(_seg_point(*c, *d, *a), _seg_point(*c, *d, *b), _seg_point(*a, *b, *c), _seg_point(*a, *b, *d))
+
+
+def footprint_parts(p, x, y, yaw, feet=None, tail_curl=0.0):
+    """Roz's footprint at a pose, in the world: (name, segments, radius) for the body and head
+    (their outlines, radius 0) and each leg. feet: (dx, dy), how far each foot reaches either side
+    of its rest position over the gait cycle (half the stride: about +-60 mm at full speed). A leg
+    covers that whole reach, so a post anywhere in it snags the leg: a real foot that meets a post
+    stops against it and meets it again every cycle, rather than swinging through."""
+    a = math.radians(yaw)
+    ca, sa = math.cos(a), math.sin(a)
+
+    def w(bx, by):
+        return (x + bx * ca - by * sa, y + bx * sa + by * ca)
+
+    parts = []
+    for name, (x0, x1, y0, y1) in (('body', p.body_box), ('head', p.head_box)):
+        c = [w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1)]
+        parts.append((name, [(c[i], c[(i + 1) % 4]) for i in range(4)], 0.0))
+    parts.append(('neck', [(w(*p.neck[0]), w(*p.neck[1]))], 20))
+    base, joint, tip = p.tail
+    reach = math.cos(math.radians(90 * tail_curl))      # the last segment, curled up, shortens
+    end = (joint[0] + (tip[0] - joint[0]) * reach, joint[1] + (tip[1] - joint[1]) * reach)
+    parts.append(('tail', [(w(*base), w(*joint)), (w(*joint), w(*end))], p.tail_radius))
+    fx, fy = feet if feet else (0, 0)
+    for name, (s0, s1) in zip(p.leg_names, p.legs):
+        back, front = w(s1[0] - fx, s1[1] - fy), w(s1[0] + fx, s1[1] + fy)
+        parts.append((name, [(w(*s0), back), (w(*s0), front), (back, front)], p.leg_radius))
+    return parts
+
+
+def _inside(segments, px, py):
+    """Is the point inside the closed outline (a convex quad given as its edges)?"""
+    signs = [((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) > 0 for a, b in segments]
+    return all(signs) or not any(signs)
+
+
+def footprint_margin(world, p, x, y, yaw, feet=None, tail_curl=0.0):
+    """How clear Roz's footprint is at a pose: (margin mm, part, thing) for the tightest spot; a
+    negative margin means a part is into a wall or post."""
+    parts = footprint_parts(p, x, y, yaw, feet, tail_curl)
+    best = (math.inf, None, None)
+    for i, (px, py, r) in enumerate(world['posts']):
+        for name, segs, radius in parts:
+            near = min(_seg_point(*a, *b, px, py) for a, b in segs) - r - radius
+            if radius == 0 and _inside(segs, px, py):
+                near = -r
+            if near < best[0]:
+                best = (near, name, 'post {} at {:.0f}, {:.0f}'.format(i, px, py))
+    for x1, y1, x2, y2 in world['walls']:
+        for name, segs, radius in parts:
+            near = min(_seg_seg(a, b, (x1, y1), (x2, y2)) for a, b in segs) - max(radius, 0.5)
+            if near < best[0]:
+                best = (near, name, 'a wall')
+    return best
+
+
+def footprint_hit(world, p, x, y, yaw, feet=None):
+    """What Roz's footprint touches at a pose: None, or (part name, what it touches)."""
+    margin, part, thing = footprint_margin(world, p, x, y, yaw, feet)
+    return None if margin >= 0 else (part, thing)
+
+
 class WorldSim:
     """Roz's true pose in a world, and what its sensors see. Independent of the bus and the clock."""
 
@@ -163,6 +264,10 @@ class WorldSim:
         self.bumps = 0             # steps that were blocked by a wall or post
         self.bumped = False        # since the last take_bumped()
         self.blocked_since = None  # when the current blocked spell started
+        self.blocked_by = None     # (part, thing) that blocked it
+        self.body_shift = 0.0      # mm the body is shifted forward over the feet (the scan's prepare step)
+        self.feet = None           # how far the feet reach either side of rest, (dx, dy), from the gait
+        self.tail_curl = 0.0       # 0 straight .. 1 the last segment curled up
         self.free_since = 0.0
         self.events = []           # things the sim did, for the log (see WorldSimInterface)
         self.stumble_until = -1.0
@@ -174,29 +279,44 @@ class WorldSim:
         self.t += dt
         p = self.p
         turn = -math.degrees(rotation) / push_s * p.turn_scale * dt     # positive rotation: yaw decreases
-        self.yaw = (self.yaw + turn) % 360
         v_fwd = forward / push_s * p.forward_scale * dt
         v_side = side / push_s * p.forward_scale * dt
-        a = math.radians(self.yaw)
+        nyaw = (self.yaw + turn) % 360
+        a = math.radians(nyaw)
         dx = v_fwd * math.cos(a) - v_side * math.sin(a)
         dy = v_fwd * math.sin(a) + v_side * math.cos(a)
-        if dx or dy:
-            nx, ny = self.x + dx, self.y + dy
-            if clearance(self.world, nx, ny) >= p.body_radius:
-                self.x, self.y = nx, ny
+        if dx or dy or turn:
+            # The whole move if the footprint is clear there, or if it moves clearly away from what it
+            # touches (a swinging foot can come to rest against a post, and the body can still back off;
+            # but a leg against a post snags rather than sliding along it); else the turn alone; else nothing.
+            now = footprint_margin(self.world, p, self.x, self.y, self.yaw, self.feet, self.tail_curl)[0]
+            margin, part, thing = footprint_margin(self.world, p, self.x + dx, self.y + dy, nyaw, self.feet, self.tail_curl)
+            step = math.hypot(dx, dy)
+            if margin >= 0 or margin >= now + p.snag * step:
+                self.x, self.y, self.yaw = self.x + dx, self.y + dy, nyaw
                 self.travelled += math.hypot(dx, dy)
                 if self.blocked_since is not None:
                     self.events.append('free after {:.1f} s blocked'.format(self.t - self.blocked_since))
                     self.blocked_since = None
                 self.flow[0] += v_fwd * p.flow_counts_per_mm
-                self.flow[1] += v_side * p.flow_counts_per_mm
+                # Turning swings the head (and the flow sensor in it) across the floor sideways.
+                self.flow[1] += (v_side + math.radians(turn) * (p.head_forward + self.body_shift)) * p.flow_counts_per_mm
             else:
-                self.bumps += 1
-                self.bumped = True
-                if self.blocked_since is None:
-                    self.blocked_since = self.t
-                    self.events.append('blocked at {:.0f}, {:.0f} (yaw {:.0f}): {}'.format(
-                        self.x, self.y, self.yaw, self.nearest_thing()))
+                turned = False
+                if turn and (dx or dy):
+                    m = footprint_margin(self.world, p, self.x, self.y, nyaw, self.feet, self.tail_curl)[0]
+                    if m >= 0 or m > now:
+                        self.yaw = nyaw
+                        turned = True
+                        self.flow[1] += math.radians(turn) * (p.head_forward + self.body_shift) * p.flow_counts_per_mm
+                if dx or dy or not turned:     # a move, or a turn in place, that didn't happen
+                    self.bumps += 1
+                    self.bumped = True
+                    if self.blocked_since is None:
+                        self.blocked_since = self.t
+                        self.blocked_by = (part, thing)
+                        self.events.append('{} at {:.0f}, {:.0f} (yaw {:.0f}): {} on {}'.format(
+                            'blocked' if dx or dy else 'turn blocked', self.x, self.y, self.yaw, part, thing))
         # The head: rocks once per gait cycle, harder the faster Roz walks.
         speed = min(1.0, abs(forward) / max_forward) if max_forward else 0.0
         moving = bool(forward or side or rotation)
@@ -228,19 +348,26 @@ class WorldSim:
         n = max(1, p.cone_rays)
         walls = self._walls_only
         best = math.inf
+        hx, hy = self.head_position()
         for i in range(n):
             off = 0 if n == 1 else -p.cone / 2 + p.cone * i / (n - 1)
-            best = min(best, ray_distance(walls, self.x, self.y, self.yaw + angle + off))
+            best = min(best, ray_distance(walls, hx, hy, self.yaw + angle + off))
         beam = self.yaw + angle
         for px, py, r in self.world['posts']:
-            d = math.hypot(px - self.x, py - self.y)
+            d = math.hypot(px - hx, py - hy)
             if d <= r:
                 return 0.0
-            bearing = math.degrees(math.atan2(py - self.y, px - self.x))
+            bearing = math.degrees(math.atan2(py - hy, px - hx))
             off = abs((bearing - beam + 180) % 360 - 180)
             if off <= p.cone / 2 + math.degrees(math.asin(r / d)) and d - r < best:
                 best = d - r
         return best
+
+    def head_position(self):
+        """Where the range sensors are: head_forward ahead of the body centre, plus the body shift."""
+        a = math.radians(self.yaw)
+        d = self.p.head_forward + self.body_shift
+        return self.x + d * math.cos(a), self.y + d * math.sin(a)
 
     def floor_distance(self):
         """Where the front cones' lower edge meets the floor, or inf if it points above it."""
@@ -311,6 +438,18 @@ class WorldSimInterface(SimInterface):
             return
         motion, gait = robot.motion, getattr(robot, 'gait', None)
         stepping = gait is not None and getattr(robot, 'run_ik', False)
+        if stepping:
+            self.sim.feet = (abs(motion.forward_speed) / 2, abs(motion.side_speed) / 2)   # half the stride
+        else:
+            self.sim.feet = None
+        tail = getattr(robot, 'tail', None)
+        if tail is not None:
+            if not tail.CURL_UNITS and self.sim.p.tail_curl_units:
+                tail.CURL_UNITS = self.sim.p.tail_curl_units     # this robot's tail curls, in the sim
+            self.sim.tail_curl = tail.curl
+        orientation = getattr(robot, 'orientation', None)
+        if orientation is not None:
+            self.sim.body_shift = -orientation.forward_offset   # forward_offset -75 puts the body 75 mm forward
         if stepping:
             push = gait.push_step_count * robot.CYCLE_TIME_MS / 1000.0
             phase = gait.step / gait.step_count

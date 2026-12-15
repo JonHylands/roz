@@ -40,6 +40,7 @@ import math
 from .fsm import FiniteStateMachine, State
 from .log import log
 from .scan import Scanner
+from . import fsm
 from .support import heading_difference
 
 
@@ -56,17 +57,23 @@ class StuckDetector:
     FLOW_MM_PER_COUNT = None  # set from task 7 to fix the flow scale; None learns it while walking
     LEARN_MIN = 3            # samples before the learned scale is used (their median)
     RANGE_ONLY_RUNS = 3      # judgements in a row (a gait cycle apart) the range alone must say stuck
+    TURN_WINDOW = 2          # gait cycles of turning in place judged together (1.6 s)
+    MIN_TURN = 30            # degrees the turn must command over that window to judge it
 
     def __init__(self, robot):
         self.robot = robot
         self.cycles = []       # finished gait cycles
         self.flow_samples = []   # learned: net flow counts per mm of gait travel, from recent windows
+        self.turn_bins = []      # finished gait cycles of turning in place
+        self.turn_bin = None
+        self.stuck_kind = None   # 'walking' or 'turning': what the last stuck call was about
         self.reset()
 
     def reset(self):
         self.cycles.clear()
         self._start_bin()
         self.evidence = None   # the last judgement, for the log
+        self.stuck_from = None  # dead-reckoned position at the start of the window judged stuck
         self.range_only_run = 0
 
     def _start_bin(self):
@@ -79,13 +86,19 @@ class StuckDetector:
         gait = getattr(robot, 'gait', None)
         sm = robot.sensor_manager
         imu = sm.imu
+        if active and gait is not None and robot.run_ik and imu.yaw is not None and self._turning_in_place():
+            if self.cycles or self.bin:
+                self.reset()
+            return self._update_turn()
+        self.turn_bins.clear()
+        self.turn_bin = None
         if not active or gait is None or not robot.run_ik or imu.yaw is None or robot.forward_speed <= 0:
             if self.cycles or self.bin:
                 self.reset()
             return False
         b = self.bin
         if b is None:
-            b = self.bin = {'steps': 0, 'travel': 0.0, 'front': None, 'heading': imu.yaw,
+            b = self.bin = {'steps': 0, 'travel': 0.0, 'front': None, 'heading': imu.yaw, 'pos': robot.location,
                             'flow': (sm.flow.x, sm.flow.y), 'pitch': [imu.pitch, imu.pitch],
                             'roll': [imu.roll, imu.roll]}
         b['steps'] += 1
@@ -106,9 +119,61 @@ class StuckDetector:
         if len(self.cycles) < self.WINDOW:
             return False
         if self.judge():
+            self.stuck_from = self.cycles[0]['pos']   # where Roz really was (the gait walked in place since)
+            self.stuck_kind = 'walking'
             self.cycles.clear()
             return True
         return False
+
+    def _turning_in_place(self):
+        m = self.robot.motion
+        return abs(m.rotation_speed) >= 0.05 and abs(m.forward_speed) < 5 and abs(m.side_speed) < 5
+
+    def _update_turn(self):
+        """Turning in place: does the heading follow the commanded turn? The IMU is the main vote (the
+        head is centred while turning, so it reads the body's yaw); the flow, swept sideways by the
+        head 270 mm out, can overrule it by moving clearly."""
+        robot, gait, sm = self.robot, self.robot.gait, self.robot.sensor_manager
+        b = self.turn_bin
+        if b is None:
+            b = self.turn_bin = {'steps': 0, 'commanded': 0.0, 'measured': 0.0, 'yaw': sm.imu.yaw,
+                                 'flow': (sm.flow.x, sm.flow.y)}
+        b['steps'] += 1
+        b['commanded'] += -math.degrees(robot.motion.rotation_speed) / gait.push_step_count   # positive rotation: yaw decreases
+        b['measured'] += heading_difference(sm.imu.yaw, b['yaw'])
+        b['yaw'] = sm.imu.yaw
+        if b['steps'] < gait.step_count:
+            return False
+        b['end_flow'] = (sm.flow.x, sm.flow.y)
+        self.turn_bins.append(b)
+        self.turn_bin = None
+        del self.turn_bins[:-self.TURN_WINDOW]
+        if len(self.turn_bins) < self.TURN_WINDOW:
+            return False
+        commanded = sum(c['commanded'] for c in self.turn_bins)
+        measured = sum(c['measured'] for c in self.turn_bins)
+        counts = self._net_flow(self.turn_bins[0]['flow'], self.turn_bins[-1]['end_flow'])
+        progress = measured / commanded if commanded else None
+        ev = {'kind': 'turning', 'commanded': round(commanded), 'measured': round(measured),
+              'progress': None if progress is None else round(progress, 2),
+              'flow_counts': None if counts is None else round(counts), 'votes': []}
+        self.evidence = ev
+        if abs(commanded) < self.MIN_TURN:
+            return False
+        if progress < self.STUCK_PROGRESS:
+            ev['votes'].append('imu stuck')
+        elif progress > self.MOVING_PROGRESS:
+            ev['votes'].append('imu moving')
+        if counts is not None and counts >= self.FLOW_MOVING_COUNTS:
+            ev['votes'].append('flow moving')
+        elif counts is not None and counts <= self.FLOW_STILL_COUNTS:
+            ev['votes'].append('flow stuck')
+        stuck = 'imu stuck' in ev['votes'] and 'flow moving' not in ev['votes']
+        if stuck:
+            self.stuck_from = None
+            self.stuck_kind = 'turning'
+            self.turn_bins.clear()
+        return stuck
 
     @staticmethod
     def _net_flow(start, end):
@@ -188,28 +253,82 @@ class StuckDetector:
         return ordered[len(ordered) // 2]
 
 
+class MoveWatch:
+    """Watches a back-up or sidestep with the flow: after each whole gait cycle, is Roz moving?"""
+
+    def __init__(self, robot, detector):
+        self.robot = robot
+        self.detector = detector
+        self.steps = 0
+        self.travel = 0.0
+        self.start_flow = None
+
+    def blocked(self):
+        """Call once per cycle while the move runs. True when a whole gait cycle went by with the floor
+        not moving under the flow sensor (or less than a quarter of the usual flow for the travel)."""
+        robot, gait, sm = self.robot, self.robot.gait, self.robot.sensor_manager
+        if self.start_flow is None:
+            self.start_flow = (sm.flow.x, sm.flow.y)
+        self.steps += 1
+        self.travel += math.hypot(robot.forward_speed, robot.side_speed) / gait.push_step_count
+        if self.steps < gait.step_count:
+            return False
+        counts = StuckDetector._net_flow(self.start_flow, (sm.flow.x, sm.flow.y))
+        scale = self.detector.flow_counts_per_mm
+        self.steps, self.travel, start_travel, self.start_flow = 0, 0.0, self.travel, (sm.flow.x, sm.flow.y)
+        if counts is None:
+            return False
+        if scale:
+            return counts < StuckDetector.STUCK_PROGRESS * scale * start_travel
+        return counts <= StuckDetector.FLOW_STILL_COUNTS / StuckDetector.WINDOW
+
+
 class Escape:
-    """Takes over driving for a few seconds to get clear, then hands back (finished becomes True)."""
+    """Takes over driving for a few seconds to get clear, then hands back (finished becomes True).
+
+    1. Stop and scan where Roz got stuck (scan.py): its +-135 degree corners look back along the flanks.
+    2. A post close on one flank (a leg caught on it): sidestep away from it. Otherwise back up. Either
+       move is watched with the flow and stops when Roz isn't moving. Walking on, a leg caught on a
+       post beside the body hits it with the rear leg; backing up, the front leg can catch it instead.
+       So if the back-up is blocked too, scan again from there and sidestep, to the side with room.
+    3. Turn to the middle of the widest gap the body fits through (from the latest scan).
+    4. Optionally walk a short detour, and hand back.
+    """
     BACKUP_SPEED = 60        # forward_speed while backing up (150 mm/s)
-    BACKUP_MM = 150          # per level
+    BACKUP_MM = 150          # per level, up to MAX_BACKUP_MM: blind, so not far
+    MAX_BACKUP_MM = 300
+    SIDESTEP_SPEED = 60      # side_speed while sidestepping (positive = right)
+    SIDESTEP_MM = 150        # per level, up to MAX_SIDESTEP_MM
+    MAX_SIDESTEP_MM = 300
     AVOID_AHEAD = 45         # degrees: stuck again at the same spot, don't head within this of straight on
     TURN_SPEED = 0.5
     DETOUR_SPEED = 60
     REPEAT_RADIUS = 400      # mm: stuck again within this of an earlier spot counts as the same trap
+    REPEAT_SECONDS = 15      # or within this long of the last escape
     BOXED_IN = 400           # mm: if every direction scanned is nearer than this, turn round
     MAX_LEVEL = 3
+    MAX_SCANS = 2
 
-    def __init__(self, robot, level=0, detour_mm=0):
+    def __init__(self, robot, level=0, detour_mm=0, detector=None):
         self.robot = robot
         self.level = level
         self.detour_mm = detour_mm * (1 + level)
+        self.detector = detector or StuckDetector(robot)
         self.finished = False
         self.origin = None
         self.target_heading = None
+        self.scans = 0
+        self.move = None           # 'back up' or 'sidestep left' / 'sidestep right'
+        self.tried_other_side = False
+        self._blocked_at = 0
+        self.turn_check = None     # (ms, heading) the turn's progress was last checked at
+        self.turn_reversed = False
+        self.watch = None
         self.stop_state = State('Stuck: Stop', 'Stuck', enter=self.enter_stop, update=self.handle_stop)
-        self.back_up_state = State('Stuck: Back Up', 'BackUp', enter=self.enter_back_up, update=self.handle_back_up)
         self.scan_state = State('Stuck: Scan', 'Scan', enter=self.enter_scan, update=self.handle_scan)
         self.scanner = None
+        self.back_up_state = State('Stuck: Back Up', 'BackUp', enter=self.enter_back_up, update=self.handle_move)
+        self.sidestep_state = State('Stuck: Sidestep', 'Sidestep', enter=self.enter_sidestep, update=self.handle_move)
         self.turn_state = State('Stuck: Turn', 'EscTurn', update=self.handle_turn)
         self.detour_state = State('Stuck: Detour', 'Detour', enter=self.enter_detour, update=self.handle_detour)
         self.state_machine = FiniteStateMachine(self.stop_state, 'escape')
@@ -224,50 +343,122 @@ class Escape:
     def _travelled(self):
         return self.robot.location.dist(self.origin)
 
-    def enter_stop(self):
+    def _halt(self):
         self.robot.stop()
+        self.robot.motion.side_speed = 0
+
+    def enter_stop(self):
+        self._halt()
 
     def handle_stop(self):
         if self.stop_state.elapsed_time() > 200:
-            self.state_machine.transition_to(self.back_up_state)
-
-    def enter_back_up(self):
-        self.origin = self.robot.location
-        self.robot.rotation_speed = 0
-        self.robot.forward_speed = -self.BACKUP_SPEED
-
-    def handle_back_up(self):
-        if self._travelled() >= self.BACKUP_MM * (1 + self.level) or self.back_up_state.elapsed_time() > 5000:
             self.state_machine.transition_to(self.scan_state)
 
+    # -- scan ---------------------------------------------------------------------
+
     def enter_scan(self):
-        self.robot.stop()
+        self._halt()
         self.scanner = Scanner(self.robot)
+        self.scans += 1
 
     def handle_scan(self):
         if not self.scanner.update():
             return
-        robot = self.robot
-        avoid = self.AVOID_AHEAD if self.level >= 1 else 0   # the same trap again: not straight on
-        angle, why = self.scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN)
+        robot, scanner = self.robot, self.scanner
+        # Not straight on again if this is the same trap again, or if nothing is in front at all (then
+        # what stopped Roz is beside it or under it, and straight on would walk back into it).
+        avoid = self.AVOID_AHEAD if self.level >= 1 or scanner.clear_ahead() else 0
+        angle, why = scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN)
         # From the heading taken before the scan: the IMU is in the head, and the averaged heading
         # still holds head-turned readings for a few cycles after it.
-        self.target_heading = (self.scanner.start_heading + angle) % 360
-        log('Escape: scanned {}; turning {:+d} ({}) to heading {}'.format(
-            self.scanner.summary(), angle, why, self.target_heading), 'Stuck')
-        self.state_machine.transition_to(self.turn_state)
+        self.target_heading = (scanner.start_heading + angle) % 360
+        flanks = scanner.flanks()
+        near = {side: d for side, d in flanks.items() if d < scanner.FLANK_NEAR}
+        if self.move == 'back up':
+            # The back-up was blocked too: caught both ways. Step to the side with more room.
+            side = 'right' if flanks['right'] >= flanks['left'] else 'left'
+            self.move = 'sidestep ' + side
+        elif len(near) == 1:
+            side = 'right' if 'left' in near else 'left'          # away from the post
+            self.move = 'sidestep ' + side
+        else:
+            self.move = 'back up'
+        log('Escape: scanned {}; flanks L {} R {} mm; {}, then turn {:+d} ({}) to heading {}'.format(
+            scanner.summary(), flanks['left'], flanks['right'], self.move, angle, why, self.target_heading), 'Stuck')
+        self.state_machine.transition_to(self.back_up_state if self.move == 'back up' else self.sidestep_state)
+
+    # -- the watched move -----------------------------------------------------------
+
+    def enter_back_up(self):
+        self._start_move()
+        self.robot.forward_speed = -self.BACKUP_SPEED
+        self.limit = min(self.MAX_BACKUP_MM, self.BACKUP_MM * (1 + self.level))
+
+    def enter_sidestep(self):
+        self._start_move()
+        self.robot.motion.side_speed = self.SIDESTEP_SPEED if self.move.endswith('right') else -self.SIDESTEP_SPEED
+        self.limit = min(self.MAX_SIDESTEP_MM, self.SIDESTEP_MM * (1 + self.level))
+
+    def _start_move(self):
+        self._halt()
+        self.origin = self.robot.location
+        self.watch = MoveWatch(self.robot, self.detector)
+
+    def handle_move(self):
+        state = self.state_machine.current_state
+        done = self._travelled() >= self.limit or state.elapsed_time() > 6000
+        if not done and self.watch.blocked():
+            self._blocked_at = self._travelled()
+            log('Escape: {} blocked after {:.0f} mm'.format(self.move, self._blocked_at), 'Stuck')
+            if self.move == 'back up' and self.scans < self.MAX_SCANS:
+                self.state_machine.transition_to(self.scan_state)     # caught both ways: look again
+                return
+            if self.move.startswith('sidestep') and not self.tried_other_side:
+                # A post beside the rear legs is behind the scan's reach, so the side was a guess
+                # (or the flank reading was wrong): try the other side.
+                self.tried_other_side = True
+                self.move = 'sidestep right' if self.move.endswith('left') else 'sidestep left'
+                log('Escape: trying {} instead'.format(self.move), 'Stuck')
+                self.enter_sidestep()            # the same state, so the machine won't re-enter it
+                self.limit += self._blocked_at   # back across where it started, then the full step
+                return
+            done = True
+        if done:
+            self._halt()
+            self.state_machine.transition_to(self.turn_state)
+
+    # -- turn and hand back -----------------------------------------------------------
 
     def handle_turn(self):
         robot = self.robot
         diff = heading_difference(self.target_heading, robot.direct_heading)
-        if abs(diff) < 5 or self.turn_state.elapsed_time() > 8000:
+        if abs(diff) < 5 or self.turn_state.elapsed_time() > 10000:
             robot.rotation_speed = 0
             if self.detour_mm:
                 self.state_machine.transition_to(self.detour_state)
             else:
                 self._finish()
             return
+        # Watched: if the heading hasn't moved 10 degrees in 1.5 s, something stops the turn (a leg or
+        # the tail on a post): go round the other way instead, once.
+        now = fsm.millis()
+        if self.turn_check is None:
+            self.turn_check = (now, robot.direct_heading)
+        elif now - self.turn_check[0] > 1500:
+            if abs(heading_difference(robot.direct_heading, self.turn_check[1])) < 10:
+                if self.turn_reversed:
+                    # Blocked both ways round: hand back now. Turning in place is watched too, so
+                    # it'll be caught again quickly, at a higher level (a longer move first).
+                    log('Escape: turn blocked both ways; giving up', 'Stuck')
+                    robot.rotation_speed = 0
+                    self._finish()
+                    return
+                self.turn_reversed = True
+                log('Escape: turn blocked; going round the other way', 'Stuck')
+            self.turn_check = (now, robot.direct_heading)
         speed = self.TURN_SPEED if abs(diff) > 30 else 0.2
+        if self.turn_reversed and abs(diff) > 30:
+            diff = -diff                                     # the long way round
         robot.rotation_speed = -math.copysign(speed, diff)   # positive rotation decreases yaw
 
     def enter_detour(self):
@@ -281,13 +472,14 @@ class Escape:
             self._finish()
 
     def _finish(self):
-        self.robot.stop()
+        self._halt()
         self.finished = True
         log('Escape: done, handing back', 'Stuck')
 
 
 class StuckWatch:
-    """Detection plus escape, for a navigator: remembers where Roz got stuck, to widen the escape."""
+    """Detection plus escape, for a navigator: remembers where and when Roz got stuck, to widen the
+    escape when the same trap catches it again."""
 
     def __init__(self, robot, detour_mm=0):
         self.robot = robot
@@ -296,6 +488,8 @@ class StuckWatch:
         self.escape = None
         self.spots = []     # dead-reckoned places Roz got stuck
         self.episodes = 0
+        self.last_escape_ms = None
+        self.escape_level = 0
 
     @property
     def escaping(self):
@@ -308,6 +502,7 @@ class StuckWatch:
         if self.escape.finished:
             self.escape = None
             self.detector.reset()
+            self.last_escape_ms = fsm.millis()   # the state machines' clock
             return False
         return True
 
@@ -316,17 +511,31 @@ class StuckWatch:
         started, and has already taken this cycle's speeds over."""
         if not self.detector.update(active):
             return False
+        # The gait walked in place over the window: dead reckoning counted it, so put Roz back where
+        # the window started.
+        location = self.robot.sensor_manager.location_manager
+        if self.detector.stuck_from is not None:
+            location.position = self.detector.stuck_from
         here = self.robot.location
         level = sum(1 for spot in self.spots if here.dist(spot) < Escape.REPEAT_RADIUS)
+        if self.last_escape_ms is not None and fsm.millis() - self.last_escape_ms < Escape.REPEAT_SECONDS * 1000:
+            level = max(level, self.escape_level + 1)    # caught again straight after an escape
         level = min(level, Escape.MAX_LEVEL)
+        self.escape_level = level
         self.spots.append(here)
         self.episodes += 1
         ev = self.detector.evidence
-        log('Stuck (episode {}, level {}): gait walked {} mm over {} cycles, turn {}, pitch swing {}, roll swing {}; '
-            'front {}, range progress {}; flow {} counts, scale {} per mm, progress {}; votes {}'.format(
-                self.episodes, level, ev['travel'], StuckDetector.WINDOW, ev['turn'], ev['rock'], ev['roll'],
-                ev.get('front', 'out of range'), ev['range'], ev.get('flow_counts'), ev.get('flow_scale'), ev['flow'],
-                ', '.join(ev['votes'])), 'Stuck')
-        self.escape = Escape(self.robot, level, self.detour_mm)
+        if ev.get('kind') == 'turning':
+            log('Stuck (episode {}, level {}): turning in place, commanded {} degrees over {} cycles, the IMU '
+                'turned {} (progress {}); flow {} counts; votes {}'.format(
+                    self.episodes, level, ev['commanded'], StuckDetector.TURN_WINDOW, ev['measured'],
+                    ev['progress'], ev['flow_counts'], ', '.join(ev['votes'])), 'Stuck')
+        else:
+            log('Stuck (episode {}, level {}): gait walked {} mm over {} cycles, turn {}, pitch swing {}, roll swing {}; '
+                'front {}, range progress {}; flow {} counts, scale {} per mm, progress {}; votes {}'.format(
+                    self.episodes, level, ev['travel'], StuckDetector.WINDOW, ev['turn'], ev['rock'], ev['roll'],
+                    ev.get('front', 'out of range'), ev['range'], ev.get('flow_counts'), ev.get('flow_scale'), ev['flow'],
+                    ', '.join(ev['votes'])), 'Stuck')
+        self.escape = Escape(self.robot, level, self.detour_mm, self.detector)
         self.escape.update()
         return True

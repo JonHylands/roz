@@ -195,6 +195,9 @@ class LocationManager:
         if robot.direct_heading is None or gait is None or not getattr(robot, 'run_ik', False):
             return
         self.update_position_from(robot.motion.forward_speed / gait.push_step_count)
+        side = robot.motion.side_speed
+        if side:    # sidestepping (the escape, task 8; the Smalltalk never moved sideways)
+            self.position = self.position + Point.polar(side / gait.push_step_count, robot.direct_heading + 90)
 
     def update_position_from(self, distance_covered):
         self.position = self.position + Point.polar(distance_covered, self.robot.direct_heading)

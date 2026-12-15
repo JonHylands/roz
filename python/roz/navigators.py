@@ -122,7 +122,10 @@ class RandomWalkNavigator(Navigator):
         super().update()
 
     def wants_stuck_detection(self):
-        return self.state_machine.current_state is self.walking_state and self.state_machine.next_state in (None, self.walking_state)
+        # Walking (walking in place), or turning in place at a front obstacle (a leg or the tail on a post).
+        current = self.state_machine.current_state
+        return current in (self.walking_state, self.obstacle_avoidance_state) and \
+            self.state_machine.next_state in (None, current)
 
     def resume_after_escape(self):
         self.enter_walking()
@@ -266,7 +269,8 @@ class QuickTripNavigator(Navigator):
         return 'stuck' if self.escaping else None
 
     def wants_stuck_detection(self):
-        return self.state_machine.current_state in (self.walk_to_end_zone_state, self.walk_to_start_zone_state)
+        return self.state_machine.current_state in (self.walk_to_end_zone_state, self.walk_to_start_zone_state,
+                                                    self.turn_around_state)
 
     def resume_after_escape(self):
         self.robot.forward_speed = self.robot.START_FORWARD_SPEED

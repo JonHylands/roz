@@ -41,7 +41,8 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 - **Compare runs** puts every loaded run's figures side by side, and copies them as a Markdown table
   for recording baselines (task 2). Click a column to open that run.
 - **Map** (top right, for cycle-log runs). A top-down view of the dead-reckoned path (`pos`,
-  dashed purple), with Roz and its five range rays at the focus cycle: the selected cycle (or the
+  dashed purple), with Roz (drawn to scale from above: body, head and neck, legs, and tail with its
+  pivots; a dot when zoomed out) and its five range rays at the focus cycle: the selected cycle (or the
   first cycle of the selected second), else the hovered row, else the newest cycle in view. Rays
   are orange for something in range and red under the trigger. The part of the run in view in the
   timeline is drawn bolder. Front turns are red dots and likely phantoms magenta. For runs on the
