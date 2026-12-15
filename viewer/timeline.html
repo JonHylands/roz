@@ -26,7 +26,7 @@
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 26px; }
   #main { flex: 1; display: flex; min-height: 0; }
   #timeline { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
-  #lanehead { display: block; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #lanehead { display: block; height: 34px; flex: none; border-bottom: 1px solid var(--line); background: var(--panel); }
   #viewport { flex: 1; position: relative; min-height: 0; }
   #scroller { position: absolute; inset: 0; overflow-y: scroll; overflow-x: hidden; }
   #spacer { width: 1px; }
@@ -1009,7 +1009,9 @@ let hoverRow = -1;
 const tip = document.getElementById('tip');
 
 scroller.addEventListener('scroll', requestDraw);
-window.addEventListener('resize', () => run && layout());
+// Resize the canvases whenever the timeline area changes size (window resize, maximise,
+// the header wrapping), not only on window resize.
+new ResizeObserver(() => { if (run) layout(); }).observe(viewport);
 
 function laneAtX(x) { return lanes.find(l => x >= l.x && x < l.x + l.w); }
 function localPos(ev) {
@@ -1286,7 +1288,9 @@ function showDetail() {
     for (const l of lanes) {
       if (['time', 'mission', 'nav', 'events'].includes(l.id)) continue;
       const t = l.tip({ t: 's', s });
-      if (t) html += '<tr><td>' + esc(l.title) + '</td><td>' + esc(t.replace(new RegExp('^' + l.title.split(' ')[0] + ' ?'), '')) + '</td></tr>';
+      if (!t) continue;
+      const shown = t.startsWith(l.title) ? t.slice(l.title.length) : t.replace(new RegExp('^' + l.title.split(' ')[0]), '');
+      html += '<tr><td>' + esc(l.title) + '</td><td>' + esc(shown.trim()) + '</td></tr>';
     }
     html += '</table>';
     html += eventList(run.secEv[s] || []);
