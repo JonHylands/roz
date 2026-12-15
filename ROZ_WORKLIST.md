@@ -1,6 +1,6 @@
 # Roz work list (for Claude Code sessions)
 
-Updated 2026-12-14. Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
+Updated 2026-12-14 (evening), checked against the repo at commit 5825c18. Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
 
 Background and reasoning live in the planning docs:
 - Roz walking reliability (test runs, metrics, failure modes)
@@ -24,18 +24,35 @@ Same once-over the head code got (the two share the Bioloid bus device code, so 
 - The exception handler always forces the gate high: a crash keeps Roz powered with no way off but the slide switch.
 - Cell 1–3 voltage registers exist but are never filled in.
 - Minor: the power-down fade sets brightness to 1 instead of decrementing; `cycleCount = True` should be an increment.
-**Done when:** the issues above are fixed or consciously left, bus reads and writes to the power board work reliably at the 100 Hz loop rate, and any other bugs found are fixed.
+**Done when:** the issues above are fixed or consciously left, bus reads and writes to the power board work reliably at the control loop rate (`CYCLE_TIME_MS` = 20, i.e. 50 Hz), and any other bugs found are fixed.
 
 ---
 
 ## Phase 1: Measure first
 
-### 1. Check logging covers walking
-Confirm each control cycle logs: commanded velocity and gait phase, servo goal and present positions, head pitch/roll/yaw, optical flow X/Y, all five ToF ranges, and the active behaviour/avoidance decision.
-**Done when:** a walking run produces one log with all of these, readable on the desktop.
+### 1. Per-cycle data log
+Today `log.py` writes text lines to `logs/YYYY-MM-DD-roz.log` on the SD card, opening and appending the file on every call. Quick Trip logs two lines every 20 ms cycle, so walking means about 100 SD appends a second (card wear, and timing jitter in the loop), and there is no structured per-cycle record.
+- Add a separate structured cycle log (one record per cycle, e.g. CSV or JSON lines): time, gait step, commanded forward/side/rotation speed, servo goal positions, head pitch/roll/yaw, flow X/Y, the five raw and averaged ranges, navigator state and avoidance decision.
+- Buffer it in RAM and stream it to the desktop at home; write to the card only in large, infrequent chunks when offline.
+- Move the per-cycle text log lines (heading, distance to zone) to the cycle log.
+**Done when:** a walking run produces one cycle log with all of these on the desktop, and the text log only gets events.
+
+### 1a. Run timeline viewer, first version
+A first cut of task 17, built straight after the cycle log so the log format and the viewer settle together. Full spec under task 17; this version keeps only:
+- A single self-contained HTML page on the desktop that opens a run's cycle log and text log with a file picker (no server).
+- One row per second, time running down the page; click a row to expand it into its individual cycles (about 50).
+- Lanes: navigator and mission state as coloured spans; text log events and avoidance decisions as markers; the five forward ranges (min and max per second, with the obstacle threshold marked); head pitch; heading; commanded forward and rotation speed.
+- Click any cycle for a detail panel listing every logged value at that cycle.
+Left for later (task 17): video sync, lane filtering, jump-to-next-event, a runs list, map events.
+Can be built without the robot, in this order:
+1. Write down the cycle log format first (field names, units, one JSON object per line), as a short spec file in the repo, so task 1's logger and this viewer share it.
+2. Write a small generator that produces realistic sample logs in that format: a Quick Trip-style run of a few minutes with trot pitch rocking (about 0.8 s per gait cycle), forward ranges that dip below the obstacle threshold at the bottom of each rock near a wall, one phantom-obstacle avoidance turn, navigator state changes and some text log events. Commit a sample log as a test fixture.
+3. Build the viewer against the samples. Also load an existing text log from a real past run, if one is available, to check that parsing works on real data.
+4. Once task 1 runs on the robot, check the viewer against a real cycle log and adjust.
+**Done when:** a Quick Trip run opens in the viewer, and the phantom-obstacle turn (head pitch rocking, forward ranges dipping below the threshold, the avoidance turn that follows) is easy to find and read.
 
 ### 2. Define the test runs and record a baseline
-Runs: 3 m straight walk, 90° turn in place, chair course (chair legs in the path), carpet to hard floor, blocked walk (nose against a wall).
+Runs: 3 m straight walk, 90° turn in place, chair course (chair legs in the path), a change between the house's floor types, blocked walk (nose against a wall).
 Metrics: heading drift per metre, distance achieved vs commanded, snags per run, stuck episodes (detected vs missed), false forward-obstacle detections, body pitch/roll swing per gait cycle, runs completed without intervention.
 **Done when:** a script runs the analysis on a log and prints the metrics, and baseline numbers are saved.
 
@@ -44,10 +61,11 @@ Metrics: heading drift per metre, distance achieved vs commanded, snags per run,
 ## Phase 2: Quick fixes
 
 ### 3. Pitch-aware obstacle filtering (Python)
-The trot rocks the head down, the forward ToF sees the carpet, and Roz turns away from a phantom obstacle (visible in the Smalltalk video at about 24.9 s). Head pitch is already in the head control table.
+The trot rocks the head down, the forward ToF sees the floor, and Roz turns away from a phantom obstacle (visible in the Smalltalk video at about 24.9 s). Head pitch is already in the head control table.
 - Reject forward readings that match the floor distance expected for the current head height and pitch.
 - Only act on an obstacle that persists across both halves of the gait cycle.
-**Done when:** false forward detections and heading drift per metre drop clearly against the baseline on carpet.
+- Add hysteresis: `FRONT_SENSOR_CLEAR_OBSTACLE` (300) is defined but unused. Obstacle avoidance exits as soon as the range is back above 250, so a reading hovering near 250 flips between avoiding and walking. Use 300 to clear.
+**Done when:** false forward detections and heading drift per metre drop clearly against the baseline.
 
 ### 4. Head firmware: restrict forward ToF region of interest
 The head uses the full 16×16 SPAD array (27° cone). Set the front sensor (and probably front-left/front-right) to the upper half: 16 wide × 8 tall.
@@ -63,6 +81,27 @@ Only accumulated flow X/Y is published today. Add the PMW3901 surface quality (S
 Run Roz on battery with nothing plugged into the wall input. Watch the power board heartbeat NeoPixel: blue means STAT reads "wall" on battery (confirms the suspected LTC4412 behaviour, see the hardware notes), red means it works as intended.
 **Done when:** result recorded in the hardware notes.
 
+### 6a. Heading wrap-around bugs (Python)
+Headings run 0–360, but several places treat them as plain numbers:
+- `IMUSensor.average_yaw` averages raw yaw values (the code comment already notes it misbehaves across 359/0), and `heading` is what `steer_towards` uses.
+- `steer_towards` computes `robot.heading - desired_heading` without wrapping, so heading 359 vs desired 1 gives 358 and a full-speed turn the wrong way.
+- Quick Trip's turn-around uses `abs(direct_heading - desired_heading)`, also unwrapped.
+Fix: average headings as unit vectors (or unwrap first), and wrap every heading difference into -180..180. Flag as a suspected Smalltalk bug, per CLAUDE.md.
+**Done when:** a unit test covers headings either side of 0/360, and Quick Trip works when started facing near north.
+
+### 6b. Dead-reckoning distance scale (Python)
+`LocationManager` assumes 2 gait cycles per second (`forward_speed * 2`). The current gait is 40 steps at 20 ms, which is 0.8 s per cycle (1.25 cycles per second), and the stride per cycle equals `forward_speed`. If that is right, dead reckoning overestimates distance by about 60%, so Quick Trip's 4.63 m trip is really about 2.9 m (before any slip). Jon may have changed the scale after the DPRG-style competition on purpose, so Quick Trip would fit the space at home; if so, it is a deliberate fudge rather than a bug. Either way, check against a measured walk, make dead reckoning honest, and make the trip length a mission parameter instead (competition length vs house length). Derive the scale from the gait's own parameters, since smooth trot and other gaits change cycle length.
+**Done when:** dead-reckoned distance matches a tape-measured straight walk within about 10%.
+
+### 6c. Odometry calibration
+Beyond fixing the scale, measure what the commands actually produce, per gait and per surface, and keep the results as a calibration table the code reads:
+- **Forward:** real distance per gait cycle at several speeds (tape measure, 3 m walks), on each floor type in the house (there is no carpet any more). Legged odometry loses distance to slip, and differently on each surface.
+- **Turning:** real degrees per second per unit of `rotation_speed`, measured with the IMU while turning in place (the sim guesses 60°/s; the real figure is unknown). Also how much Roz turns when commanded to walk straight (what `FORWARD_ROT_Z` is meant to cancel).
+- **Sideways:** real distance per cycle for `side_speed`, once sidestepping is used.
+- **Re-run when the gait changes:** smooth trot, crawl and tuned parameters each need their own row.
+Later, optical flow (if task 7 says it is usable) can correct odometry live instead of relying only on the table.
+**Done when:** a calibration table exists for the current gait on each floor type, the code uses it, and Four Corners (drive a square, return to the start) finishes within an agreed distance of the start.
+
 ---
 
 ## Phase 3: Detect and recover
@@ -70,7 +109,7 @@ Run Roz on battery with nothing plugged into the wall input. Watch the power boa
 ### 7. Optical flow evaluation
 Using logs with SQUAL:
 - Walking forward vs walking with the nose blocked: does net flow over 2–3 s separate them?
-- 2 m measured walk on carpet, hardwood, tile: counts vs real distance.
+- 2 m measured walk on each floor type in the house: counts vs real distance.
 - Normal vs dim light (PMW3901 needs about 60 lux; parts of the basement are darker).
 - Turn in place: flow vs yaw, to see rotation contamination.
 - Raw flow while walking: size of the stride bob, to pick an averaging window.
@@ -78,7 +117,8 @@ Using logs with SQUAL:
 
 ### 8. Stuck detection and recovery
 Detect "commanding forward, not moving": flow first (if task 7 says yes), backed by unchanging forward range and an IMU rocking pattern with no net heading change.
-Recovery as the escape layer: stop, back up a step or two, run the scanner, choose a new direction or sidestep, hand back control. Widen the detour if the same spot traps Roz again.
+Rear look (experiment first): before backing up, pitch the head up 20–30° and yaw it fully left or right so the side ToF faces backwards over the body. Check on the stand with a box behind Roz at several distances and heights: whether the yaw range reaches far enough, whether the beam clears the body and rear legs, and what it misses (likely low objects close behind, since the beam is tilted up; the lower half of the ROI may bring the view back down). This is the chosen way to see behind Roz (no tail-tip sensor), on today's hardware and the next-gen head. The next-gen CAD shows the head swinging out beside the body when yawed 90°, so the rear-facing sensor looks back along that flank rather than over the body; the raised knees of the rear leg on that side are the likely obstruction. Check the sightline in CAD (a cone of about 13.5° half-angle from the sensor) at a few pitch angles, and look both left and right to cover both rear quadrants. Rear-look pose: like the scanner, this is a standing pose, so body IK can help. Yaw the body toward the looking side with the feet planted, so body yaw adds to head yaw: the head needs less of its own range, and the combined turn may reach past 90° toward directly behind, closing the gap between the left and right looks. Lower the body on the looking side (roll) and move that side's rear foot further out (overriding the gait engine for the pose), which flattens the leg and drops its knee out of the sightline. If that isn't enough, lift that rear foot clear and stand on three legs, shifting the body over the remaining three feet first (in a still pose, the centre of mass must stay inside the triangle of planted feet).
+Recovery as the escape layer: stop, (rear look,) back up a step or two, run the scanner, choose a new direction or sidestep, hand back control. Widen the detour if the same spot traps Roz again.
 **Done when:** the blocked-walk run is detected within a few seconds every time, and the chair course needs no rescues from walking in place.
 
 ### 9. Head stabilisation
@@ -99,8 +139,15 @@ Step height, stride, timing, body height. Higher steps alone may cut snags.
 **Done when:** a parameter set beats the baseline on snags without losing speed or stability.
 
 ### 12. Fix the trot rocking
-In the trot, the centre of mass isn't over the support diagonal, so a third foot drags and the body tips at each phase change. Try in order:
-- four-foot overlap at each phase change
+In the trot, the centre of mass isn't over the support diagonal, so a third foot drags and the body tips at each phase change.
+What the current gait code does (`setup_gait`, `generate_step_positions`): a 40-step cycle (0.8 s at the 20 ms loop), each foot in the air for 18 steps and on the ground for 22, so all four feet are down for only 4 steps per cycle (10%) and Roz is on two feet 90% of the time. The half-ellipse swing also keeps the foot within about 4–8 mm of the floor for the first and last two swing steps (25 mm lift height), less once stance legs sag, so it can scrape on the floor or catch on rug edges and thresholds.
+Code levers:
+- give swing and stance separate step counts. Jon's earlier "smooth amble": stance twice as long as swing (2:1, e.g. swing 14 and stance 28 in a 42-step cycle, pairs offset by 21). That gives four-foot support for about a third of the cycle. Stance must stay constant-velocity so all grounded feet move together. Walking speed is stride / stance time, so for the same speed either lengthen the stride or keep stance time and shorten swing instead
+- a swing profile that lifts most of the way in the first one or two steps and sets down late (lift, carry, lower), instead of the half ellipse
+- body sway through `Orientation.side_offset` / `forward_offset`, which `do_body_ik` already applies, driven by gait phase
+- tail counterweight in `RobotTail.do_ik` (currently fixed at 511). Expect little from it: both tail servos swing side to side and the tail is very light (the end knob is printed ABS), so the movable mass is mostly the tail-end servo, a few percent of the robot. Option: weight the first segment (machined brass or aluminium) for centre-of-mass shifting and keep the second segment light for expression. This is for dynamic walking: the aim is only to nudge the balance so the body tips less during the short two-foot phases, not to hold the centre of mass over the support line. A few millimetres of shift, timed well, may be enough, so modest weights (tens of grams to about 100 g) are the starting range. Timing matters more than size: the tail should be swinging toward the planted diagonal as each two-foot phase begins, and accelerating the tail sideways also pushes the body sideways for a moment, which can be timed against the tip. Swinging it at gait rate also twists the body the other way, so keep the swing smooth (the light second segment can swing opposite to cancel some of the twist). Tune empirically with the experiment set A–F in the walking reliability doc ("Tail balance experiments"): baseline, phase sweep, weight, amplitude, counter-swing, combined with body sway and smooth trot. A small "tail experiment" mission can run a sweep unattended
+Try in order:
+- four-foot overlap at each phase change (the separate swing/stance counts above)
 - body sway toward the support diagonal
 - tail as counterweight over the support diagonal
 - a crawl gait (three feet down at all times) for cluttered areas
@@ -113,21 +160,88 @@ Close the loop on heading with the IMU instead of open-loop turning. Note: head 
 ### 14. Smooth gait and turn transitions
 **Done when:** no visible stutter switching between walking, turning and avoidance.
 
+### 14a. General gait engine and gait library
+Replace the hard-wired diagonal-pair gait with one generator driven by data: per-leg phase offset, duty factor (stance share), cycle length, stride, step height, swing profile, body height. Every gait is then just a parameter set:
+- crawl (one foot at a time, lateral sequence, three feet always down; for clutter and rough ground)
+- smooth trot (diagonal pairs, stance 2:1 swing)
+- trot (diagonal pairs, even split; faster, open floor)
+- turn-in-place and sidestep variants
+Switch gaits only at a phase where all feet are down, blending parameters over a cycle.
+Gait selection, later: by commanded speed, obstacle density (crawl near clutter), floor type (higher steps over rugs and thresholds, longer stance on slippery floors), and measured stability (switch to a steadier gait when IMU rocking or snag rate rises).
+**Done when:** each gait runs from a parameter set, switching between them causes no jump, and the test runs produce a gait-by-surface table of the metrics.
+
+### 14b. Online gait optimisation (after the gait engine and the tail experiments)
+Let Roz tune his own gait while exploring: try small changes to gait, body sway and tail parameters, measure fitness, keep what improves.
+- **First parameter set (Jon's choice): body motion and tail,** with gait timing held fixed (smooth trot). About eight parameters, all driven at the gait frequency: body sideways sway amplitude and phase, fore-aft shift amplitude and phase, body height, tail first-segment amplitude and phase, tail second-segment amplitude and phase. Body IK also takes body roll, pitch and yaw (`Orientation.roll`, `pitch`, `yaw` in `do_body_ik`), so add an amplitude and phase for each: roll and pitch to lean into or against the tip, yaw for a lizard-like body undulation. That makes about fourteen parameters, so add them in stages: sway and tail first, then roll and pitch, then yaw, each stage starting from the previous best. Body sway and tail are tuned together, since they do the same job. The best settings from the tail experiments (A–F) are the starting point, and their tested ranges set the bounds.
+- **Method:** real-robot trials are slow and noisy, so prefer a method that needs few trials, such as a (1+1) evolution strategy, CMA-ES or Bayesian optimisation, over a population-based genetic algorithm.
+- **Fitness:** a weighted mix of body pitch/roll swing, progress vs commanded (flow or calibrated odometry), heading drift, snags, false detections, servo temperature, and energy once current sensing exists.
+- **Fair comparison:** score only clean stretches (straight, steady speed, no avoidance), separately per floor type and speed. Interleave short blocks of the current best and the candidate, so battery sag and other slow drift affect both equally.
+- **Safety:** bounded parameter ranges, small steps, abort a candidate at once if rocking or snag indicators jump, and no experimenting near stairs or during missions that matter (an exploration budget).
+- **Records:** log every trial to the desktop and version the best parameter sets, so any change can be traced and rolled back.
+- **Sensing:** the head publishes IMU angles about every 50 ms. Publish them faster from the head firmware for this, and use the body IMU on the new hardware.
+- **Start in simulation:** run the first search in the physics simulator (task 20), then fine-tune on the robot.
+**Done when:** a self-tuning run on one floor type finds parameters that beat the hand-tuned set on the test runs, and the result holds on a later day.
+
 ---
 
 ## Phase 5: Infrastructure (fit in when convenient)
 
 ### 15. USB2AX Sync Read and Bulk Read
 The USB2AX firmware implements Sync Read (and Bulk Read) for Protocol 1.0 on the adapter. Test it: values match individual reads, cycle time improves, missing-servo behaviour is sensible, an hour-long soak has no errors. Then switch the 16-servo position read to Sync Read.
+Lower priority than it looked: the walking loop doesn't read servo positions at all today (one head-board sensor read and one sync write per cycle, plus a watchdog read of one servo every 2 s), so the bus has plenty of headroom. Sync Read matters once per-servo feedback is wanted.
 Note: only one USB2AX exists and it is no longer made, so keep the bus code behind an interface that a future replacement adapter can implement.
 
 ### 16. Pi shutdown handshake
+Low priority: the current workflow is to shut the Pi down by hand over SSH (`sudo shutdown now`), then switch off the main slide switch.
 The power board firmware cuts power with no handshake today (and its shutdown path has a likely bug: `self.timer` doesn't exist). Add a clean shutdown request from the power board to the Pi and a confirmation back, before power is dropped.
+
+### 16a. Behaviour architecture (decide before tasks 8–10)
+Navigators today are single state machines with avoidance written inline (`RandomWalkNavigator.handle_walking`). Stuck recovery, the scanner, the stumble reflex and head stabilisation all want to run as prioritised layers (subsumption: escape > avoid > go to target > wander) underneath whatever mission is active. Decide the structure first: behaviours that each propose a motion command, an arbiter that picks by priority, and missions that only set goals. Keep the existing missions working on top of it.
+**Done when:** Wander and Quick Trip run on the layered structure with the same behaviour as before, and adding a new layer doesn't touch mission code.
+Process layout to plan for (Pi Zero 2 W, four cores): one process per core, talking through queues or shared memory, so a slow layer can never stall the loop.
+- Control loop: gait, IK, bus I/O at 50 Hz, pinned to its own core (CPU affinity) at real-time priority; publishes each cycle's record and takes the latest command without ever waiting.
+- Behaviours ("thought"): arbiter, missions, character layer, comms with the ESP32, URC and web app.
+- Perception: OAK results (the OAK does the heavy work on-device), later scan and map updates.
+- Logging: buffering and streaming the cycle log; light, so this core also absorbs Linux, WiFi and SSH.
+Watch for thermal throttling with all four busy (heatsink), and keep the processes within the 512 MB RAM.
+
+---
+
+## Phase 6: Hardware-agnostic work (if the new hardware takes a while)
+
+These don't depend on the next-gen boards and can run alongside the walking work.
+
+### 17. Desktop run timeline viewer
+(A first version is task 1a; this is the full version.) A vertical timeline per run: time runs down the page, with side-by-side lanes.
+- **Event lanes:** text log entries; navigator and mission state as coloured spans; avoidance decisions; detections (obstacles, stuck, snags); later map events (room changes, exit crossings, landmark sightings, questions).
+- **Signal lanes:** narrow vertical traces of continuous values (the five ranges, head pitch and roll, heading, flow, commanded speeds), with thresholds marked.
+- **Interaction:** zoom from whole run to single cycles; filter lanes; click any moment for a detail panel with every logged value at that cycle (later, the scan or camera snapshot); jump between events of one kind.
+- **Video sync:** load a phone video of the run, align it once by a visible event (such as the mission start button press), then scrolling the timeline scrubs the video.
+- Runs list to pick a run; data from the cycle log plus the text log.
+**One row per second** by default: each row summarises its second (min and max of each signal, any events in it flagged). Expanding a second shows its individual cycles (about 50). The cycle log still records every cycle, since short events like a phantom obstacle last only a fraction of a second; only the display is per second.
+This directly speeds up the walking analysis, and later becomes the log view of the Roz app.
+
+### 18. Shared JSON message schema
+Write down the status and command messages once, as one definition file: what the URC already sends and receives (`MISSION-STARTED`, `MISSION-STATUS`, `MISSION-ENDED`, telemetry with `heading`, `pos`, `nav`, `obstacle`, `rv`) plus what the web app needs (stop, torque off, servo table, questions). The URC, the Pi and the web app all follow it. Keep telemetry under the 250-byte ESP-NOW limit.
+
+### 19. Command layer and minimal Roz web app
+On the Pi: one command and status layer that the URC bridge and a WebSocket both use. First web screens: status, an always-visible stop / torque-off, start and stop missions, recent log events. Home network only, with a simple token.
+
+### 20a. 2D world simulator (before the physics one)
+`sim.py` today is a fake bus: servos echo their goal positions, ranges stay at 1200 mm unless set by hand, yaw integrates the commanded rotation at a guessed 60°/s per unit, pitch, roll and flow are always zero, and power always reads battery. That's enough to run mission logic without hardware, not to test behaviour.
+A cheap next step: a top-down 2D world (walls, doorways, chair legs as small circles) where Roz's pose follows the commanded motion at the real speed scale, and each ToF reading comes from casting its cone against the world. Add head pitch that rocks with the gait phase, so the front cone can hit the floor and reproduce phantom obstacles. Show it as a top-down view in the browser.
+This tests avoidance, hysteresis, stuck detection and recovery, heading wrap, the scanner and later the room graph, without the robot.
+
+### 20. Physics simulator
+`sim.py` is a fake bus only. A physics model of Roz (MuJoCo or PyBullet, run on the desktop) with the real leg geometry and approximate masses from the CAD would let gaits (smooth trot, crawl, body sway, tail counterweight) be tried without the robot, and is the base for learned gaits later. Validate it against the test runs before trusting it.
+
+### 21. Next-gen control table layouts
+Specify the register maps for the RP2040 head, the new power board, the foot boards and the tail-tip board now, so firmware and Python agree when the boards arrive. Head: contiguous sensor block with a sequence counter. Power board (ESP32-S3): power state, LTC4412 STAT, battery voltage and current from the INA226, servo rail sense, main and servo switch states, servo enable. Feet: force, contact, latched touchdown and liftoff events, sequence counter. Tail tip: touch, sequence counter. Details in the next-gen hardware notes.
 
 ---
 
 ## After walking is reliable
 
-- Mapping foundations: room/exit graph files, exit detection from scans, start-up recognition (see the mapping design doc)
-- Roz app (web) and the shared JSON message schema with the URC
+- Mapping foundations on the next-gen hardware: room/exit graph files, AprilTag exits on the OAK, exit detection from scans and the side-ToF doorway squeeze, start-up recognition (see the mapping design doc)
+- Map editor and the rest of the Roz app
 - Next-gen hardware bring-up (RP2040 head, logic wall, new power board)

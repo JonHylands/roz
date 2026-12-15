@@ -1,0 +1,103 @@
+# Roz cycle log format (version 1)
+
+The cycle log records every 20 ms control cycle of a mission run, for analysis and for the
+timeline viewer (`viewer/`, worklist tasks 1, 1a and 17). The text log (`log.py`) keeps the events.
+This file is the contract between the Pi-side logger (task 1, in `python/roz/`) and the viewer.
+Change both together, and bump `version` when a field changes meaning.
+
+Status: **draft**. Fields marked *(later)* are not produced by the current code. Producers may leave
+them out, and readers must treat any missing field as unknown, not zero.
+
+## File
+
+- JSON Lines: UTF-8, one JSON object per line, `\n` line endings.
+- One file per mission run: `logs/runs/YYYY-MM-DD_HH-MM-SS_<mission-slug>.jsonl`, where the time
+  is the local wall-clock start of the run. For example: `2026-12-15_09-30-12_quick-trip.jsonl`.
+- Every record has `k`, the record kind: `run` (the first line), `c` (a cycle) or `ev` (an event).
+- Every record except `run` has `ms`: milliseconds on the same monotonic clock as the text log's
+  third field (`log.millis()`). This lines the two logs up exactly.
+- Numbers are plain JSON numbers. Integers stay integers. Floats are rounded as noted, to keep the
+  size down (about 50 records a second).
+
+## `run`: the header (first line)
+
+```json
+{"k": "run", "version": 1, "start": "2026-12-15T09:30:12", "ms": 838738,
+ "mission": "Quick Trip", "navigator": "Quick Trip Navigator",
+ "cycle_ms": 20, "gait": {"name": "Amble", "step_count": 40, "lift_height": 25},
+ "thresholds": {"front_obstacle": 250, "front_clear": 300, "side_obstacle": 250},
+ "max_forward_speed": 120,
+ "servos": ["LF Coxa", "RF Coxa", "LF Femur", "RF Femur", "LF Tibia", "RF Tibia",
+            "LR Coxa", "RR Coxa", "LR Femur", "RR Femur", "LR Tibia", "RR Tibia",
+            "Head Yaw", "Tail Base", "Tail End", "Head Pitch"],
+ "ranges": ["L", "FL", "F", "FR", "R"]}
+```
+
+- `start` is local wall-clock time with no zone; `ms` is the monotonic clock at the same moment.
+  Together they give the wall time of any `ms` (for text log lines, and later video sync).
+- `servos` gives the names for `goal` (and later `pos`), in order, servo ids 1 to 16.
+- `ranges` gives the order of the range arrays: left to right, as the sensors face.
+
+## `c`: one control cycle
+
+```json
+{"k": "c", "ms": 840122, "n": 69, "step": 29,
+ "fwd": 48.0, "side": 0.0, "rot": 0.15,
+ "nav": "Walk To End Zone", "dec": "side-right",
+ "rng": [612, 480, 233, 301, 1210], "rng_avg": [598, 470, 251, 305, 1198],
+ "pitch": -4, "roll": 1, "yaw": 87, "heading": 87,
+ "flow": [1532, -88], "pos": [812.4, 15.2],
+ "goal": [598, 424, 456, 565, 429, 592, 424, 598, 456, 565, 429, 592, 511, 511, 511, 511],
+ "loop_ms": 6.3, "head_ok": true}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `n` | int | Cycle number in this run, from 0. Gaps mean cycles were skipped (paused). |
+| `step` | int | Gait step, 0 to `step_count - 1`. RF and LR swing first (steps 0 to 19), LF and RR at +20. |
+| `fwd`, `side` | float, 1 dp | Commanded forward and side speed: stride per gait cycle, in mm. |
+| `rot` | float, 2 dp | Commanded rotation speed. Positive values decrease yaw (a compass turn to the left). |
+| `nav` | string | Current navigator state name, for example `Walking` or `Obstacle Avoidance`. |
+| `dec` | string or null | Avoidance decision in force this cycle: `front`, `side-left` (obstacle on the left, turning right), `side-right`, or null. |
+| `rng` | int[5] | Raw ToF ranges in mm, in `ranges` order, as read this cycle. |
+| `rng_avg` | int[5] | The 5-sample averages the navigators actually use. |
+| `pitch`, `roll` | int | Head IMU angles in whole degrees, as the head board publishes them. Pitch goes negative as the nose drops *(sign to be confirmed on the robot)*. |
+| `yaw` | int | Head IMU yaw, 0 to 359 degrees (magnetic, with declination applied). |
+| `heading` | int | The heading most navigators use: the average of the last 10 yaw readings (it misbehaves across 359/0, worklist task 6a). Dead reckoning uses the raw `yaw`. |
+| `flow` | int[2] | PMW3901 optical flow X, Y: counts accumulated since the head board booted. They are 16-bit, so they wrap at ±32768. |
+| `pos` | float[2], 1 dp | Dead-reckoned position in mm from the run start (see worklist task 6b on its scale). |
+| `goal` | int[16] | Servo goal positions written this cycle, in `servos` order (0 to 1023). |
+| `loop_ms` | float, 1 dp | Time spent on this cycle's work, in ms (the budget is `cycle_ms`). |
+| `head_ok` | bool | False if this cycle's head sensor read failed (ranges and IMU are then stale). |
+| `squal` | int | *(later, task 5)* PMW3901 surface quality. |
+| `pos_meas` | int[16] | *(later)* Servo present positions, if they are read. |
+| `volts` | float | *(later)* Bus voltage, whenever the watchdog reads it. |
+
+## `ev`: an event
+
+```json
+{"k": "ev", "ms": 840125, "src": "Navigator", "msg": "Avoiding right side obstacle"}
+```
+
+The same text the text log gets, with the same `src` (the text log's owner field). Anything that
+changes the run's state goes here as well as in the text log: state transitions, avoidance
+starts and ends, mission start and end, errors. That way a cycle log alone is enough for the
+viewer, and per-cycle chatter (such as heading and distance-to-zone lines) moves out of the text
+log into `c` records.
+
+## The text log (existing, for reference)
+
+`logs/YYYY-MM-DD-roz.log`, one line per entry, `\n` line endings:
+
+```
+2026-12-14|07:09:45|838739|Robot|ROZ - Starting run.
+date      |time    |millis|owner|message
+```
+
+- Split on the first four `|` only: the message may itself contain `|`.
+- `millis` is the monotonic clock (`log.millis()` in Python). The Smalltalk logs used Squeak's
+  millisecond clock: a much bigger number, but still monotonic within a run.
+- Multi-line messages (stack traces in the Smalltalk logs) put the continuation lines on lines
+  of their own, without the `date|time|...` prefix. Attach those to the previous entry.
+- One file holds a whole day, possibly several runs. A run starts at `ROZ - Starting run.` (Python)
+  or `ROZ - Starting run for demo.` (Smalltalk), and missions at `Starting mission: <name>`.

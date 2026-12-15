@@ -1,0 +1,77 @@
+# Roz run timeline viewer
+
+Worklist task 1a (first version), growing into task 17. Read `ROZ_WORKLIST.md` (tasks 1, 1a and 17)
+and `docs/cycle-log-format.md` before starting. This file is the brief for the session that builds it.
+
+## What it is for
+
+Finding out *why* Roz did something on a run: for example, the phantom-obstacle turns, where the trot
+rocks the head down, the forward ToF sees the floor, the averaged front range drops under 250 mm,
+and the navigator turns away from nothing. The viewer should make a moment like that easy to find
+and to read.
+
+## Constraints
+
+- **One self-contained HTML file** (`viewer/timeline.html`): inline JS and CSS, no build step, no
+  server, no CDN. Jon opens it from the Dropbox folder on either desktop with `file://`.
+- **Files come in through a file picker** (and drag and drop is nice to have): a cycle log
+  (`.jsonl`) and/or a text log (`.log`). Either one alone must work. The real cycle logs don't
+  exist yet (task 1 is still to do), so text-log-only runs are the real data for now.
+- Must cope with a whole day's text log (up to about 15,000 lines) and a cycle log of a 10-minute run
+  (30,000 records, 10 to 15 MB) without stalling the browser.
+
+## Layout (from task 1a)
+
+- Time runs down the page. **One row per second**; click a row to expand it into its cycles (about 50).
+- Lanes, side by side:
+  - Navigator and mission state as coloured spans.
+  - Text log events and avoidance decisions as markers.
+  - The five ranges (min and max per second), with the obstacle thresholds marked (250 to trigger,
+    300 to clear, from the `run` header).
+  - Head pitch.
+  - Heading.
+  - Commanded forward and rotation speed.
+- Click any cycle for a detail panel listing every logged value at that cycle.
+- Later (task 17, not now): video sync, lane filtering, jump to the next event, a runs list, map events.
+
+## Build order (from task 1a)
+
+1. The format spec: done, `docs/cycle-log-format.md` (a draft; refine it if the viewer shows it
+   needs changing, and record why there).
+2. A sample log generator, `viewer/make_sample_log.py` (Python 3, standard library only). It writes a
+   realistic cycle log plus a matching text log. Task 1a says Quick Trip-style, but in the code only
+   Random Walk avoids obstacles, so a Random Walk run (with Quick Trip's zone-walking as a second
+   sample, if useful) fits the phantom-obstacle case better. Include:
+   - a few minutes long, with trot pitch rocking (0.8 s per gait cycle);
+   - forward ranges that dip under the threshold at the bottom of each rock near a wall;
+   - one phantom-obstacle avoidance turn;
+   - navigator state changes and some text log events.
+   Commit one small sample as a test fixture, under `viewer/samples/`.
+3. The viewer, built against the samples. Then check it on the real text logs (below).
+4. Once task 1's logger runs on the robot, check the viewer against a real cycle log.
+
+## Real data to test with
+
+All in `logs/`, which is local only (not in git, but Dropbox syncs it to both desktops):
+
+- `logs/smalltalk-pi/`: the Smalltalk runs, Apr 2024 to Nov 2025, copied from the Pi.
+  - `2024-05-31-roz.log` (14,440 lines: 4 Quick Trip runs, 1 Random Walk), `2024-05-24-roz.log`
+    (5 Quick Trip, 2 Random Walk) and `2024-06-01-roz.log` (3 Quick Trip, 2 Random Walk) are the best.
+    Logs before 2024-05-22 have no `Starting mission:` lines (only `ROZ - Starting run for demo.`).
+  - Only the Random Walk navigator avoids obstacles (Quick Trip just steers to its zones). The
+    2024-05-31 Random Walk run (from line 114) has a burst of front-obstacle avoidance, many
+    within a second of each other: look for
+    `FSM|navigation - Transitioning from Walking to Obstacle Avoidance`.
+  - They hold many `Walk To End Zone|heading: N delta heading: N` and `distance to zone: N` lines
+    (one pair per cycle), state transitions (owner `FSM`), `Avoiding front obstacle`, `WARNING: got no data from head sensor read`, bus
+    errors, and multi-line Smalltalk stack traces (between `vvvvvvvv` marker lines, with no
+    `date|time|...` prefix).
+- `logs/python-pi/2026-12-14-roz.log`: the first runs of the Python port (Simple and Straight missions).
+- The text log's format and its quirks are at the end of `docs/cycle-log-format.md`.
+
+## Ground rules
+
+- `CLAUDE.md` at the root applies (only allow-listed folders are in git; `viewer/` and `docs/` are).
+- Don't change `python/` for this task, except to coordinate the format with whoever does task 1. If
+  the viewer needs a field the spec doesn't have, add it to the spec and say so in the commit message.
+- Jon works alone: commit to master, and push when he says so.
