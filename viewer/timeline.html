@@ -2097,22 +2097,28 @@ function liveStatus() {
   const el = document.getElementById('liveStatus');
   if (!live.es) { el.textContent = ''; return; }
   const open = live.es.readyState === 1;
-  let t = open ? '● live' : '○ connecting to ' + live.url;
+  if (open) live.everOpen = true;
+  const slow = !open && performance.now() - live.startedAt > 3000;
+  let t = open ? '● live' : slow
+    ? '○ no receiver at ' + live.url + ': run python3 -m roz --sim --live, or python3 -m roz.receiver --live (--host localhost for a sim run)'
+    : '○ connecting to ' + live.url;
   if (open) {
-    t += live.link === false ? ' · robot link down' : live.link ? ' · robot connected' : '';
+    t += live.link === false ? ' · robot link down (is the receiver\'s --host right? localhost for a sim)' : live.link ? ' · robot connected' : ' · waiting for the robot';
     if (live.cur && !live.cur.end) t += ' · ' + live.cur.cycles.length + ' cycles · ' + live.rate + '/s';
     else if (live.cur && live.cur.end) t += ' · run ended, waiting for the next';
     else t += ' · waiting for a run';
     if (live.lastOutside) t += ' · ' + live.lastOutside;
   }
   el.textContent = t;
-  el.style.color = open ? (live.link === false ? '#c03636' : '#2e7d4f') : '#9aa0a6';
+  el.style.color = open ? (live.link === false ? '#c03636' : live.link ? '#2e7d4f' : '#b7791f') : slow ? '#c03636' : '#9aa0a6';
+  el.style.whiteSpace = 'normal';
 }
 
 function startLive(url) {
   stopLive();
   live.url = url.replace(/\/+$/, '');
   localStorage.setItem('roz.liveUrl', live.url);
+  live.startedAt = performance.now();
   live.es = new EventSource(live.url + '/stream');
   live.es.onopen = liveStatus;
   live.es.onerror = liveStatus;            // EventSource reconnects by itself

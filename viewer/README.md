@@ -53,6 +53,11 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 
     cd python && python3 -m roz.receiver --live      # then open http://localhost:8765/
 
+For a simulated run on this machine, either give the receiver `--host localhost` (it connects to
+the robot, `roz-pi-zero.local`, by default), or skip it and let the sim serve the viewer itself:
+
+    cd python && python3 -m roz --sim --live --mission Wander    # then open http://localhost:8765/
+
 The viewer connects straight away and follows the run as it happens. It refreshes twice a second
 and keeps the newest second in view ("follow"); scrolling up stops following, and scrolling back to
 the bottom starts it again. Joining mid-run loads the run so far. The status line says whether the

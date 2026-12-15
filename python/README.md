@@ -14,6 +14,7 @@ is no longer needed, and `simple_pid` went with the old dead-reckoning navigator
     python3 -m roz --mission Wander        # no URC: stand and run one mission now
     python3 -m roz --sim --mission "Quick Trip" --echo   # no hardware: Roz in a simulated room
     python3 -m roz --sim --world chairs --mission Wander  # worlds: room, chairs, corridor, a JSON file
+    python3 -m roz --sim --live --mission Wander          # and watch it: http://localhost:8765/
     python3 -m roz --sim --world none ...                # the plain fake bus (ranges fixed at 1200 mm)
     python3 -m roz --mission Straight --seconds 1         # bench test: stand, walk 1 s, lie down
     python3 -m roz.tools scan | voltage | pose | sensors | led ID

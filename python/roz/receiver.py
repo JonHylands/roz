@@ -180,7 +180,8 @@ def serve_live(hub, host, port, viewer_path=VIEWER_PATH):
 
 
 class RunWriter:
-    """Writes the stream's runs to files, one per run (and passes every record to a LiveHub, if given)."""
+    """Writes the stream's runs to files, one per run (and passes every record to a LiveHub, if given).
+    With runs_dir None it saves nothing (`python3 -m roz --live`, where the logger already saves them)."""
 
     def __init__(self, runs_dir, quiet=False, hub=None):
         self.runs_dir = runs_dir
@@ -205,6 +206,8 @@ class RunWriter:
             self.hub.publish(data, record)
         if kind == 'run':
             self.close()
+            if self.runs_dir is None:
+                return
             os.makedirs(self.runs_dir, exist_ok=True)
             self.path = os.path.join(self.runs_dir, run_filename(record['start'], record['mission']))
             rejoining = os.path.exists(self.path)
@@ -236,15 +239,18 @@ class RunWriter:
             self.file = None
 
 
-def receive(host, port, writer, retry_s=2.0, once=False):
-    """Connect, save runs, and reconnect after any drop. Returns when once is set and the link ends."""
+def receive(host, port, writer, retry_s=2.0, once=False, warn=True):
+    """Connect, save runs, and reconnect after any drop. Returns when once is set and the link ends.
+    warn: say (once) when the robot can't be reached."""
     connected_before = False
+    warned = not warn
     while True:
         try:
             with socket.create_connection((host, port), timeout=5) as sock:
                 sock.settimeout(None)
                 writer.say('connected to {}:{}'.format(host, port))
                 connected_before = True
+                warned = False
                 if writer.hub is not None:
                     writer.hub.link(True)
                 buffer = b''
@@ -262,6 +268,13 @@ def receive(host, port, writer, retry_s=2.0, once=False):
             if connected_before:
                 writer.say('connection lost: {}'.format(e))
                 connected_before = False
+            elif not warned:
+                # Said once, so a receiver started before the robot doesn't look dead.
+                print(time.strftime('%H:%M:%S'), "can't reach {}:{} ({}); retrying every {:g} s{}".format(
+                    host, port, e, retry_s,
+                    '' if host in ('localhost', '127.0.0.1') else ' (for a --sim run on this machine, use --host localhost)'),
+                    flush=True)
+                warned = True
         if writer.hub is not None and writer.hub.connected:
             writer.hub.link(False)
         writer.close()

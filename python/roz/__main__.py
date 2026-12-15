@@ -34,6 +34,9 @@ def main():
     parser.add_argument('--log-port', type=int, default=int(os.getenv('ROZ_LOG_PORT', cyclelog.DEFAULT_PORT)),
                         help='TCP port for the live cycle log stream (default %(default)s)')
     parser.add_argument('--no-cycle-log', action='store_true', help='do not run the cycle log process')
+    parser.add_argument('--live', action='store_true',
+                        help='also serve the live timeline viewer (http://localhost:8765/), as roz.receiver --live does')
+    parser.add_argument('--live-port', type=int, default=8765, help='its port (default %(default)s)')
     parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
     args = parser.parse_args()
 
@@ -50,12 +53,27 @@ def main():
     if not args.no_cycle_log:
         # Start the logger before pinning, so its process doesn't inherit the control core.
         robot.cycle_log = cyclelog.CycleLog(log_dir=args.log_dir, port=args.log_port).start()
+    if args.live:
+        if args.no_cycle_log:
+            parser.error('--live needs the cycle log')
+        start_live_viewer(args.log_port, args.live_port)
     cyclelog.pin_to_core(cyclelog.CORE_CONTROL)
     try:
         run(robot, args)
     finally:
         if robot.cycle_log is not None:
             robot.cycle_log.stop()
+
+
+def start_live_viewer(log_port, live_port):
+    """Serve the live viewer from this process, fed from the cycle log's stream on this machine."""
+    import threading
+    from . import receiver
+    hub = receiver.LiveHub()
+    receiver.serve_live(hub, '127.0.0.1', live_port)
+    writer = receiver.RunWriter(None, quiet=True, hub=hub)   # the logger already saves the runs
+    threading.Thread(target=receiver.receive, args=('localhost', log_port, writer, 0.5, False, False), daemon=True).start()
+    print('live viewer: http://localhost:{}/'.format(live_port), flush=True)
 
 
 def run(robot, args):
