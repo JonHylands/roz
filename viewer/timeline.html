@@ -518,86 +518,293 @@ function ensureAnalysis(r) {
     e.kind = 'suspect';
     return e;
   }));
-  r.figures = null;
+  r.metrics = null;
   return r.analysis;
 }
 
 function pctl(sorted, p) { return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null; }
 
-// The run's figures: [{label, value, link}] where link is {cyc} or {ev}.
-function runFigures(r) {
-  if (r.figures) return r.figures;
-  const a = ensureAnalysis(r), c = r.cycles, h = r.header, F = [];
-  const add = (label, value, link) => F.push({ label, value: value == null ? '—' : String(value), link: link || null });
-  const evIdx = pred => r.events.map((e, i) => pred(e) ? i : -1).filter(i => i >= 0);
-  const firstEv = list => list.length ? { ev: list[0] } : null;
-  if (h) {
-    add('mission', (h.mission || '') + (h.navigator ? ' (' + h.navigator + ')' : ''));
-    add('start', h.start ? h.start.replace('T', ' ') : null);
-    const endMs = r.end ? r.end.ms : (c.length ? c[c.length - 1].ms : h.ms);
-    add('length', ((endMs - h.ms) / 1000).toFixed(1) + ' s');
-  } else {
-    add('missions', [...new Set(r.missionSpans.map(s => s.name))].join(', ') || 'none');
-    const w = r.wall(r.t0);
-    add('start', w != null ? fmtDate(w) + ' ' + fmtWall(w) : null);
-    add('length', ((r.t1 - r.t0) / 1000).toFixed(1) + ' s');
+// The run's metrics: the same keys and rules as python/roz/analyse.py's `analyse` (change both
+// together), plus links into the timeline (m.links: {cyc} or {ev} per row).
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+function median(a) { const s = a.slice().sort((x, y) => x - y), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; }
+function unwrapDeg(vals) {
+  const out = [];
+  let prev = null;
+  for (let v of vals) {
+    if (prev != null) { while (v - prev > 180) v -= 360; while (v - prev < -180) v += 360; }
+    out.push(v);
+    prev = v;
   }
+  return out;
+}
+const ERROR_RE = /^ERROR|WARNING|BusError|Error:|vvvvvvvv|Exception|failed|Traceback/i;
+
+function runMetrics(r) {
+  if (r.metrics && r.metricsAt === noseDownPitch) return r.metrics;
+  const a = ensureAnalysis(r), c = r.cycles, h = r.header || {}, notes = r.notes || {};
   const real = r.kind === 'cycle';
-  if (real) {
-    add('cycles', c.length);
-    let skipped = 0;
-    for (let i = 1; i < c.length; i++) if (c[i].n != null && c[i - 1].n != null && c[i].n - c[i - 1].n > 1) skipped += c[i].n - c[i - 1].n - 1;
-    add('cycles skipped (n gaps)', skipped);
-    add('records dropped', r.end ? r.end.dropped : r.src && r.src === live.cur && live.es ? 'running' : 'no end record');
-    const dts = [];
-    for (let i = 1; i < c.length; i++) dts.push(c[i].ms - c[i - 1].ms);
-    let maxDt = 0, maxDtI = -1;
-    dts.forEach((d, i) => { if (d > maxDt) { maxDt = d; maxDtI = i + 1; } });
-    add('cycle interval mean / max', dts.length ? (dts.reduce((x, y) => x + y, 0) / dts.length).toFixed(1) + ' / ' + maxDt + ' ms' : null, maxDtI >= 0 ? { cyc: maxDtI } : null);
-    const loops = c.map(x => x.loop_ms).filter(v => v != null).sort((x, y) => x - y);
-    const budget = h && h.cycle_ms || 20;
-    const over = c.findIndex(x => x.loop_ms > budget);
-    if (loops.length) add('loop ms p95 / max', pctl(loops, 0.95) + ' / ' + loops[loops.length - 1]);
-    if (loops.length) add('loops over ' + budget + ' ms', c.filter(x => x.loop_ms > budget).length, over >= 0 ? { cyc: over } : null);
-    const fails = c.findIndex(x => x.head_ok === false);
-    add('head read failures', c.filter(x => x.head_ok === false).length, fails >= 0 ? { cyc: fails } : null);
+  const stepCount = h.gait && h.gait.step_count || 40, budget = h.cycle_ms || 20;
+  const m = { real, links: {}, test: notes.test || null, floor: notes.floor || null,
+              mission: h.mission || [...new Set(r.missionSpans.map(s => s.name))].join(', ') || null, start: h.start || null };
+  if (!m.start) { const w = r.wall(r.t0); m.start = w != null ? fmtDate(w) + 'T' + fmtWall(w) : null; }
+  const endMs = r.end ? r.end.ms : (c.length ? c[c.length - 1].ms : h.ms);
+  m.seconds = h.ms != null && endMs != null ? (endMs - h.ms) / 1000 : (r.t1 - r.t0) / 1000;
+
+  // the run's health
+  m.cycles = real ? c.length : null;
+  m.skipped = 0;
+  for (let i = 1; i < c.length; i++) if (c[i].n != null && c[i - 1].n != null) m.skipped += Math.max(0, c[i].n - c[i - 1].n - 1);
+  m.dropped = r.end ? r.end.dropped : null;
+  m.ended_cleanly = !!r.end;
+  m.running = !!(r.src && r.src === live.cur && live.es && !r.end);
+  let maxDt = null, maxDtI = -1, sumDt = 0;
+  for (let i = 1; i < c.length; i++) {
+    const d = c[i].ms - c[i - 1].ms;
+    sumDt += d;
+    if (maxDt == null || d > maxDt) { maxDt = d; maxDtI = i; }
   }
-  const errs = evIdx(e => e.kind === 'error');
-  add('error and warning events', errs.length, firstEv(errs));
-  const fronts = evIdx(e => e.msg === 'Avoiding front obstacle');
-  add('front avoidances', a.ready ? a.triggers.length : fronts.length, a.ready && a.triggers.length ? { cyc: a.triggers[0].cycle } : firstEv(fronts));
+  m.cycle_ms_mean = real && c.length > 1 ? sumDt / (c.length - 1) : null;
+  m.cycle_ms_max = real ? maxDt : null;
+  if (real && maxDtI > 0) m.links.cycle_ms = { cyc: maxDtI };
+  const loops = c.map(x => x.loop_ms).filter(v => v != null);
+  m.loop_ms_p95 = loops.length ? pctl(loops.slice().sort((x, y) => x - y), 0.95) : null;
+  m.loop_ms_max = loops.length ? Math.max(...loops) : null;
+  m.loops_over_budget = real ? loops.filter(v => v > budget).length : null;
+  const over = c.findIndex(x => x.loop_ms > budget);
+  if (over >= 0) m.links.loops = { cyc: over };
+  m.head_read_failures = real ? c.filter(x => x.head_ok === false).length : null;
+  const hf = c.findIndex(x => x.head_ok === false);
+  if (hf >= 0) m.links.head = { cyc: hf };
+  const evIdx = pred => r.events.map((e, i) => (e.origin !== 'viewer analysis' && pred(e)) ? i : -1).filter(i => i >= 0);
+  const errs = evIdx(e => ERROR_RE.test(e.msg) || e.src === 'Watchdog');
+  m.error_events = errs.length;
+  if (errs.length) m.links.errors = { ev: errs[0] };
+  const wd = evIdx(e => /^Shutting down due to/.test(e.msg));
+  m.watchdog_shutdown = wd.length > 0;
+  if (wd.length) m.links.errors = { ev: wd[0] };
+
+  // obstacles
   if (a.ready) {
-    const likely = a.suspects.filter(s => s.level === 'likely phantom'), sudden = a.suspects.filter(s => s.level === 'sudden drop');
-    add('  likely phantoms (sudden drop, nose down)', likely.length, likely.length ? { cyc: likely[0].cycle } : null);
-    add('  other sudden drops (nose not down)', sudden.length, sudden.length ? { cyc: sudden[0].cycle } : null);
+    m.front_triggers = a.triggers.length;
+    m.likely_phantoms = a.suspects.filter(s => s.level === 'likely phantom').length;
+    m.sudden_drops = a.suspects.filter(s => s.level === 'sudden drop').length;
+    m.floor_readings = a.floorDips.length;
+    if (a.triggers.length) m.links.front = { cyc: a.triggers[0].cycle };
+    const lp = a.suspects.find(s => s.level === 'likely phantom');
+    if (lp) m.links.phantom = { cyc: lp.cycle };
+    const sd = a.suspects.find(s => s.level === 'sudden drop');
+    if (sd) m.links.sudden = { cyc: sd.cycle };
+    if (a.floorDips.length) m.links.floor = { cyc: a.floorDips[0] };
+  } else {
+    const fr = evIdx(e => e.msg === 'Avoiding front obstacle');
+    m.front_triggers = fr.length;
+    m.likely_phantoms = m.sudden_drops = m.floor_readings = null;
+    if (fr.length) m.links.front = { ev: fr[0] };
   }
   const lefts = evIdx(e => e.msg === 'Avoiding left side obstacle'), rights = evIdx(e => e.msg === 'Avoiding right side obstacle');
-  add('side avoidances left / right', lefts.length + ' / ' + rights.length, firstEv(lefts.concat(rights).sort((x, y) => x - y)));
-  const oa = r.navSpans.filter(s => s.name === 'Obstacle Avoidance').reduce((t, s) => t + (s.ms1 - s.ms0), 0);
-  if (r.navSpans.length) add('time in Obstacle Avoidance', (oa / 1000).toFixed(1) + ' s');
-  if (a.ready) add('floor readings (raw F under trigger, nose down, no turn)', a.floorDips.length, a.floorDips.length ? { cyc: a.floorDips[0] } : null);
-  if (real && c.some(x => x.pitch != null)) {
-    const ps = c.map(x => x.pitch).filter(v => v != null);
-    add('pitch min / max', Math.min(...ps) + ' / ' + Math.max(...ps) + ' °');
+  m.side_left = lefts.length;
+  m.side_right = rights.length;
+  const sides = lefts.concat(rights).sort((x, y) => x - y);
+  if (sides.length) m.links.side = { ev: sides[0] };
+  if (real) {
+    let av = 0;
+    for (let i = 0; i + 1 < c.length; i++) if (c[i].nav === 'Obstacle Avoidance') av += c[i + 1].ms - c[i].ms;
+    m.seconds_avoiding = av / 1000;
+  } else {
+    m.seconds_avoiding = r.navSpans.filter(s => s.name === 'Obstacle Avoidance').reduce((t, s) => t + s.ms1 - s.ms0, 0) / 1000;
   }
-  if (real && c.some(x => x.pos)) {
-    let path = 0;
-    for (let i = 1; i < c.length; i++) if (c[i].pos && c[i - 1].pos) path += Math.hypot(c[i].pos[0] - c[i - 1].pos[0], c[i].pos[1] - c[i - 1].pos[1]);
-    const last = c[c.length - 1].pos, first = c[0].pos;
-    add('dead-reckoned path / net (task 6b)', Math.round(path) + ' / ' + Math.round(Math.hypot(last[0] - first[0], last[1] - first[1])) + ' mm');
+
+  // motion: each cycle is one gait step, 1/step_count of a stride (fwd)
+  const stride = x => (x.fwd || 0) / stepCount;
+  m.commanded_mm = real ? c.reduce((t, x) => t + stride(x), 0) : null;
+  let path = 0, anyPos = false;
+  for (let i = 1; i < c.length; i++) {
+    if (c[i].pos && c[i - 1].pos) { anyPos = true; path += Math.hypot(c[i].pos[0] - c[i - 1].pos[0], c[i].pos[1] - c[i - 1].pos[1]); }
   }
-  if (r.volts.length) {
-    const vs = r.volts.map(v => v.v);
-    const lowI = r.volts.findIndex(v => v.v === Math.min(...vs));
-    add('bus volts first / min / last', vs[0].toFixed(1) + ' / ' + Math.min(...vs).toFixed(1) + ' / ' + vs[vs.length - 1].toFixed(1), firstEv(evIdx(e => e.volts != null && e.ms === r.volts[lowI].ms)));
+  m.dead_reckoned_mm = anyPos ? path : null;
+  m.measured_mm = notes.measured_mm != null ? notes.measured_mm : null;
+  m.achieved_ratio = m.measured_mm && m.commanded_mm ? m.measured_mm / m.commanded_mm : null;
+
+  // straight stretches: at least 100 cycles forward with rot 0, not counting the first 25
+  const stretches = [];
+  let s0 = null;
+  for (let i = 0; i <= c.length; i++) {
+    const ok = real && i < c.length && (c[i].fwd || 0) > 0 && Math.abs(c[i].rot || 0) < 1e-9 &&
+               c[i].yaw != null && c[i].nav !== 'Obstacle Avoidance';
+    if (ok && s0 == null) s0 = i;
+    else if (!ok && s0 != null) {
+      if (i - s0 >= 100) {
+        const a0 = s0 + 25, part = c.slice(a0, i), yaw = unwrapDeg(part.map(x => x.yaw));
+        stretches.push({ cycle: a0, mm: part.reduce((t, x) => t + stride(x), 0),
+                         change: mean(yaw.slice(-10)) - mean(yaw.slice(0, 10)) });
+      }
+      s0 = null;
+    }
   }
-  r.figures = F;
-  return F;
+  m.straight_mm = stretches.reduce((t, x) => t + x.mm, 0);
+  m.drift_deg_per_m = m.straight_mm > 0 ? stretches.reduce((t, x) => t + x.change, 0) / (m.straight_mm / 1000) : null;
+  if (stretches.length) m.links.drift = { cyc: stretches[0].cycle };
+
+  // turns in place: at least 5 cycles with rotation and no forward speed (yaw to 10 cycles after)
+  m.turns = [];
+  s0 = null;
+  for (let i = 0; i <= c.length; i++) {
+    const ok = real && i < c.length && !(c[i].fwd || 0) && Math.abs(c[i].rot || 0) > 1e-9 && c[i].yaw != null;
+    if (ok && s0 == null) s0 = i;
+    else if (!ok && s0 != null) {
+      if (i - s0 >= 5) {
+        const yaw = unwrapDeg(c.slice(Math.max(0, s0 - 10), Math.min(c.length, i + 10)).filter(x => x.yaw != null).map(x => x.yaw));
+        m.turns.push({ cycle: s0, seconds: (c[i - 1].ms - c[s0].ms) / 1000, change: mean(yaw.slice(-10)) - mean(yaw.slice(0, 10)) });
+      }
+      s0 = null;
+    }
+  }
+  if (m.turns.length) m.links.turns = { cyc: m.turns[0].cycle };
+
+  // gait: pitch and roll swing over each complete gait cycle walked at a steady speed
+  const swings = [], prof = new Array(stepCount).fill(0), cnt = new Array(stepCount).fill(0);
+  for (let i = 0; real && i < c.length;) {
+    if (c[i].step !== 0) { i++; continue; }
+    const b = c.slice(i, i + stepCount);
+    const steady = b.length === stepCount && b.every((x, k) => x.step === k && (x.fwd || 0) > 0 && x.pitch != null) &&
+                   Math.max(...b.map(x => x.fwd)) - Math.min(...b.map(x => x.fwd)) < 1e-9;
+    if (!steady) { i++; continue; }
+    const p = b.map(x => x.pitch), rl = b.filter(x => x.roll != null).map(x => x.roll);
+    swings.push({ cycle: i, pitch: Math.max(...p) - Math.min(...p), roll: rl.length ? Math.max(...rl) - Math.min(...rl) : null });
+    b.forEach((x, k) => { prof[k] += x.pitch; cnt[k]++; });
+    i += stepCount;
+  }
+  m.gait_cycles = swings.length;
+  m.pitch_swing_median = swings.length ? median(swings.map(s => s.pitch)) : null;
+  m.pitch_swing_max = swings.length ? Math.max(...swings.map(s => s.pitch)) : null;
+  const rolls = swings.map(s => s.roll).filter(v => v != null);
+  m.roll_swing_median = rolls.length ? median(rolls) : null;
+  m.roll_swing_max = rolls.length ? Math.max(...rolls) : null;
+  if (swings.length) m.links.swing = { cyc: swings.reduce((x, y) => y.pitch > x.pitch ? y : x).cycle };
+  const profile = prof.map((v, k) => cnt[k] ? v / cnt[k] : null);
+  let low = null;
+  profile.forEach((v, k) => { if (v != null && (low == null || (noseDownPitch < 0 ? v < profile[low] : v > profile[low]))) low = k; });
+  m.nose_lowest_step = low;
+
+  // power and the notes
+  const vs = r.volts.map(v => v.v);
+  m.volts_first = vs.length ? vs[0] : null;
+  m.volts_min = vs.length ? Math.min(...vs) : null;
+  m.volts_last = vs.length ? vs[vs.length - 1] : null;
+  if (vs.length) {
+    const lowV = r.volts.find(v => v.v === m.volts_min);
+    const e = evIdx(x => x.volts != null && x.ms === lowV.ms);
+    if (e.length) m.links.volts = { ev: e[0] };
+  }
+  for (const k of ['snags', 'stuck', 'interventions', 'completed', 'comment']) m[k] = notes[k] != null ? notes[k] : null;
+  m.cycle_budget_ms = budget;
+  m.health = runHealth(m);
+  m.verdict = runVerdict(m.health);
+  r.metrics = m;
+  r.metricsAt = noseDownPitch;
+  return m;
+}
+
+// Did the run go well? The same thresholds as python/roz/analyse.py's `health` (change both).
+// Returns {row label: [level, why]} for rows with something to say; level is 'warn' or 'bad'.
+function runHealth(m) {
+  const h = {};
+  const flag = (label, level, why) => { if (!h[label] || (h[label][0] === 'warn' && level === 'bad')) h[label] = [level, why]; };
+  const n = Math.max(1, m.cycles || 0), budget = m.cycle_budget_ms;
+  const cyc = 'cycles (skipped, dropped)';
+  if (m.dropped) flag(cyc, 'bad', m.dropped + ' records dropped');
+  if (m.skipped) flag(cyc, 'warn', m.skipped + ' cycles skipped');
+  if (m.real && !m.ended_cleanly && !m.running) flag(cyc, 'warn', 'no end record');
+  if (m.cycle_ms_max != null && m.cycle_ms_max > 5 * budget) flag('cycle interval mean / max', 'bad', 'a ' + m.cycle_ms_max + ' ms gap');
+  else if (m.cycle_ms_max != null && m.cycle_ms_max > 2 * budget) flag('cycle interval mean / max', 'warn', 'a ' + m.cycle_ms_max + ' ms gap');
+  if (m.loops_over_budget) flag('loops over budget', m.loops_over_budget > 0.01 * n ? 'bad' : 'warn', m.loops_over_budget + ' loops over ' + budget + ' ms');
+  if (m.head_read_failures > 0.05 * n) flag('head read failures', 'bad', (100 * m.head_read_failures / n).toFixed(1) + '% of cycles');
+  else if (m.head_read_failures > 0.005 * n) flag('head read failures', 'warn', (100 * m.head_read_failures / n).toFixed(1) + '% of cycles');
+  if (m.watchdog_shutdown) flag('error events', 'bad', 'watchdog shutdown');
+  else if (m.error_events) flag('error events', 'warn', m.error_events + ' errors or warnings');
+  if (m.likely_phantoms) flag('  likely phantoms', 'bad', m.likely_phantoms + ' phantom obstacle turn' + (m.likely_phantoms > 1 ? 's' : ''));
+  if (m.sudden_drops) flag('  other sudden drops', 'warn', m.sudden_drops + ' sudden front drop' + (m.sudden_drops > 1 ? 's' : '') + ' with the nose up');
+  if (m.volts_min != null && m.volts_min < 9.6) flag('bus volts first / min / last', 'bad', 'down to ' + m.volts_min.toFixed(1) + ' V');
+  else if (m.volts_min != null && m.volts_min < 10.5) flag('bus volts first / min / last', 'warn', 'down to ' + m.volts_min.toFixed(1) + ' V');
+  const d = m.straight_mm >= 1000 ? m.drift_deg_per_m : null;   // judged over 1 m or more
+  const sd = v => (v >= 0 ? '+' : '') + v.toFixed(1) + ' °/m';
+  if (d != null && Math.abs(d) > 15) flag('heading drift', 'bad', sd(d));
+  else if (d != null && Math.abs(d) > 5) flag('heading drift', 'warn', sd(d));
+  const r = m.achieved_ratio;
+  if (r != null && !(r >= 0.8 && r <= 1.25)) flag('  achieved / commanded', 'bad', 'achieved ' + r.toFixed(2) + ' of commanded');
+  else if (r != null && !(r >= 0.9 && r <= 1.1)) flag('  achieved / commanded', 'warn', 'achieved ' + r.toFixed(2) + ' of commanded');
+  for (const [k, label] of [['snags', 'snags (notes)'], ['stuck', 'stuck episodes (notes)'], ['interventions', 'interventions (notes)']]) {
+    if (m[k]) flag(label, 'warn', m[k] + ' ' + label.split(' (')[0]);
+  }
+  if (m.completed === false) flag('completed (notes)', 'bad', 'not completed');
+  return h;
+}
+
+function runVerdict(h) {
+  const vals = Object.values(h);
+  const bad = vals.filter(v => v[0] === 'bad').map(v => v[1]), warn = vals.filter(v => v[0] === 'warn').map(v => v[1]);
+  if (bad.length) return ['bad', bad.concat(warn).join('; ')];
+  if (warn.length) return ['warn', warn.join('; ')];
+  return ['ok', 'went well'];
+}
+
+const MARK = { ok: '✓', warn: '⚠', bad: '✗' };
+const MARK_COLOR = { ok: '#2e7d4f', warn: '#b7791f', bad: '#c03636' };
+
+// The rows: [label, format(m), link key]. Labels match python/roz/analyse.py's ROWS.
+const f1 = (v, unit) => v == null ? '—' : (typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(1) : String(v)) + (unit || '');
+const METRIC_ROWS = [
+  ['test', m => m.test || '—'],
+  ['mission', m => m.mission || '—'],
+  ['start', m => (m.start || '—').replace('T', ' ')],
+  ['floor', m => m.floor || '—'],
+  ['length', m => f1(m.seconds, ' s')],
+  ['cycles (skipped, dropped)', m => m.cycles == null ? '— (text log)' :
+     m.cycles + ' (' + m.skipped + ', ' + (m.ended_cleanly ? m.dropped : m.running ? 'running' : 'no end record') + ')'],
+  ['cycle interval mean / max', m => m.cycle_ms_mean == null ? '—' : f1(m.cycle_ms_mean) + ' / ' + f1(m.cycle_ms_max) + ' ms', 'cycle_ms'],
+  ['loop time p95 / max', m => m.loop_ms_p95 == null ? '—' : f1(m.loop_ms_p95) + ' / ' + f1(m.loop_ms_max) + ' ms'],
+  ['loops over budget', m => f1(m.loops_over_budget), 'loops'],
+  ['head read failures', m => f1(m.head_read_failures), 'head'],
+  ['error events', m => String(m.error_events), 'errors'],
+  ['front triggers', m => String(m.front_triggers), 'front'],
+  ['  likely phantoms', m => f1(m.likely_phantoms), 'phantom'],
+  ['  other sudden drops', m => f1(m.sudden_drops), 'sudden'],
+  ['side avoidances L / R', m => m.side_left + ' / ' + m.side_right, 'side'],
+  ['time avoiding front obstacles', m => f1(m.seconds_avoiding, ' s')],
+  ['floor readings', m => f1(m.floor_readings), 'floor'],
+  ['commanded distance', m => m.commanded_mm == null ? '—' : Math.round(m.commanded_mm) + ' mm'],
+  ['measured distance (notes)', m => f1(m.measured_mm, ' mm')],
+  ['  achieved / commanded', m => m.achieved_ratio == null ? '—' : m.achieved_ratio.toFixed(2)],
+  ['dead-reckoned path (task 6b)', m => m.dead_reckoned_mm == null ? '—' : Math.round(m.dead_reckoned_mm) + ' mm'],
+  ['heading drift', m => m.drift_deg_per_m == null ? '—' :
+     (m.drift_deg_per_m >= 0 ? '+' : '') + m.drift_deg_per_m.toFixed(1) + ' °/m over ' + (m.straight_mm / 1000).toFixed(1) + ' m straight', 'drift'],
+  ['turns in place', m => !m.turns.length ? '0' : m.turns.length + ': ' +
+     m.turns.slice(0, 4).map(t => (t.change >= 0 ? '+' : '') + Math.round(t.change) + '° in ' + t.seconds.toFixed(1) + ' s').join(', ') +
+     (m.turns.length > 4 ? ' …' : ''), 'turns'],
+  ['pitch swing per gait cycle (median / max)', m => f1(m.pitch_swing_median) + ' / ' + f1(m.pitch_swing_max) + ' ° over ' + m.gait_cycles + ' cycles', 'swing'],
+  ['roll swing per gait cycle (median / max)', m => f1(m.roll_swing_median) + ' / ' + f1(m.roll_swing_max) + ' °'],
+  ['nose lowest at gait step', m => f1(m.nose_lowest_step)],
+  ['bus volts first / min / last', m => m.volts_min == null ? '—' :
+     m.volts_first.toFixed(1) + ' / ' + m.volts_min.toFixed(1) + ' / ' + m.volts_last.toFixed(1), 'volts'],
+  ['snags (notes)', m => f1(m.snags)],
+  ['stuck episodes (notes)', m => f1(m.stuck)],
+  ['interventions (notes)', m => f1(m.interventions)],
+  ['completed (notes)', m => m.completed == null ? '—' : m.completed ? 'yes' : 'no'],
+];
+
+// [{label, value, link, level, why}] for the summary panel and the comparison
+function runFigures(r) {
+  const m = runMetrics(r);
+  return METRIC_ROWS.map(([label, fmt, key]) => {
+    const h = m.health[label];
+    return { label, value: fmt(m), link: key ? m.links[key] || null : null, level: h ? h[0] : null, why: h ? h[1] : null };
+  });
 }
 
 // --- loading and merging -----------------------------------------------------
 
-const loaded = { cycleRuns: [], textRuns: [], files: [] };
+const loaded = { cycleRuns: [], textRuns: [], files: [], notes: {} };   // notes: run file name without .jsonl -> its .notes.json
 let runs = [];
 
 function cycleRunObject(cr, used) {
@@ -632,6 +839,7 @@ function cycleRunObject(cr, used) {
                   (h && h.start ? h.start.replace('T', ' ') : cr.file);
     const r = new Run({ title, kind: 'cycle', header: h, cycles: cyc.slice(), events, end: cr.end, wallOffset, files, pseudo: null });
     r.src = cr;
+    r.notes = loaded.notes[String(cr.file).replace(/\.jsonl$/i, '')] || {};
     return r;
 }
 
@@ -655,7 +863,7 @@ function buildRunList() {
   return cyc.concat(list.filter(r => r.kind !== 'cycle'));
 }
 
-function runLabel(r) { return r.title + ' · ' + fmtDur(r.t1 - r.t0) + (r.kind === 'cycle' ? ' · ' + r.cycles.length + ' cycles' : ''); }
+function runLabel(r) { return MARK[runMetrics(r).verdict[0]] + ' ' + r.title + ' · ' + fmtDur(r.t1 - r.t0) + (r.kind === 'cycle' ? ' · ' + r.cycles.length + ' cycles' : ''); }
 function fillRunMenu() {
   const sel = document.getElementById('runSelect');
   sel.innerHTML = '';
@@ -672,6 +880,12 @@ async function loadFiles(fileList) {
   const notes = [];
   for (const f of fileList) {
     const text = await f.text();
+    if (/\.notes\.json$/i.test(f.name)) {   // hand-entered figures for a run (see python/roz/analyse.py)
+      try { loaded.notes[f.name.replace(/\.notes\.json$/i, '')] = JSON.parse(text); notes.push(f.name + ': notes'); }
+      catch (e) { notes.push(f.name + ': not valid JSON'); }
+      loaded.files.push(f.name);
+      continue;
+    }
     const isCycle = /\.jsonl?$/i.test(f.name) || /^\s*\{/.test(text.slice(0, 200));
     if (isCycle) {
       const r = parseCycleLog(text, f.name);
@@ -1357,8 +1571,10 @@ function compareTable() {
   const labels = [];
   for (const F of cols) for (const f of F) if (!labels.includes(f.label)) labels.push(f.label);
   const cell = (F, l) => { const f = F.find(x => x.label === l); return f ? f.value : ''; };
-  const heads = list.map(r => r.header ? (r.header.mission || 'run') + ' ' + (r.header.start || '').slice(11) : r.title.replace(/^text · /, '').slice(0, 40));
-  return { list, labels, cols, heads, cell };
+  const lev = (F, l) => { const f = F.find(x => x.label === l); return f ? f.level : null; };
+  const verdicts = list.map(r => runMetrics(r).verdict);
+  const heads = list.map(r => r.header ? ((r.notes || {}).test || r.header.mission || 'run') + ' ' + (r.header.start || '').slice(11) : r.title.replace(/^text · /, '').slice(0, 40));
+  return { list, labels, cols, heads, cell, lev, verdicts };
 }
 function showCompare() {
   if (!runs.length) return;
@@ -1366,15 +1582,23 @@ function showCompare() {
   let html = '<div class="bar"><b>Runs compared</b> <span style="color:var(--muted)">(' + T.list.length + (T.list[0] && T.list[0].kind === 'cycle' ? ' cycle-log runs' : ' text-log runs with a mission') +
              '; click a column to open it)</span><span style="flex:1"></span><button id="copyMd">Copy as Markdown</button><button id="closeOv">Close</button></div>';
   html += '<table><tr><th></th>' + T.heads.map((h, i) => '<th data-run="' + runs.indexOf(T.list[i]) + '">' + esc(h) + '</th>').join('') + '</tr>';
-  for (const l of T.labels) html += '<tr><td>' + esc(l) + '</td>' + T.cols.map(F => '<td>' + esc(T.cell(F, l)) + '</td>').join('') + '</tr>';
+  html += '<tr><td><b>verdict</b></td>' + T.verdicts.map(([lv, why]) => '<td style="color:' + MARK_COLOR[lv] + ';font-weight:600;max-width:260px">' +
+          MARK[lv] + ' ' + esc(why) + '</td>').join('') + '</tr>';
+  const tint = { warn: 'background:#fdf3df', bad: 'background:#fbe4e4' };
+  for (const l of T.labels) html += '<tr><td>' + esc(l) + '</td>' + T.cols.map(F => {
+    const lv = T.lev(F, l);
+    return '<td style="' + (lv ? tint[lv] : '') + '">' + (lv ? MARK[lv] + ' ' : '') + esc(T.cell(F, l)) + '</td>';
+  }).join('') + '</tr>';
   html += '</table><div style="color:var(--muted);margin-top:8px">Nose down means pitch ' + (noseDownPitch < 0 ? '≤ ' : '≥ ') + noseDownPitch + ' °. A likely phantom is a front trigger after the raw front range fell 400 mm or more within about 0.3 s, with the nose down.</div>';
   const box = document.getElementById('overlayBox');
   box.innerHTML = html;
   document.getElementById('overlay').style.display = 'flex';
   document.getElementById('closeOv').onclick = hideOverlay;
   document.getElementById('copyMd').onclick = () => {
-    const md = ['| | ' + T.heads.join(' | ') + ' |', '|---|' + T.heads.map(() => '---|').join('')]
-      .concat(T.labels.map(l => '| ' + l.trim() + ' | ' + T.cols.map(F => T.cell(F, l).replace(/\|/g, '\\|')).join(' | ') + ' |')).join('\n');
+    const mdCell = (F, l) => ((T.lev(F, l) ? MARK[T.lev(F, l)] + ' ' : '') + T.cell(F, l)).replace(/\|/g, '\\|');
+    const md = ['| | ' + T.heads.join(' | ') + ' |', '|---|' + T.heads.map(() => '---|').join(''),
+                '| verdict | ' + T.verdicts.map(([lv, why]) => MARK[lv] + ' ' + why).join(' | ') + ' |']
+      .concat(T.labels.map(l => '| ' + l.trim() + ' | ' + T.cols.map(F => mdCell(F, l)).join(' | ') + ' |')).join('\n');
     navigator.clipboard.writeText(md).then(() => flash('Copied ' + T.labels.length + ' rows as Markdown'), () => flash('Copy failed: the browser blocked the clipboard'));
   };
   box.querySelectorAll('th[data-run]').forEach(th => th.onclick = () => {
@@ -1446,7 +1670,11 @@ function showSummary() {
   } else if (r.cycles.length) parts.push(r.cycles.length + ' per-cycle text lines');
   parts.push(r.events.length + ' events');
   parts.push(esc(r.files.join(' + ')));
-  document.getElementById('summary').innerHTML = parts.join(' &nbsp;·&nbsp; ');
+  const [level, why] = runMetrics(r).verdict;
+  const badge = '<span title="' + esc(why) + '" style="color:#fff;background:' + MARK_COLOR[level] +
+                ';border-radius:4px;padding:1px 7px;margin-right:4px;font-weight:600">' + MARK[level] + ' ' +
+                esc(level === 'ok' ? 'went well' : why.length > 70 ? why.slice(0, 67) + '…' : why) + '</span>';
+  document.getElementById('summary').innerHTML = badge + parts.join(' &nbsp;·&nbsp; ');
 }
 
 function rangeTable(c) {
@@ -1502,10 +1730,12 @@ function showDetail() {
   const el = document.getElementById('detail');
   if (!run) { el.innerHTML = ''; return; }
   if (!selected) {
-    let fig = '<h3>Run summary</h3><table class="fig">';
+    const [vl, vwhy] = runMetrics(run).verdict;
+    let fig = '<h3>Run summary</h3><div style="margin:2px 0 6px;font-weight:600;color:' + MARK_COLOR[vl] + '">' + MARK[vl] + ' ' + esc(vwhy) + '</div><table class="fig">';
     for (const f of runFigures(run)) {
       const link = f.link ? (f.link.cyc != null ? ' data-cyc="' + f.link.cyc + '"' : ' data-ev="' + f.link.ev + '"') : '';
-      fig += '<tr><td>' + esc(f.label.trim()) + '</td><td' + (link ? ' class="link"' + link + ' title="Go to the first one"' : '') + '>' + esc(f.value) + '</td></tr>';
+      const mark = f.level ? '<span title="' + esc(f.why) + '" style="color:' + MARK_COLOR[f.level] + ';font-weight:700">' + MARK[f.level] + '</span> ' : '';
+      fig += '<tr><td>' + esc(f.label.trim()) + '</td><td' + (link ? ' class="link"' + link + ' title="Go to the first one"' : '') + '>' + mark + esc(f.value) + '</td></tr>';
     }
     fig += '</table>';
     el.innerHTML = '<h2>' + esc(run.title) + '</h2><div class="sub">Click a second to expand it; click a cycle or event for its details. ' +

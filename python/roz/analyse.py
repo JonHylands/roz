@@ -22,6 +22,10 @@ name and `.notes.json` instead of `.jsonl`:
 `measured_mm` (tape-measured distance walked) gives distance achieved vs commanded; the others are
 reported as given. All keys are optional.
 
+Each run gets a verdict: every figure is checked against the thresholds in `health` (✓ fine,
+⚠ a warning, ✗ a problem), and the worst one is the run's. The report and the --markdown table show
+the marks.
+
 The suspected-phantom rule and the floor readings match the timeline viewer (viewer/timeline.html,
 `analyse`) exactly: change both together. Standard library only.
 """
@@ -390,7 +394,88 @@ def analyse(run, nose_down=NOSE_DOWN_PITCH):
     m['volts_first'], m['volts_min'], m['volts_last'] = (v[0], min(v), v[-1]) if v else (None, None, None)
     for key in ('snags', 'stuck', 'interventions', 'completed', 'comment'):
         m[key] = notes.get(key)
+    m['watchdog_shutdown'] = any(str(e.get('msg', '')).startswith('Shutting down due to') for e in run.events)
+    m['cycle_budget_ms'] = run.cycle_ms
+    m['health'] = health(m)
+    m['verdict'] = verdict(m['health'])
     return m
+
+
+# =============================================================================
+#   Health: did the run go well? (the same thresholds as the viewer's `health`)
+# =============================================================================
+
+OK, WARN, BAD = 'ok', 'warn', 'bad'
+MARK = {OK: '✓', WARN: '⚠', BAD: '✗'}
+
+
+def health(m):
+    """{row label: (level, why)} for the rows with something to say. Keep in step with the viewer."""
+    h = {}
+
+    def flag(label, level, why):
+        if label not in h or (h[label][0] == WARN and level == BAD):
+            h[label] = (level, why)
+
+    budget = m['cycle_budget_ms']
+    n = max(1, m['cycles'])
+    cyc = 'cycles (skipped, dropped)'
+    if m['dropped']:
+        flag(cyc, BAD, '{} records dropped'.format(m['dropped']))
+    if m['skipped']:
+        flag(cyc, WARN, '{} cycles skipped'.format(m['skipped']))
+    if not m['ended_cleanly']:
+        flag(cyc, WARN, 'no end record')
+    if m['cycle_ms_max'] is not None and m['cycle_ms_max'] > 5 * budget:
+        flag('cycle interval mean / max', BAD, 'a {} ms gap'.format(m['cycle_ms_max']))
+    elif m['cycle_ms_max'] is not None and m['cycle_ms_max'] > 2 * budget:
+        flag('cycle interval mean / max', WARN, 'a {} ms gap'.format(m['cycle_ms_max']))
+    if m['loops_over_budget']:
+        flag('loops over budget', BAD if m['loops_over_budget'] > 0.01 * n else WARN,
+             '{} loops over {} ms'.format(m['loops_over_budget'], budget))
+    if m['head_read_failures'] > 0.05 * n:
+        flag('head read failures', BAD, '{:.1f}% of cycles'.format(100 * m['head_read_failures'] / n))
+    elif m['head_read_failures'] > 0.005 * n:
+        flag('head read failures', WARN, '{:.1f}% of cycles'.format(100 * m['head_read_failures'] / n))
+    if m['watchdog_shutdown']:
+        flag('error events', BAD, 'watchdog shutdown')
+    elif m['error_events']:
+        flag('error events', WARN, '{} errors or warnings'.format(m['error_events']))
+    if m['likely_phantoms']:
+        flag('  likely phantoms', BAD, '{} phantom obstacle turn{}'.format(m['likely_phantoms'], 's' if m['likely_phantoms'] > 1 else ''))
+    if m['sudden_drops']:
+        flag('  other sudden drops', WARN, '{} sudden front drop{} with the nose up'.format(m['sudden_drops'], 's' if m['sudden_drops'] > 1 else ''))
+    if m['volts_min'] is not None and m['volts_min'] < 9.6:
+        flag('bus volts first / min / last', BAD, 'down to {:.1f} V'.format(m['volts_min']))
+    elif m['volts_min'] is not None and m['volts_min'] < 10.5:
+        flag('bus volts first / min / last', WARN, 'down to {:.1f} V'.format(m['volts_min']))
+    d = m['drift_deg_per_m'] if m['straight_mm'] >= 1000 else None   # judged over 1 m or more
+    if d is not None and abs(d) > 15:
+        flag('heading drift', BAD, '{:+.1f} °/m'.format(d))
+    elif d is not None and abs(d) > 5:
+        flag('heading drift', WARN, '{:+.1f} °/m'.format(d))
+    r = m['achieved_ratio']
+    if r is not None and not 0.8 <= r <= 1.25:
+        flag('  achieved / commanded', BAD, 'achieved {:.2f} of commanded'.format(r))
+    elif r is not None and not 0.9 <= r <= 1.1:
+        flag('  achieved / commanded', WARN, 'achieved {:.2f} of commanded'.format(r))
+    for key, label in (('snags', 'snags (notes)'), ('stuck', 'stuck episodes (notes)'), ('interventions', 'interventions (notes)')):
+        if m[key]:
+            flag(label, WARN, '{} {}'.format(m[key], label.split(' (')[0]))
+    if m['completed'] is False:
+        flag('completed (notes)', BAD, 'not completed')
+    return h
+
+
+def verdict(h):
+    """(level, summary): the worst level, and what it was about."""
+    bad = [why for level, why in h.values() if level == BAD]
+    warn = [why for level, why in h.values() if level == WARN]
+    if bad:
+        return BAD, '; '.join(bad + warn)
+    if warn:
+        return WARN, '; '.join(warn)
+    return OK, 'went well'
 
 
 # =============================================================================
@@ -444,10 +529,12 @@ ROWS = [
 
 
 def text_report(m):
-    lines = [m['file']]
+    level, why = m['verdict']
+    lines = ['{} {}: {}'.format(MARK[level], m['file'], why)]
     width = max(len(label) for label, _ in ROWS)
     for label, fn in ROWS:
-        lines.append('  {:<{}}  {}'.format(label, width, fn(m)))
+        mark = MARK[m['health'][label][0]] if label in m['health'] else ' '
+        lines.append('{} {:<{}}  {}'.format(mark, label, width, fn(m)))
     for t in m['triggers']:
         if t['level']:
             lines.append('  {} at cycle {}: F fell from {} to avg {} in {} ms, pitch {}'.format(
@@ -459,9 +546,14 @@ def text_report(m):
 
 def markdown_table(ms):
     heads = [(m['test'] or m['mission'] or m['file']) + ' ' + (m['start'] or '')[11:] for m in ms]
-    out = ['| | ' + ' | '.join(heads) + ' |', '|---|' + '---|' * len(ms)]
+    out = ['| | ' + ' | '.join(heads) + ' |', '|---|' + '---|' * len(ms),
+           '| verdict | ' + ' | '.join(MARK[m['verdict'][0]] + ' ' + m['verdict'][1] for m in ms) + ' |']
+
+    def cell(m, label, fn):
+        mark = MARK[m['health'][label][0]] + ' ' if label in m['health'] else ''
+        return (mark + fn(m)).replace('|', '\\|')
     for label, fn in ROWS:
-        out.append('| ' + label.strip() + ' | ' + ' | '.join(fn(m).replace('|', '\\|') for m in ms) + ' |')
+        out.append('| ' + label.strip() + ' | ' + ' | '.join(cell(m, label, fn) for m in ms) + ' |')
     return '\n'.join(out)
 
 

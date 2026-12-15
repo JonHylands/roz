@@ -24,6 +24,16 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   cycle timing and loop time, head read failures, errors, front and side avoidances, suspects,
   floor readings (raw F under the trigger with the nose down, without a turn), time avoiding,
   pitch range, dead-reckoned distance and bus voltage. Blue values jump to the first instance.
+- **Verdict.** Each figure is checked against thresholds (`runHealth`, the same as
+  `python/roz/analyse.py`'s `health`): ✓ fine, ⚠ a warning, ✗ a problem. The worst one is the
+  run's verdict, shown as a badge in the summary bar, beside each run in the run menu, and as the
+  first row of Compare runs (hover a mark to see why). The thresholds are a first guess, to tune
+  once there are floor runs.
+- **Notes.** Drop a run's `.notes.json` in with its `.jsonl` for the hand-entered figures (test
+  name, floor, tape-measured distance, snags, stuck episodes, interventions, completed); see
+  `python/roz/analyse.py` for the format.
+- **The same numbers as the script.** Every run summary figure matches
+  `python3 -m roz.analyse`; the two share their definitions and must change together.
 - **Compare runs** puts every loaded run's figures side by side, and copies them as a Markdown table
   for recording baselines (task 2). Click a column to open that run.
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM

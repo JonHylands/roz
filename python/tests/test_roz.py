@@ -377,6 +377,17 @@ class AnalyseTests(unittest.TestCase):
         m = analyse.analyse(self.sample(), nose_down=-20)   # nothing is that far down
         self.assertEqual((m['likely_phantoms'], m['sudden_drops'], m['floor_readings']), (0, 1, 0))
 
+    def test_verdict(self):
+        m = analyse.analyse(self.sample())
+        self.assertEqual(m['verdict'][0], analyse.BAD)
+        self.assertEqual(m['health']['  likely phantoms'], (analyse.BAD, '1 phantom obstacle turn'))
+        self.assertEqual(m['health']['error events'][0], analyse.WARN)   # the 7 head read errors
+        # Nothing counts as nose down at -20: the phantom becomes a sudden drop, a warning.
+        m = analyse.analyse(self.sample(), nose_down=-20)
+        self.assertNotIn('  likely phantoms', m['health'])
+        self.assertEqual(m['health']['  other sudden drops'][0], analyse.WARN)
+        self.assertEqual(analyse.verdict({}), (analyse.OK, 'went well'))
+
     def test_notes_and_markdown(self):
         d = tempfile.mkdtemp(prefix='roz-test-analyse-')
         path = os.path.join(d, 'run.jsonl')
@@ -388,9 +399,12 @@ class AnalyseTests(unittest.TestCase):
         self.assertAlmostEqual(m['achieved_ratio'], 3936 / m['commanded_mm'])
         table = analyse.markdown_table([m, analyse.analyse(self.sample())])
         lines = table.splitlines()
-        self.assertEqual(len(lines), 2 + len(analyse.ROWS))
+        self.assertEqual(len(lines), 3 + len(analyse.ROWS))   # header, rule, verdict, then the rows
+        self.assertTrue(lines[2].startswith('| verdict | ✗ '))
         self.assertTrue(all(line.count(' | ') >= 2 for line in lines[2:]))
-        self.assertIn('| snags (notes) | 2 | — |', table)
+        self.assertIn('| snags (notes) | ⚠ 2 | — |', table)
+        self.assertEqual(m['health']['  achieved / commanded'][0], analyse.BAD)   # 0.50 of commanded
+        self.assertEqual(m['health']['completed (notes)'], (analyse.BAD, 'not completed'))
         self.assertIn('chair course', lines[0])
 
 
