@@ -32,3 +32,6 @@ fp-info-cache
 
 # ...except the viewer's sample text logs (test fixtures)
 !/viewer/samples/*.log
+
+# Screenshots taken while working on the viewer
+/viewer/screenshots/
