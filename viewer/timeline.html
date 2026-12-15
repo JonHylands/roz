@@ -34,8 +34,7 @@
   #side { width: 380px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
   #mapPane { height: 360px; flex: none; border-bottom: 1px solid var(--line); resize: vertical; overflow: hidden; min-height: 160px; position: relative; }
   #mapCanvas { display: block; cursor: grab; }
-  #mapFollowBox { position: absolute; top: 6px; right: 8px; font-size: 11px; color: var(--muted); background: rgba(255,255,255,.85); padding: 1px 6px 1px 3px; border-radius: 4px; user-select: none; }
-  #mapFollowBox input { vertical-align: -2px; margin: 0 3px 0 0; }
+  #mapFollowBox { user-select: none; white-space: nowrap; }
   #mapLegend { height: 20px; padding: 2px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #detail { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   #detail h2 { font-size: 13px; margin: 0 0 4px; }
@@ -89,6 +88,7 @@
   <span id="replayBox" style="display:none" title="Play the run back in real time from the selected cycle (or the start), as if it were live. Space starts and stops it; clicking a row jumps there."><button id="replayBtn">▶ Replay</button><select id="replaySpeed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select></span>
   <button id="liveBtn" title="Follow a run as it happens, from python3 -m roz.receiver --live">Live</button>
   <label id="followBox" style="display:none" title="Keep the newest second in view (scrolling up turns this off)"><input type="checkbox" id="follow" checked> follow</label>
+  <label id="mapFollowBox" title="Keep Roz in the middle of the map, as near as the map's edges allow (zoom in to see it move). Dragging the map turns this off."><input type="checkbox" id="mapFollow"> follow Roz</label>
   <span id="liveStatus" class="mono" style="color:var(--muted)"></span>
   <span id="status" style="color:var(--muted)"></span>
 </header>
@@ -111,7 +111,6 @@
   <div id="side">
     <div id="mapPane" title="Scroll to zoom, drag to pan, double-click to fit, click the path to go to that cycle. Drag the bottom edge to resize.">
       <canvas id="mapCanvas"></canvas><div id="mapLegend"></div>
-      <label id="mapFollowBox" title="Keep Roz in the middle of the map, as near as the map's edges allow (zoom in to see it move). Dragging the map turns this off."><input type="checkbox" id="mapFollow"> follow Roz</label>
     </div>
     <div id="detail"></div>
   </div>

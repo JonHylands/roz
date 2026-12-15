@@ -52,7 +52,7 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   blocked steps (red), with the dead-reckoned path shifted to start where the true one does, so
   the legend can show how far off dead reckoning is. Scroll to zoom, drag to pan, double-click to
   fit, click the path to go to that cycle, drag the pane's bottom edge to resize. The Map button
-  hides it. **follow Roz** (top right of the map) keeps Roz in the middle at the zoom you've set,
+  hides it. **follow Roz** (in the toolbar, beside Live) keeps Roz in the middle at the zoom you've set,
   as near as the map's edges allow: zoom in, then step through cycles or watch live. Dragging the
   map turns it off; the setting is remembered.
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
