@@ -347,6 +347,8 @@ class Robot:
         self.paused = False
         self.voltage = None
         self.navigator = None
+        self.cycle_log = None  # a cyclelog.CycleLog, if the cycle log is running
+        self.ik_step = None
         self.navigator_class = self.default_navigator_class()
         self.mission_started = False
         self.build()
@@ -593,6 +595,7 @@ class Robot:
     def update(self):
         self.sensor_manager.update()
         if self.run_ik:
+            self.ik_step = self.gait.step  # the step this cycle's IK used (for the cycle log)
             self.do_ik()
             self.gait.do_step()
 
@@ -681,17 +684,26 @@ class Robot:
     def run_with(self, navigator):
         telemetry = Metro(self.TELEMETRY_INTERVAL_MS)
         cycle_time = self.CYCLE_TIME_MS / 1000.0
+        cycle_log = self.cycle_log
         self.navigator = navigator
         log('Starting mission: {}'.format(navigator.name))
-        while not navigator.finished:
-            start = time.monotonic()
-            if not self.paused:
-                self.update()
-                navigator.update()
-                if telemetry.check():
-                    self.send_telemetry_packet()
-            time.sleep(max(0.0, cycle_time - (time.monotonic() - start)))
-        log('Finished mission: {}'.format(navigator.telemetry_description))
+        if cycle_log is not None:
+            cycle_log.start_run(self, navigator)
+        try:
+            while not navigator.finished:
+                start = time.monotonic()
+                if not self.paused:
+                    self.update()
+                    navigator.update()
+                    if telemetry.check():
+                        self.send_telemetry_packet()
+                    if cycle_log is not None:
+                        cycle_log.record_cycle(self, navigator, (time.monotonic() - start) * 1000)
+                time.sleep(max(0.0, cycle_time - (time.monotonic() - start)))
+            log('Finished mission: {}'.format(navigator.telemetry_description))
+        finally:
+            if cycle_log is not None:
+                cycle_log.end_run()
 
     def finish(self):
         try:

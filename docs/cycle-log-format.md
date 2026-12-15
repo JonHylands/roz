@@ -5,15 +5,17 @@ timeline viewer (`viewer/`, worklist tasks 1, 1a and 17). The text log (`log.py`
 This file is the contract between the Pi-side logger (task 1, in `python/roz/`) and the viewer.
 Change both together, and bump `version` when a field changes meaning.
 
-Status: **draft**. Fields marked *(later)* are not produced by the current code. Producers may leave
-them out, and readers must treat any missing field as unknown, not zero.
+Status: **draft, implemented** in `python/roz/cyclelog.py` (2026-12-15). Fields marked *(later)* are not
+produced yet. Producers may leave fields out: readers must treat a missing field (or `null`) as unknown,
+not zero, and must skip record kinds they don't know.
 
 ## File
 
 - JSON Lines: UTF-8, one JSON object per line, `\n` line endings.
 - One file per mission run: `logs/runs/YYYY-MM-DD_HH-MM-SS_<mission-slug>.jsonl`, where the time
   is the local wall-clock start of the run. For example: `2026-12-15_09-30-12_quick-trip.jsonl`.
-- Every record has `k`, the record kind: `run` (the first line), `c` (a cycle) or `ev` (an event).
+- Every record has `k`, the record kind: `run` (the first line), `c` (a cycle), `ev` (an event) or
+  `end` (the last line, if the run finished cleanly; a crash leaves it out).
 - Every record except `run` has `ms`: milliseconds on the same monotonic clock as the text log's
   third field (`log.millis()`). This lines the two logs up exactly.
 - Numbers are plain JSON numbers. Integers stay integers. Floats are rounded as noted, to keep the
@@ -38,6 +40,17 @@ them out, and readers must treat any missing field as unknown, not zero.
 - `servos` gives the names for `goal` (and later `pos`), in order, servo ids 1 to 16.
 - `ranges` gives the order of the range arrays: left to right, as the sensors face.
 
+## How the logs get off the robot
+
+The control loop publishes each record to a separate logger process (pinned to core 0), which:
+- writes the run to `logs/runs/` on the Pi in chunks (every 5 s or 256 KB);
+- serves the same lines over TCP port 5555 to any client: `python3 -m roz.receiver` on a desktop
+  saves them into the same file names under `logs/runs/`, and `nc roz-pi-zero.local 5555` shows them
+  live. A client that connects mid-run gets the `run` header first.
+
+Records outside a mission run (events while standing or waiting) are sent to clients, but not
+written to any run file. They are still in the text log.
+
 ## `c`: one control cycle
 
 ```json
@@ -55,7 +68,7 @@ them out, and readers must treat any missing field as unknown, not zero.
 |---|---|---|
 | `n` | int | Cycle number in this run, from 0. Gaps mean cycles were skipped (paused). |
 | `step` | int | Gait step, 0 to `step_count - 1`. RF and LR swing first (steps 0 to 19), LF and RR at +20. |
-| `fwd`, `side` | float, 1 dp | Commanded forward and side speed: stride per gait cycle, in mm. |
+| `fwd`, `side` | float, 1 dp | Commanded forward and side speed: stride per gait cycle, in mm. As set by the navigator this cycle, so they drive the next cycle's IK. |
 | `rot` | float, 2 dp | Commanded rotation speed. Positive values decrease yaw (a compass turn to the left). |
 | `nav` | string | Current navigator state name, for example `Walking` or `Obstacle Avoidance`. |
 | `dec` | string or null | Avoidance decision in force this cycle: `front`, `side-left` (obstacle on the left, turning right), `side-right`, or null. |
@@ -69,6 +82,7 @@ them out, and readers must treat any missing field as unknown, not zero.
 | `goal` | int[16] | Servo goal positions written this cycle, in `servos` order (0 to 1023). |
 | `loop_ms` | float, 1 dp | Time spent on this cycle's work, in ms (the budget is `cycle_ms`). |
 | `head_ok` | bool | False if this cycle's head sensor read failed (ranges and IMU are then stale). |
+| `tgt`, `tgt_pos` | string, float[2] | The navigator's target name and position (mm), when it has one (Quick Trip: `End Zone`, `Start Zone`). Replaces the old per-cycle "heading / distance to zone" text log lines. |
 | `squal` | int | *(later, task 5)* PMW3901 surface quality. |
 | `pos_meas` | int[16] | *(later)* Servo present positions, if they are read. |
 | `volts` | float | *(later)* Bus voltage, whenever the watchdog reads it. |
@@ -84,6 +98,15 @@ changes the run's state goes here as well as in the text log: state transitions,
 starts and ends, mission start and end, errors. That way a cycle log alone is enough for the
 viewer, and per-cycle chatter (such as heading and distance-to-zone lines) moves out of the text
 log into `c` records.
+
+## `end`: the run finished
+
+```json
+{"k": "end", "ms": 846122, "cycles": 6400, "dropped": 0}
+```
+
+`cycles` is how many `c` records were published; `dropped` is how many records the control process
+had to drop because a subscriber's queue was full (0 means the log is complete).
 
 ## The text log (existing, for reference)
 

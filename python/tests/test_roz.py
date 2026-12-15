@@ -6,9 +6,14 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from roz import log
+import queue
+import socket
+import time
+
+from roz import cyclelog, log
 from roz.interface import BusError, build_packet
-from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator
+from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator
+from roz.receiver import RunWriter
 from roz.robot import Roz, generate_step_positions
 from roz.sim import SimInterface
 from roz.support import Point, s_curve_factors, st_round
@@ -174,6 +179,102 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(navigator.state_machine.current_state, navigator.obstacle_avoidance_state)
         self.assertEqual(robot.forward_speed, 0)
         self.assertEqual(robot.rotation_speed, robot.FRONT_OBSTACLE_TURN_RIGHT_SPEED)
+
+
+class CycleLogTests(unittest.TestCase):
+    """The cycle log record format (docs/cycle-log-format.md), the logger and the receiver."""
+
+    CYCLE_FIELDS = {'k', 'ms', 'n', 'step', 'fwd', 'side', 'rot', 'nav', 'dec', 'rng', 'rng_avg',
+                    'pitch', 'roll', 'yaw', 'heading', 'flow', 'pos', 'goal', 'loop_ms', 'head_ok'}
+
+    def run_cycles(self, robot, navigator, count):
+        records = []
+        for _ in range(count):
+            robot.update()
+            navigator.update()
+            records.append(cyclelog.cycle_record(robot, navigator, len(records), 1.0))
+        return records
+
+    def test_cycle_record_fields(self):
+        robot = make_robot()
+        navigator = StraightNavigator(robot)
+        record = self.run_cycles(robot, navigator, 3)[-1]
+        self.assertTrue(self.CYCLE_FIELDS <= set(record), self.CYCLE_FIELDS - set(record))
+        self.assertEqual(len(record['goal']), 16)
+        self.assertEqual(len(record['rng']), 5)
+        self.assertEqual(record['step'], 2)
+        self.assertTrue(record['head_ok'])
+        json.dumps(record)  # must be plain JSON
+
+    def test_cycle_record_decisions(self):
+        robot = make_robot()
+        navigator = RandomWalkNavigator(robot)
+        robot.interface.ranges['Right'] = 100
+        records = self.run_cycles(robot, navigator, 8)
+        self.assertEqual(records[-1]['dec'], 'side-right')
+        robot.interface.ranges['Right'] = 1200
+        robot.interface.ranges['Front'] = 100
+        records = self.run_cycles(robot, navigator, 8)
+        self.assertEqual(records[-1]['dec'], 'front')
+        self.assertEqual(records[-1]['nav'], 'Obstacle Avoidance')
+        self.assertEqual(records[-1]['rng'][2], 100)
+
+    def test_run_header_names_servos_and_mission(self):
+        robot = make_robot()
+        cl = cyclelog.CycleLog()
+        q = queue.Queue()
+        cl.publisher.subscribe(q)
+        cl.start_run(robot, QuickTripNavigator(robot))
+        header = q.get_nowait()
+        self.assertEqual(header['k'], 'run')
+        self.assertEqual(header['mission'], 'Quick Trip')
+        self.assertEqual(header['servos'][0], 'LF Coxa')
+        self.assertEqual(header['servos'][15], 'Head Pitch')
+        self.assertEqual(cyclelog.run_filename('2026-12-15T09:30:12', 'Quick Trip'),
+                         '2026-12-15_09-30-12_quick-trip.jsonl')
+
+    def test_publisher_never_blocks(self):
+        publisher = cyclelog.Publisher()
+        publisher.subscribe(queue.Queue(2))
+        for i in range(5):
+            publisher.publish({'n': i})
+        self.assertEqual(publisher.dropped, 3)
+
+    def test_logger_writes_and_serves_a_run(self):
+        runs = tempfile.mkdtemp(prefix='roz-test-runs-')
+        server = cyclelog.LoggerServer(runs, 0)
+        server.open()
+        port = server.server.getsockname()[1]
+        client = socket.create_connection(('127.0.0.1', port), timeout=2)
+        server.service()  # accept
+        records = [{'k': 'run', 'version': 1, 'start': '2026-12-15T09:30:12', 'ms': 0, 'mission': 'Wander'},
+                   {'k': 'ev', 'ms': 1, 'src': 'Robot', 'msg': 'hello'},
+                   {'k': 'c', 'ms': 2, 'n': 0},
+                   {'k': 'end', 'ms': 3, 'cycles': 1, 'dropped': 0}]
+        for record in records:
+            server.handle(record)
+        server.service()
+        received = b''
+        deadline = time.monotonic() + 2
+        while received.count(b'\n') < len(records) and time.monotonic() < deadline:
+            received += client.recv(65536)
+        client.close()
+        server.close()
+        path = os.path.join(runs, '2026-12-15_09-30-12_wander.jsonl')
+        with open(path, 'rb') as f:
+            written = f.read()
+        self.assertEqual(written, received)
+        self.assertEqual([json.loads(line)['k'] for line in written.splitlines()], ['run', 'ev', 'c', 'end'])
+
+        # The receiver writes the same file, and appends (without a second header) on a rejoin.
+        out = tempfile.mkdtemp(prefix='roz-test-recv-')
+        for _ in range(2):
+            writer = RunWriter(out, quiet=True)
+            for line in written.splitlines():
+                writer.line(line)
+        with open(os.path.join(out, '2026-12-15_09-30-12_wander.jsonl'), 'rb') as f:
+            kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
+        self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
 
 if __name__ == '__main__':

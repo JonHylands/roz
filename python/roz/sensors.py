@@ -41,9 +41,11 @@ class RangeSensor(RobotSensor):
     def __init__(self, robot, name):
         super().__init__(robot, name, offset=self.ADDRESSES[name])
         self.range = None
+        self.raw = None  # the latest reading, before averaging
         self.history = RingBuffer(5)
 
     def set_range(self, value):
+        self.raw = value
         self.history.add(value)
         self.range = st_round(self.history.average())
 
@@ -152,13 +154,16 @@ class SensorGroup(RobotSensor):
     def __init__(self, robot, name, sensors=()):
         super().__init__(robot, name)
         self.sensors = list(sensors)
+        self.last_ok = None  # did the latest read succeed (for the cycle log)
 
     def update(self):
         try:
             data = self.robot.interface.read_data(self.id, self.offset, self.control_table_size)
         except BusError as e:
+            self.last_ok = False
             log('ERROR reading sensor group data - {}'.format(e), 'Sensor')
             return
+        self.last_ok = True
         index = 0
         for sensor in self.sensors:
             sensor.update_from(data, index)

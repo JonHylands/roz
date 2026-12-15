@@ -27,6 +27,18 @@ class Navigator:
     def telemetry_description(self):
         return self.state_machine.current_state.telemetry_description
 
+    @property
+    def state_name(self):
+        """The current state's name, for the cycle log."""
+        if self.state_machine is None:
+            return None
+        return self.state_machine.current_state.name
+
+    @property
+    def decision(self):
+        """The avoidance decision in force, for the cycle log: 'front', 'side-left', 'side-right' or None."""
+        return None
+
     def update(self):
         self.state_machine.update()
 
@@ -55,6 +67,7 @@ class RandomWalkNavigator(Navigator):
     def __init__(self, robot):
         super().__init__(robot)
         self.handling_side_obstacle = False
+        self.side_obstacle = None  # 'side-left' or 'side-right' while veering (cycle log only)
         self.waiting_for_button_state = State('Waiting for button', 'WaitButton',
                                               enter=robot.stop, update=self.handle_waiting_for_button)
         self.waiting_for_no_button_state = State('Waiting for no button', 'WaitNoButton',
@@ -83,10 +96,17 @@ class RandomWalkNavigator(Navigator):
         if not self.robot.button_pressed():
             self.state_machine.transition_to(self.walking_state)
 
+    @property
+    def decision(self):
+        if self.state_machine.current_state is self.obstacle_avoidance_state:
+            return 'front'
+        return self.side_obstacle
+
     def enter_walking(self):
         self.robot.forward_speed = self.robot.START_FORWARD_SPEED
         self.robot.rotation_speed = self.robot.FORWARD_ROT_Z
         self.handling_side_obstacle = False
+        self.side_obstacle = None
 
     def handle_walking(self):
         robot = self.robot
@@ -99,10 +119,12 @@ class RandomWalkNavigator(Navigator):
             log('Avoiding front obstacle', 'Navigator')
             self.state_machine.transition_to(self.obstacle_avoidance_state)
             self.handling_side_obstacle = False
+            self.side_obstacle = None
             return
 
         if robot.right_range < robot.SIDE_SENSOR_OBSTACLE or robot.front_right_range < robot.SIDE_SENSOR_OBSTACLE:
             robot.rotation_speed = robot.SIDE_OBSTACLE_TURN_LEFT_SPEED
+            self.side_obstacle = 'side-right'
             if not self.handling_side_obstacle:
                 log('Avoiding right side obstacle', 'Navigator')
                 self.handling_side_obstacle = True
@@ -110,12 +132,14 @@ class RandomWalkNavigator(Navigator):
 
         if robot.left_range < robot.SIDE_SENSOR_OBSTACLE or robot.front_left_range < robot.SIDE_SENSOR_OBSTACLE:
             robot.rotation_speed = robot.SIDE_OBSTACLE_TURN_RIGHT_SPEED
+            self.side_obstacle = 'side-left'
             if not self.handling_side_obstacle:
                 log('Avoiding left side obstacle', 'Navigator')
                 self.handling_side_obstacle = True
             return
 
         robot.rotation_speed = robot.FORWARD_ROT_Z
+        self.side_obstacle = None
         if self.handling_side_obstacle:
             log('Done avoiding side obstacle', 'Navigator')
             self.handling_side_obstacle = False
@@ -224,12 +248,9 @@ class QuickTripNavigator(Navigator):
 
     def handle_turn_around(self):
         robot = self.robot
-        owner = self.turn_around_state.name
-        log('Robot heading: {}'.format(robot.direct_heading), owner)
+        # (The Smalltalk logged these three values every cycle; the cycle log has yaw and pos.)
         desired_heading = (robot.location.bearing_to(self.start_zone_location) - 90) % 360
-        log('     desired heading: {}'.format(desired_heading), owner)
         delta_heading = abs(robot.direct_heading - desired_heading)
-        log('     delta heading: {}'.format(delta_heading), owner)
         # Slow the turn as we come round to face the start zone.
         if delta_heading < 90:
             robot.rotation_speed = 0.5
@@ -261,8 +282,8 @@ class QuickTripNavigator(Navigator):
         distance, delta_heading = steer_towards(robot, target)
         if distance < self.ARRIVED_DISTANCE:
             self.state_machine.transition_to(arrived_state)
-        log('heading: {} delta heading: {}'.format(robot.heading, delta_heading), current_state.name)
-        log('distance to zone: {}'.format(distance), current_state.name)
+        # The Smalltalk logged heading, delta heading and distance to zone here every cycle.
+        # They are in the cycle log now (heading, pos, tgt_pos), so the text log keeps events only.
 
 
 # =============================================================================

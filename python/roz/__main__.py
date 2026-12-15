@@ -3,12 +3,15 @@
     python3 -m roz                      # stand, then take missions from the URC
     python3 -m roz --mission Wander     # no URC: stand, then run one mission right away
     python3 -m roz --sim --mission "Quick Trip" --echo    # no hardware
+
+The cycle log runs in its own process and serves the live stream on TCP port 5555
+(see roz/cyclelog.py and docs/cycle-log-format.md).
 """
 
 import argparse
 import os
 
-from . import interface, log, urc
+from . import cyclelog, interface, log, urc
 from .navigators import MISSIONS
 from .robot import Roz
 
@@ -24,6 +27,9 @@ def main():
     parser.add_argument('--sim', action='store_true', help='use a simulated bus (no hardware)')
     parser.add_argument('--log-dir', default=os.getenv('ROZ_LOG_DIR', 'logs'), help='log directory')
     parser.add_argument('--echo', action='store_true', help='also print log lines to the console')
+    parser.add_argument('--log-port', type=int, default=int(os.getenv('ROZ_LOG_PORT', cyclelog.DEFAULT_PORT)),
+                        help='TCP port for the live cycle log stream (default %(default)s)')
+    parser.add_argument('--no-cycle-log', action='store_true', help='do not run the cycle log process')
     args = parser.parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
@@ -31,7 +37,18 @@ def main():
     if args.sim:
         from .sim import SimInterface
         robot.interface = SimInterface(robot)
+    if not args.no_cycle_log:
+        # Start the logger before pinning, so its process doesn't inherit the control core.
+        robot.cycle_log = cyclelog.CycleLog(log_dir=args.log_dir, port=args.log_port).start()
+    cyclelog.pin_to_core(cyclelog.CORE_CONTROL)
+    try:
+        run(robot, args)
+    finally:
+        if robot.cycle_log is not None:
+            robot.cycle_log.stop()
 
+
+def run(robot, args):
     if args.mission is None:
         robot.run()
         return

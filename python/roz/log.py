@@ -15,6 +15,17 @@ import time
 _lock = threading.Lock()
 _log_dir = 'logs'
 _echo = False
+_sinks = []  # callables (millis, owner, message), e.g. the cycle log's event publisher
+
+
+def add_sink(sink):
+    """Also send every log entry to sink(millis, owner, message)."""
+    _sinks.append(sink)
+
+
+def remove_sink(sink):
+    if sink in _sinks:
+        _sinks.remove(sink)
 
 
 def configure(log_dir=None, echo=None):
@@ -37,8 +48,14 @@ def millis():
 
 def log(message, owner='Robot'):
     now = datetime.datetime.now()
+    now_ms = millis()
     line = '{}|{}|{}|{}|{}\n'.format(
-        now.date().isoformat(), now.strftime('%H:%M:%S'), millis(), owner, message)
+        now.date().isoformat(), now.strftime('%H:%M:%S'), now_ms, owner, message)
+    for sink in _sinks:
+        try:
+            sink(now_ms, owner, message)
+        except Exception:
+            pass  # a broken sink must never stop the text log
     with _lock:
         os.makedirs(_log_dir, exist_ok=True)
         with open(log_filename(now.date()), 'a') as f:

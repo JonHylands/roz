@@ -19,6 +19,22 @@ Ports default to `/dev/ttyACM0` (servo bus) and `/dev/ttyAMA0` (URC bridge). Ove
 `--port` and `--urc-port`, or with `ROZ_BUS_PORT` and `ROZ_URC_PORT`. Logs go to
 `logs/YYYY-MM-DD-roz.log` in the same pipe-separated format as the Smalltalk logs.
 
+## Cycle log
+
+Each mission run also gets a cycle log: one JSON record per 20 ms cycle (gait step, commanded
+speeds, servo goals, ranges, IMU, flow, position, navigator state and avoidance decision), plus
+every text log entry as an event. The format is `../docs/cycle-log-format.md`.
+
+- The control loop publishes records to a separate **logger process**, without ever waiting. The
+  logger writes `logs/runs/<start>_<mission>.jsonl` on the Pi in large chunks (every 5 s), and
+  serves the live stream on TCP port 5555 (`--log-port`; `--no-cycle-log` turns it off).
+- On a desktop or laptop, `python3 -m roz.receiver` connects to `roz-pi-zero.local:5555`,
+  reconnects whenever the Pi comes back, and saves each run under `logs/runs/` (`--host`, `--dir`).
+  `nc roz-pi-zero.local 5555` shows the raw stream.
+- Cores (Pi Zero 2 W): logger on 0 (with Linux, WiFi and SSH), control loop on 1. Cores 2 and 3
+  are kept for perception and planning, which can subscribe to the same records
+  (`cyclelog.Publisher`).
+
 Tests, which include goal positions dumped from the Smalltalk image:
 
     python3 -m unittest discover -s tests
@@ -35,6 +51,8 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`) |
 | `support.py` | Point3D, Metro, RingBuffer, Orientation, Motion, IKSolution, Squeak `rounded`/`bearingToPoint:` |
 | `sim.py` | (new) fake bus for running without hardware |
+| `cyclelog.py` | (new) cycle log records, publisher, logger process |
+| `receiver.py` | (new) desktop side of the cycle log stream |
 
 ## Run flow
 
@@ -73,5 +91,8 @@ These are robustness and smoothness fixes; none changes the kinematics or naviga
   and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose
   (`623 402 447 578 446 567 446 649 456 571 445 566`) and jumped from it into the gait in one
   20 ms frame, by up to ~50 servo units.
+- Quick Trip no longer writes heading, delta heading and distance to zone to the text log every
+  cycle (five lines per cycle while turning), which meant about 100 SD card appends a second. The
+  same values are in the cycle log (`heading`, `yaw`, `pos`, `tgt_pos`).
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
   `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.
