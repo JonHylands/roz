@@ -237,7 +237,7 @@ class GaitGenerator:
         motion = gait.robot.motion
         self.step_index = (gait.step + self.first_step) % gait.step_count
         end = self.end_position
-        if motion.is_moving():
+        if motion.is_moving() or gait.finishing:
             sx, sy = self.generated_steps[self.step_index]
             end.x = sx * motion.forward_speed / 2
             end.y = sx * motion.side_speed / 2
@@ -259,6 +259,7 @@ class Gait:
         self.push_step_count = step_count // 2
         self.lift_height = lift_height
         self.step = 0
+        self.finishing = False  # keep stepping at any speed while the mission-end ramp runs
         self.generators = {leg_name: GaitGenerator(leg_name, self) for leg_name in robot.leg_names}
 
     def generator_named(self, name):
@@ -330,6 +331,10 @@ class Robot:
     CYCLE_TIME_MS = 20
     TELEMETRY_INTERVAL_MS = 100
     BASIC_TRANSITION_MS = 2000
+    # Mission end: finish the step, lie down in two stages, then torque off.
+    LIE_DOWN_FOLD_MS = 1500     # stage 1: femurs and tibias; coxas, head and tail stay put
+    LIE_DOWN_TUCK_MS = 1000     # stage 2: coxas, head and tail (the head would hit a front leg in stage 1)
+    LYING_POSE = None           # servo positions, ids 1..SERVO_COUNT (subclasses set it)
 
     # Subclass definition
     SERVO_COUNT = 0
@@ -349,6 +354,7 @@ class Robot:
         self.navigator = None
         self.cycle_log = None  # a cyclelog.CycleLog, if the cycle log is running
         self.ik_step = None
+        self.mission_seconds = None  # end missions after this long (bench tests), or None
         self.navigator_class = self.default_navigator_class()
         self.mission_started = False
         self.build()
@@ -648,7 +654,7 @@ class Robot:
 
     # -- running --------------------------------------------------------------
 
-    def setup_to_run(self):
+    def setup_to_run(self, stand=True):
         log('#########################################')
         log('ROZ - Starting run.')
         try:
@@ -656,23 +662,44 @@ class Robot:
             if self.urc_interface is None:
                 self.setup_urc_interface()
             time.sleep(0.5)
-            log('About to stand')
-            self.transition_to(self.standing_pose())
-            log('Standing')
-            self.sensor_manager.location_manager.reset()
+            if stand:
+                self.stand_up()
             self.paused = True
         except Exception as e:
             log_exception(e)
 
+    def stand_up(self):
+        """The lie-down in reverse: swing the coxas, head and tail to their standing positions with
+        the legs still folded, then unfold. If Roz is already standing, the first stage hardly moves."""
+        log('About to stand')
+        standing = self.standing_pose()
+        servos = self.servos
+        self._update_positions_once(servos)
+        if all(servo.position is not None for servo in servos):
+            swinging = self._swing_ids()
+            tucked = [stand if servo.id in swinging else servo.position for servo, stand in zip(servos, standing)]
+            self.interface.transition(servos, tucked, 30, self.LIE_DOWN_TUCK_MS, self._update_positions_once)
+        self.transition_to(standing)
+        log('Standing')
+        self.sensor_manager.location_manager.reset()
+
+    def _swing_ids(self):
+        """Servos that move in the swing stage of lying down and standing up: coxas, head, tail."""
+        return {joint.servo.id for name, joint in self.joints.items()
+                if name.endswith('Coxa') or name.startswith(('Head', 'Tail'))}
+
     def run(self):
-        """Main loop: stand, wait for the URC to start a mission, run it, repeat."""
+        """Main loop: wait for the URC to start a mission, stand up, run it, lie down, repeat."""
         try:
             while True:
-                self.setup_to_run()
+                # Wait lying down with torque off (where the last mission left Roz), and
+                # stand up only when a mission starts.
+                self.setup_to_run(stand=False)
                 self.mission_started = False
                 log('Waiting for mission start')
                 while not self.mission_started:
                     time.sleep(0.1)
+                self.stand_up()
                 self.run_with(self.navigator_class(self))
         except KeyboardInterrupt:
             log('Interrupted')
@@ -689,8 +716,17 @@ class Robot:
         log('Starting mission: {}'.format(navigator.name))
         if cycle_log is not None:
             cycle_log.start_run(self, navigator)
+        # Cycles start on a fixed 20 ms grid. (Sleeping "20 ms minus the work" each cycle, as the
+        # Smalltalk did, ran at ~21 ms on the Pi, because every sleep overshoots a little.) If a
+        # cycle overruns by a whole period, the grid restarts from now instead of bursting to catch up.
+        next_start = time.monotonic()
+        stop_at = None if self.mission_seconds is None else next_start + self.mission_seconds
+        interrupted = False
         try:
             while not navigator.finished:
+                if stop_at is not None and time.monotonic() >= stop_at:
+                    log('Mission time limit reached ({} s)'.format(self.mission_seconds))
+                    break
                 start = time.monotonic()
                 if not self.paused:
                     self.update()
@@ -699,11 +735,85 @@ class Robot:
                         self.send_telemetry_packet()
                     if cycle_log is not None:
                         cycle_log.record_cycle(self, navigator, (time.monotonic() - start) * 1000)
-                time.sleep(max(0.0, cycle_time - (time.monotonic() - start)))
+                next_start += cycle_time
+                delay = next_start - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                elif delay < -cycle_time:
+                    next_start = time.monotonic()
+        except KeyboardInterrupt:
+            interrupted = True
+            log('Interrupted: ending the mission (Ctrl-C again to exit at once)')
+        try:
             log('Finished mission: {}'.format(navigator.telemetry_description))
+            self.end_mission(navigator)
         finally:
             if cycle_log is not None:
                 cycle_log.end_run()
+        if interrupted:
+            raise KeyboardInterrupt
+
+    # -- mission end ----------------------------------------------------------
+
+    def end_mission(self, navigator=None):
+        """Finish the step, lie down, and turn torque off."""
+        try:
+            self.finish_step(navigator)
+            self.lie_down()
+            self.torque_off()
+        except BusError as e:
+            log('ERROR ending the mission: {}'.format(e))
+
+    def finish_step(self, navigator=None):
+        """Ramp the speeds to zero while the gait keeps stepping, ending where the leg pairs swap
+        over (all four feet down), then take the standing pose. Each cycle runs on the 20 ms grid."""
+        motion = self.motion
+        if not motion.is_moving() or not self.run_ik:
+            return
+        gait = self.gait
+        half = gait.step_count // 2
+        cycles = (half - gait.step % half) % half + half   # half to step_count - 1 cycles
+        log('Finishing the step: {} cycles'.format(cycles))
+        speeds = (motion.forward_speed, motion.side_speed, motion.rotation_speed)
+        cycle_time = self.CYCLE_TIME_MS / 1000.0
+        next_start = time.monotonic()
+        gait.finishing = True
+        try:
+            for index in range(cycles):
+                start = time.monotonic()
+                factor = (cycles - 1 - index) / cycles
+                motion.forward_speed, motion.side_speed, motion.rotation_speed = (s * factor for s in speeds)
+                self.update()
+                if self.cycle_log is not None and navigator is not None:
+                    self.cycle_log.record_cycle(self, navigator, (time.monotonic() - start) * 1000)
+                next_start += cycle_time
+                delay = next_start - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+        finally:
+            gait.finishing = False
+        self.stop()
+        motion.side_speed = 0
+        self.update()  # the standing pose: feet at neutral, a move of a few mm at most
+
+    def lie_down(self):
+        """Lower to the floor in two smooth stages: fold the legs, then swing the coxas, head and tail."""
+        if self.LYING_POSE is None:
+            return
+        servos = self.servos
+        swinging = self._swing_ids()
+        self._update_positions_once(servos)
+        current = [servo.desired_position if servo.position is None else servo.position for servo in servos]
+        folded = [cur if servo.id in swinging else lying
+                  for servo, cur, lying in zip(servos, current, self.LYING_POSE)]
+        log('Lying down')
+        self.interface.transition(servos, folded, 45, self.LIE_DOWN_FOLD_MS, self._update_positions_once)
+        self.interface.transition(servos, self.LYING_POSE, 30, self.LIE_DOWN_TUCK_MS,
+                                  self._update_positions_once)
+
+    def torque_off(self):
+        log('Torque off')
+        self.interface.torque_off_all()
 
     def finish(self):
         try:
@@ -747,6 +857,10 @@ class Roz(Robot):
         'Head Pitch': (16, 0, 1023, 1024, 511, 1),
     }
 
+
+    # Lying on the belly, legs folded: set by hand on the floor and read back on 2026-12-15. LF and RF
+    # tibia read 235 and 790; they are clamped to the joint limits (237, 785).
+    LYING_POSE = (773, 225, 254, 790, 237, 785, 299, 782, 241, 781, 249, 772, 744, 298, 321, 468)
 
     LEG_DEFINITIONS = {
         # name: (x_sign, y_sign, neutral foot position)

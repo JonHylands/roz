@@ -277,5 +277,48 @@ class CycleLogTests(unittest.TestCase):
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
 
+class MissionEndTests(unittest.TestCase):
+
+    def test_lying_pose_within_joint_limits(self):
+        robot = make_robot()
+        for joint in robot.joints.values():
+            position = robot.LYING_POSE[joint.servo.id - 1]
+            self.assertTrue(joint.min <= position <= joint.max, (joint.name, position))
+
+    def test_end_mission_lies_down_and_turns_torque_off(self):
+        robot = make_robot()
+        robot.CYCLE_TIME_MS = 0
+        robot.BASIC_TRANSITION_MS = robot.LIE_DOWN_FOLD_MS = robot.LIE_DOWN_TUCK_MS = 0
+        robot.forward_speed = 120
+        for _ in range(11):
+            robot.update()
+        robot.end_mission()
+        self.assertEqual([robot.interface.positions[i] for i in range(1, 17)], list(robot.LYING_POSE))
+        self.assertFalse(robot.interface.torque_on)
+        robot.stand_up()
+        self.assertEqual([robot.interface.positions[i] for i in range(1, 17)], robot.standing_pose())
+
+    def test_finish_step_ends_feet_down_in_standing_pose(self):
+        for start_cycles in (0, 7, 19, 23, 38):
+            robot = make_robot()
+            robot.CYCLE_TIME_MS = 0  # no sleeping in tests
+            robot.forward_speed, robot.rotation_speed = 120, 0.3
+            frames = []
+            sync = robot.interface.sync_write_positions
+            robot.interface.sync_write_positions = lambda servos: (
+                frames.append(([s.desired_position for s in servos],
+                               [g.end_position.z for g in robot.gait.generators.values()])), sync(servos))
+            for _ in range(start_cycles):
+                robot.update()
+            frames.clear()
+            robot.finish_step()
+            self.assertEqual(robot.gait.step % (robot.gait.step_count // 2), 1, start_cycles)
+            self.assertTrue(all(z == 0 for z in frames[-2][1]), (start_cycles, frames[-2][1]))  # last ramp frame
+            self.assertEqual(frames[-1][0], robot.standing_pose(), start_cycles)
+            # No servo jumps more than a few units between frames at the end of the ramp.
+            jump = max(abs(a - b) for a, b in zip(frames[-1][0], frames[-2][0]))
+            self.assertLessEqual(jump, 6, start_cycles)
+
+
 if __name__ == '__main__':
     unittest.main()

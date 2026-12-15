@@ -19,6 +19,7 @@ BROADCAST_ID = 0xFE
 
 # AX-12 control table
 AX_ID = 3
+AX_TORQUE_ENABLE = 24
 AX_LED = 25
 AX_GOAL_POSITION = 30
 AX_MOVING_SPEED = 32
@@ -132,6 +133,11 @@ class BioloidInterface:
                     servo.id, position))
             params += bytes([servo.id]) + struct.pack('<H', position)
         self.port.write(build_packet(BROADCAST_ID, SYNC_WRITE, params))
+
+    def torque_off_all(self):
+        """Turn torque off on every servo with one broadcast write (broadcasts get no reply)."""
+        self._send(build_packet(BROADCAST_ID, WRITE_DATA, bytes([AX_TORQUE_ENABLE, 0])))
+        time.sleep(0.005)
 
     # -- utilities ------------------------------------------------------------
 

@@ -67,4 +67,4 @@ def log(message, owner='Robot'):
 def log_exception(exc, owner='Robot'):
     import traceback
     log('ERROR: {}'.format(exc), owner)
-    log(''.join(traceback.format_exception(exc)).rstrip(), owner)
+    log(''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip(), owner)

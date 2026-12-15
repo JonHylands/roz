@@ -25,6 +25,7 @@ class SimInterface(BioloidInterface):
         self.yaw = 19.0
         self.last_time = time.monotonic()
         self.sync_write_count = 0
+        self.torque_on = False  # an AX-12 turns torque on when it gets a goal position
 
     def close(self):
         pass
@@ -79,3 +80,7 @@ class SimInterface(BioloidInterface):
         for servo in servos:
             self.positions[servo.id] = servo.desired_position
         self.sync_write_count += 1
+        self.torque_on = True
+
+    def torque_off_all(self):
+        self.torque_on = False

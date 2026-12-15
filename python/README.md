@@ -13,6 +13,7 @@ is no longer needed, and `simple_pid` went with the old dead-reckoning navigator
     python3 -m roz                         # stand, then take missions from the URC
     python3 -m roz --mission Wander        # no URC: stand and run one mission now
     python3 -m roz --sim --mission "Quick Trip" --echo   # no hardware at all
+    python3 -m roz --mission Straight --seconds 1         # bench test: stand, walk 1 s, lie down
     python3 -m roz.tools scan | voltage | pose | sensors | led ID
 
 Ports default to `/dev/ttyACM0` (servo bus) and `/dev/ttyAMA0` (URC bridge). Override them with
@@ -56,11 +57,19 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Run flow
 
-1. Connect, open the URC link, stand up (2 s slow-in/slow-out to `standing_pose()`), then pause.
-2. Wait for `MISSION-STARTED` from the URC, which picks the navigator by mission name.
-3. A 20 ms cycle runs sensors, IK and gait, then the navigator, while unpaused. `MISSION-STATUS`
-   pauses and resumes. Telemetry goes out every 100 ms.
-4. `MISSION-ENDED` finishes the navigator, then the flow returns to step 1.
+1. Connect, open the URC link, and wait (lying down, torque off) for `MISSION-STARTED`, which picks
+   the navigator by mission name.
+2. Stand up in two stages: coxas, head and tail swing to their standing positions with the legs
+   still folded (1 s), then the legs unfold to `standing_pose()` (2 s), all slow-in/slow-out.
+3. A 20 ms cycle runs sensors, IK and gait, then the navigator, while unpaused. Cycles start on a
+   fixed 20 ms grid. `MISSION-STATUS` pauses and resumes. Telemetry goes out every 100 ms.
+4. The mission ends (`MISSION-ENDED`, the navigator finishing, the watchdog, `--seconds`, or
+   Ctrl-C; a second Ctrl-C exits at once):
+   - **finish the step:** the speeds ramp to zero while the gait keeps stepping, ending where the
+     leg pairs swap over (all four feet down), then the standing pose;
+   - **lie down:** the legs fold (1.5 s), then the coxas, head and tail move to `LYING_POSE` (1 s);
+   - **torque off** (one broadcast write), so the servos don't hum.
+5. Back to step 1.
 
 ## Changes from the old rPi Python
 
@@ -91,6 +100,11 @@ These are robustness and smoothness fixes; none changes the kinematics or naviga
   and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose
   (`623 402 447 578 446 567 446 649 456 571 445 566`) and jumped from it into the gait in one
   20 ms frame, by up to ~50 servo units.
+- Missions end by finishing the step, lying down and turning torque off (see Run flow). The
+  Smalltalk stopped where it was and left the servos holding the pose; between URC missions it
+  stood and waited, where this waits lying down and stands up when the mission starts.
+- The control loop runs on a fixed 20 ms grid. The Smalltalk slept "20 ms minus the work" each
+  cycle, which ran at about 21 ms on the Pi (each sleep overshoots), so the gait was ~5% slow.
 - Quick Trip no longer writes heading, delta heading and distance to zone to the text log every
   cycle (five lines per cycle while turning), which meant about 100 SD card appends a second. The
   same values are in the cycle log (`heading`, `yaw`, `pos`, `tgt_pos`).

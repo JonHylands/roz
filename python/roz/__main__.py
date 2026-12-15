@@ -30,10 +30,12 @@ def main():
     parser.add_argument('--log-port', type=int, default=int(os.getenv('ROZ_LOG_PORT', cyclelog.DEFAULT_PORT)),
                         help='TCP port for the live cycle log stream (default %(default)s)')
     parser.add_argument('--no-cycle-log', action='store_true', help='do not run the cycle log process')
+    parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
     args = parser.parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port)
+    robot.mission_seconds = args.seconds
     if args.sim:
         from .sim import SimInterface
         robot.interface = SimInterface(robot)
