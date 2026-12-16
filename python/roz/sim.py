@@ -51,6 +51,7 @@ class SimInterface(BioloidInterface):
             table[bus.AX_PRESENT_POSITION:bus.AX_PRESENT_POSITION + 2] = struct.pack('<H', self.positions[dev_id])
             table[bus.AX_PRESENT_VOLTAGE] = 120
             table[bus.AX_PRESENT_TEMPERATURE] = 40
+            table[bus.AX_TORQUE_ENABLE] = 1 if self.torque_on else 0
             return bytes(table[address:address + length])
         if dev_id == HEAD_BOARD_ID:
             self._advance_yaw()

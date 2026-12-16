@@ -366,6 +366,10 @@ class Robot:
 
     CYCLE_TIME_MS = 20
     TELEMETRY_INTERVAL_MS = 100
+    # The URC's SENSORS screen, between missions: sensors at 10 Hz, servo health at 2 Hz.
+    SENSORS_INTERVAL_MS = 100
+    SERVOS_INTERVAL_MS = 500
+    POSE_SERVO_IDS = ()         # servos whose positions pose the drawing seen from above (subclasses set it)
     BASIC_TRANSITION_MS = 2000
     # Mission end: finish the step, lie down in two stages, then torque off.
     LIE_DOWN_FOLD_MS = 1500     # stage 1: femurs and tibias; coxas, head and tail stay put
@@ -387,6 +391,9 @@ class Robot:
         self.run_ik = True
         self.paused = False
         self.voltage = None
+        # Set from the URC's receive thread; the main thread does the bus work.
+        self.sensors_streaming = False  # the URC's SENSORS screen is open
+        self.pending_torque = None      # True / False: turn every servo's torque on / off
         self.navigator = None
         self.cycle_log = None  # a cyclelog.CycleLog, if the cycle log is running
         self.ik_step = None
@@ -668,7 +675,14 @@ class Robot:
             self.mission_started = False
         elif packet_type == 'MISSION-STARTED':
             self.set_navigator_from(packet.get('mission_name'))
+            self.sensors_streaming = False
             self.mission_started = True
+        elif packet_type == 'SENSORS-START':
+            self.sensors_streaming = True
+        elif packet_type == 'SENSORS-STOP':
+            self.sensors_streaming = False
+        elif packet_type == 'TORQUE':
+            self.pending_torque = bool(packet.get('on'))
 
     def set_mission_status(self, paused):
         if paused:
@@ -701,6 +715,90 @@ class Robot:
     def send_telemetry_packet(self):
         if self.urc_interface is not None:
             self.urc_interface.send_packet(self.telemetry_packet())
+
+    # -- URC SENSORS screen (between missions) ---------------------------------
+
+    def sensors_packet(self):
+        """Read the head and power boards and the pose servos; the URC's "sensors" packet."""
+        sm = self.sensor_manager
+        sm.sensor_group.update()
+        sm.power.update()
+        sm.button.update()
+        packet = {'type': 'sensors'}
+        ranges = [sm.front_range, sm.front_left_range, sm.front_right_range, sm.left_range, sm.right_range]
+        if all(r.range is not None for r in ranges):
+            packet['rng'] = [r.range for r in ranges]
+            packet['raw'] = [r.raw for r in ranges]
+        imu = sm.imu
+        if imu.pitch is not None:
+            packet['imu'] = [imu.pitch, imu.roll, imu.yaw]
+        if sm.flow.x is not None:
+            packet['flow'] = [sm.flow.x, sm.flow.y]
+        if self.voltage is not None:
+            packet['rv'] = self.voltage
+        packet['ps'] = sm.power.status
+        packet['btn'] = 1 if sm.button.pressed else 0
+        try:
+            packet['pose'] = [self.interface.read_u16(i, bus.AX_PRESENT_POSITION) for i in self.POSE_SERVO_IDS]
+        except BusError as e:
+            log('Error reading pose for the URC: {}'.format(e), 'URC')
+        return packet
+
+    def servos_packet(self):
+        """Every servo's temperature, voltage (x 10) and torque; the URC's "servos" packet.
+        A servo that doesn't answer reads as zeros."""
+        temps, volts, torque = [], [], []
+        for servo_id in range(1, self.SERVO_COUNT + 1):
+            try:
+                v, t = self.interface.read_data(servo_id, bus.AX_PRESENT_VOLTAGE, 2)
+                q = self.interface.read_u8(servo_id, bus.AX_TORQUE_ENABLE)
+            except BusError as e:
+                log('Error reading servo {} for the URC: {}'.format(servo_id, e), 'URC')
+                v, t, q = 0, 0, 0
+            temps.append(t)
+            volts.append(v)
+            torque.append(1 if q else 0)
+        answered = sorted(v for v in volts if v)
+        if answered:
+            self.voltage = answered[len(answered) // 2] / 10.0
+        return {'type': 'servos', 't': temps, 'v': volts, 'q': torque}
+
+    def set_torque(self, on):
+        """All servos' torque on or off. On holds each servo where it is now: its goal is set to its
+        present position first (an AX-12 turns torque on when it gets a goal, and would otherwise
+        drive to whatever goal it last had)."""
+        if not on:
+            log('URC: torque off')
+            self.interface.torque_off_all()
+            return
+        log('URC: torque on, holding the present pose')
+        try:
+            self.update_servo_positions()
+        except BusError as e:
+            log('ERROR: not turning torque on, positions unread: {}'.format(e), 'URC')
+            return
+        for servo in self.servos:
+            servo.desired_position = servo.position
+        self.interface.sync_write_positions(self.servos)
+
+    def wait_for_mission(self):
+        """Wait for the URC to start a mission, serving its SENSORS screen meanwhile."""
+        sensors = Metro(self.SENSORS_INTERVAL_MS)
+        servos = Metro(self.SERVOS_INTERVAL_MS)
+        while not self.mission_started:
+            torque, self.pending_torque = self.pending_torque, None
+            try:
+                if torque is not None:
+                    self.set_torque(torque)
+                if self.sensors_streaming and self.urc_interface is not None:
+                    # One packet per pass, so the two never go out back to back in one burst.
+                    if sensors.check():
+                        self.urc_interface.send_packet(self.sensors_packet())
+                    elif servos.check():
+                        self.urc_interface.send_packet(self.servos_packet())
+            except BusError as e:
+                log('ERROR serving the URC sensors screen: {}'.format(e), 'URC')
+            time.sleep(0.01 if self.sensors_streaming else 0.1)
 
     # -- running --------------------------------------------------------------
 
@@ -747,8 +845,7 @@ class Robot:
                 self.setup_to_run(stand=False)
                 self.mission_started = False
                 log('Waiting for mission start')
-                while not self.mission_started:
-                    time.sleep(0.1)
+                self.wait_for_mission()
                 self.stand_up()
                 self.run_with(self.navigator_class(self))
         except KeyboardInterrupt:
@@ -881,6 +978,9 @@ class Robot:
 
 class Roz(Robot):
     SERVO_COUNT = 16
+    # Seen from above only these move Roz's outline: the coxas (LF, RF, LR, RR), Head Yaw, Tail
+    # Base and Tail End, in the order the URC expects them in "pose".
+    POSE_SERVO_IDS = (1, 2, 7, 8, 13, 14, 15)
     BODY_HALF_LENGTH = 84  # X offset of the coxa pivots from body center (mm)
     BODY_HALF_WIDTH = 49   # Y offset of the coxa pivots from body center (mm)
     COXA_LENGTH = 52

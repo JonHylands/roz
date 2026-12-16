@@ -7,6 +7,34 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
+## Where we left off (2026-12-16, evening)
+
+**Committed and pushed:** support for URC-LARGE's new SENSORS screen (the URC side is in
+`../urc-large`, notes in its `docs/next-steps.md`). All 71 tests pass.
+- `robot.py`: the URC can send `SENSORS-START` / `SENSORS-STOP` and `TORQUE {"on": bool}`.
+  `run()` now waits in `wait_for_mission()`, which serves the screen while waiting.
+  - It sends `sensors_packet()` at 10 Hz: ranges (averaged and raw), the IMU, flow, power,
+    the button, and `pose`, the present positions of `POSE_SERVO_IDS` (the coxas, Head Yaw,
+    Tail Base and Tail End: all that changes the outline seen from above).
+  - It sends `servos_packet()` at 2 Hz: every servo's temperature, voltage and torque. It also
+    sets `self.voltage`.
+  - The two packets go out on separate passes of the loop.
+  - `MISSION-STARTED` ends the screen.
+- `set_torque(on)`: off is the broadcast torque-off. On reads every position first and writes it
+  back as the goal, so torque comes on holding the present pose rather than driving to an old
+  goal.
+- The receive thread only sets flags (`sensors_streaming`, `pending_torque`); the main thread
+  does all the bus work.
+- `sim.py`: the fake bus reports torque enable. `urc.py`: its docstring lists the new packets.
+- Tests: `test_sensors_screen_packets`, `test_torque_on_holds_the_present_pose` and
+  `test_wait_for_mission_serves_the_sensors_screen`. The worst-case packets are under 250 bytes.
+
+**To check on the robot** (with the URC's SENSORS screen open): that torque-on doesn't jump; that
+the IMU numbers are degrees; which way the flow axes go; and whether the URC's posed drawing
+matches. That includes which way Head Yaw and the tail bends turn it (the same open question as
+task 8), and whether the fixed 107.7 mm foot reach looks wrong lying down. If it does, add the
+femur and tibia positions to `pose`.
+
 ## Where we left off (2026-12-15, evening)
 
 Everything is committed and pushed. Done today, without the robot: the run timeline viewer (task 1a/17: live at 10 FPS, the map with Roz posed from the servo goals, follow Roz, replay at 1–10×), the analysis script (task 2), the heading wrap (6a), the dead-reckoning scale (6b), the 2D sim with Roz's real footprint and four worlds (20a), and stuck detection and escape (8). Wander also turns toward the open side in corners and flips a coin to explore openings in a wall it's following (see `python/README.md`).

@@ -6,7 +6,11 @@ relays newline-terminated JSON over the Pi's UART at 1 Mbaud.
 From the URC:  {"type": "MISSION-STARTED", "mission_name": "Quick Trip"}
                {"type": "MISSION-STATUS", "paused": true}
                {"type": "MISSION-ENDED"}
-To the URC:    telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle
+               {"type": "SENSORS-START"} / {"type": "SENSORS-STOP"}   the SENSORS screen, between missions
+               {"type": "TORQUE", "on": true}                         all servos
+To the URC:    telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
+               {"type": "sensors", rng, raw, imu, flow, rv, ps, btn, pose}  10 Hz while SENSORS is open
+               {"type": "servos", t, v, q}                                   2 Hz while SENSORS is open
 """
 
 import json
