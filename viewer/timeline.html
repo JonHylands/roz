@@ -37,7 +37,7 @@
   #side { width: 380px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); min-height: 0; }
   #mapPane { height: 360px; flex: none; border-bottom: 1px solid var(--line); resize: vertical; overflow: hidden; min-height: 160px; position: relative; }
   #mapCanvas { display: block; cursor: grab; }
-  #mapFollowBox { user-select: none; white-space: nowrap; }
+  #mapFollowBox, #compactBox { user-select: none; white-space: nowrap; }
   #mapLegend { height: 20px; padding: 2px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #detail { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
   #detail h2 { font-size: 13px; margin: 0 0 4px; }
@@ -92,6 +92,7 @@
   <button id="liveBtn" title="Follow a run as it happens, from python3 -m roz.receiver --live">Live</button>
   <label id="followBox" style="display:none" title="Keep the newest second in view (scrolling up turns this off)"><input type="checkbox" id="follow" checked> follow</label>
   <label id="mapFollowBox" title="Keep Roz in the middle of the map, as near as the map's edges allow (zoom in to see it move). Dragging the map turns this off."><input type="checkbox" id="mapFollow"> follow Roz</label>
+  <label id="compactBox" title="Show only the time, the navigator state and the events, for a narrow screen such as a tablet (the readings are still in the detail panel when you click a row). On by itself the first time on a narrow screen."><input type="checkbox" id="compact"> compact</label>
   <span id="liveStatus" class="mono" style="color:var(--muted)"></span>
   <span id="status" style="color:var(--muted)"></span>
 </header>
@@ -1245,8 +1246,11 @@ function makeLanes(r) {
       return lines.join('\n');
     },
   });
+  // Compact (for a tablet): only what Roz is doing and what it said. Every reading is still in the detail panel.
+  if (document.getElementById('compact').checked) return L.filter(l => COMPACT_LANES.has(l.id));
   return L;
 }
+const COMPACT_LANES = new Set(['time', 'mission', 'nav', 'dec', 'events']);
 
 const cssCache = {};
 function getCss(name) { return cssCache[name] || (cssCache[name] = getComputedStyle(document.documentElement).getPropertyValue(name).trim()); }
@@ -2302,6 +2306,15 @@ function drawMap() {
   const follow = document.getElementById('mapFollow');
   follow.checked = localStorage.getItem('rozMapFollow') === '1';
   follow.onchange = () => { localStorage.setItem('rozMapFollow', follow.checked ? '1' : '0'); requestDraw(); };
+  const compact = document.getElementById('compact');
+  const saved = localStorage.getItem('rozCompact');
+  compact.checked = saved == null ? window.innerWidth < 1500 : saved === '1';
+  compact.onchange = () => {
+    localStorage.setItem('rozCompact', compact.checked ? '1' : '0');
+    if (!run) return;
+    lanes = makeLanes(run);
+    layout();
+  };
   new ResizeObserver(() => requestDraw()).observe(MAP.pane);
   initSplitter();
 })();

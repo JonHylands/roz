@@ -58,6 +58,12 @@ context. The run menu lists every run found: cycle-log runs first, then each run
 - Lanes without data in a run are hidden. Text-only runs show the navigator state from the FSM
   lines, bus voltage, and heading and distance to zone from the old per-cycle chatter lines.
 
+**Compact.** The **compact** checkbox in the toolbar hides the reading columns (the ranges,
+pitch, heading, fwd, rot, zone and volts), leaving the time, the navigator state and the events,
+for a narrow screen such as a tablet; the readings are still in the detail panel when you click a
+row. It turns itself on the first time the page opens on a screen narrower than 1500 px, then
+remembers your choice. On the robot, the URC's run screen shows the bus voltage.
+
 **Replay.** For a cycle-log run that isn't live, **▶ Replay** plays it back in real time from the
 selected cycle (or the start), as if it were arriving live: the timeline moves through the seconds
 (cycle by cycle in an expanded second) and the map and Roz follow every cycle. The map draws only
