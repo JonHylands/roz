@@ -323,7 +323,7 @@ def volts(run):
     out = []
     for e in run.events:
         m = str(e.get('msg', ''))
-        if m.startswith('Bus voltage ') and m.endswith(' volts'):
+        if m.startswith('Bus voltage ') and (m.endswith(' volts') or ' volts (servo ' in m):
             try:
                 out.append(float(m.split()[2]))
             except (IndexError, ValueError):

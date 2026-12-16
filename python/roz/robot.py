@@ -590,7 +590,9 @@ class Robot:
             log('Error - failed to read voltage/temperature on servo {}: {}'.format(servo_id, e))
             return None
         self.voltage = data[0] / 10.0
-        log('Bus voltage {} volts'.format(self.voltage))
+        # Which servo read it, since each reads its own connector under its own load (not in the Smalltalk).
+        name = next((n for n, j in self.joints.items() if j.servo.id == servo_id), '?')
+        log('Bus voltage {} volts (servo {}, {})'.format(self.voltage, servo_id, name))
         temperature = data[1]
         self.servo_with_id(servo_id).temperature = temperature
         if self.voltage < self.MIN_VOLTAGE:
