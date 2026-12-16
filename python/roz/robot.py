@@ -114,8 +114,8 @@ class RobotAppendage:
 class RobotHead(RobotAppendage):
     # Head yaw in servo units: 1024 over 300 degrees. HEAD_YAW_SIGN converts to the heading frame
     # (positive = right, as RANGE_ANGLES): -1 says a higher position turns the head left. That is
-    # inferred from the old rPi scan putting its readings in right, front, left order; check it on
-    # the robot (command Head Yaw a little above 511 and see which way it turns).
+    # inferred from the old rPi scan putting its readings in right, front, left order, and checked
+    # on the robot 2026-12-16 (tools/jointcheck.py: Head Yaw 661 turns the head left).
     YAW_CENTRE = 511
     YAW_DEGREES_PER_UNIT = 300 / 1024
     YAW_SIGN = -1
@@ -138,9 +138,10 @@ class RobotTail(RobotAppendage):
     # Curling the tail's last segment sideways while turning in place, toward the inside of the turn,
     # and while stepping sideways, toward the trailing side (Jon), keeps its tip (322 mm behind the centre) from sweeping into chair legs. CURL_UNITS is how
     # far Tail End moves from 511 when fully curled to the right (a higher position bends it right:
-    # assumed, as the viewer's `tail` header says); curling left is the same the other way. None
-    # (off) until checked on the robot. The sim turns it on.
-    CURL_UNITS = None
+    # checked on the robot 2026-12-16); curling left is the same the other way. 300 units (about
+    # 88 degrees) each way clears the rear legs (checked on the stand 2026-12-16), and is what the
+    # sim uses.
+    CURL_UNITS = 300
     CURL_STEP = 0.05        # fraction of the full curl per cycle (0.4 s to curl or straighten)
 
     def __init__(self, name, joints, robot=None):

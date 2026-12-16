@@ -512,6 +512,18 @@ class StraightNavigator(SimpleNavigator):
         self.robot.rotation_speed = 0
 
 
+class SidestepNavigator(SimpleNavigator):
+    """Step sideways at the escape's speed (side_speed 60, positive assumed right). A bench test,
+    for checking which way positive side_speed moves the body; not in the Smalltalk."""
+    name = 'Sidestep Navigator'
+    SIDE_SPEED = 60
+
+    def enter_walking(self):
+        self.robot.forward_speed = 0
+        self.robot.rotation_speed = 0
+        self.robot.motion.side_speed = self.SIDE_SPEED
+
+
 # =============================================================================
 
 class LidarScanNavigator(Navigator):
@@ -594,5 +606,6 @@ MISSIONS = {
     'Quick Trip': QuickTripNavigator,
     'Simple': SimpleNavigator,
     'Straight': StraightNavigator,
+    'Sidestep': SidestepNavigator,
     'Lidar Scan': LidarScanNavigator,
 }

@@ -150,7 +150,7 @@ at the end), with Jon's agreement.
   and turning in place that doesn't turn (`stuck.py`) and, when stuck, scan 270 degrees with the
   head (`scan.py`), back up or sidestep (each watched by the flow), turn to the widest gap the body
   fits through and hand back (Quick Trip walks a 300 mm detour first). See task 8 in the work list.
-  Dead reckoning now adds the sideways motion (`side_speed`, positive assumed right), and goes back
+  Dead reckoning now adds the sideways motion (`side_speed`, positive right: checked on the robot 2026-12-16), and goes back
   to where Roz was when it's judged stuck. `RobotTail` bends its last segment sideways while turning in
   place (toward the inside of the turn) and while stepping sideways (toward the trailing side); `CURL_UNITS` is None (off) on the robot until checked, and the sim turns it on. The
   head yaw follows `RobotHead.yaw_position`, which only the scan moves; it stays at 511 otherwise. States show as `Stuck: ...` in the cycle log and the

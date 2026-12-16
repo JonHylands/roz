@@ -17,7 +17,7 @@ from roz import analyse, cyclelog, log
 from roz.interface import BusError, build_packet
 from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, StraightNavigator, steer_towards
 from roz.receiver import LiveHub, RunWriter, serve_live
-from roz.robot import RobotTail, Roz, generate_step_positions
+from roz.robot import Roz, generate_step_positions
 from roz.scan import Scanner
 from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
@@ -170,7 +170,7 @@ class URCTests(unittest.TestCase):
         robot = make_robot()
         robot.set_navigator_from('No Such Mission')
         self.assertIs(robot.navigator_class, RandomWalkNavigator)
-        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Lidar Scan'})
+        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Sidestep', 'Lidar Scan'})
 
     def test_telemetry_fits_espnow(self):
         robot = make_robot()
@@ -676,12 +676,13 @@ class StuckTests(unittest.TestCase):
         for _ in range(50):
             robot.update()
         self.assertEqual(robot.tail.curl, 1.0)
+        self.assertEqual(robot.joints['Tail End'].servo.desired_position, 811)   # 300 units right, checked on the robot
         robot.motion.side_speed = 0
         robot.motion.rotation_speed, robot.motion.forward_speed = 0.5, 120    # turning while walking: straight
         for _ in range(30):
             robot.update()
         self.assertEqual(robot.tail.curl, 0.0)
-        self.assertFalse(RobotTail.CURL_UNITS)         # off on the robot until its direction is checked
+        self.assertEqual(robot.joints['Tail End'].servo.desired_position, 511)
 
     def test_walking_in_place_against_something_in_view(self):
         self.assertLess(self.feed(400, lambda i: 600, 0), 130)      # judged after 3 gait cycles (2.4 s)

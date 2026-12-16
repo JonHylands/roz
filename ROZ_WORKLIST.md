@@ -181,15 +181,20 @@ In the sim kitchen (`--world chairs`), with the footprint:
 - With the earlier circle body, the same runs gave: pins 4.4 s at most, all 14 caught, no false alarms in the room, corridor, flow scales 0.3 and 4, 4× flow noise and 40% slip; ranges alone caught 7 of 12, flow alone 13 of 14.
 
 Still to do:
-- On the stand, check which way a higher Head Yaw turns the head. The first scan's summary says whether `YAW_SIGN` looks reversed; the scan's angles come from the IMU either way.
+- ~~On the stand, check which way a higher Head Yaw turns the head.~~ Done 2026-12-16 (`tools/jointcheck.py`): a higher Head Yaw turns the head left, so `YAW_SIGN = -1` is right.
 - On the stand and the floor, the blocked-walk run, to see:
   - whether the flow works (task 7);
   - what pitch and roll do while pinned (every `Stuck` event logs the swings);
   - the real flow scale (each `Stuck` event logs the learned scale).
-- On the stand, check that legs in the air don't count as stuck. Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must. Use `--no-stuck` for bench runs until then.
+- **Robot runs, 2026-12-16** (logs in `logs/runs/2026-12-16_*`, wall power):
+  - Stand, head over the table: legs in the air **do** count as stuck. The turn-in-place watch fired (115° commanded, the IMU turned -6°, flow 45 counts), so keep `--no-stuck` for bench runs. With the head hanging off the table edge (the flow sensor seeing the floor ~1 m down) there was no stuck in 20 s, but that set-up isn't representative. The escape ran on the robot for the first time: the scan's IMU agreed with the head yaw (-82° for -89°), and every move and the rotation were correctly judged blocked by the flow.
+  - Floor, Roz held by Jon within a second of walking: detected after ~4 s, on the front range alone (the flow scale was never learned, as Roz never walked free). **Bug:** the escape's back-up reported "got 511 mm: free" in 0.8 s while Jon held Roz. With no learned scale, flow distances mean nothing; a move must not count as free until the scale is known (or use the range instead).
+  - Floor, to learn the scale (walk free 5 s, then hold): Roz reached the bins under the desk and kept turning from them, then the low-voltage watchdog stopped it. Not done: the office floor is too small for 5 s of free walking, so this needs a bigger space (or Roz pointed along the longest clear stretch).
+  - **The low-voltage watchdog trips on wall power:** one bus reading of 9.4 V (from 12.1 V a reading before) ends the run, twice this morning. Ported as the Smalltalk does it; it needs several low readings in a row, or an average, before floor testing can go on.
+- ~~On the stand, check that legs in the air don't count as stuck.~~ They do (above). Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must. Use `--no-stuck` for bench runs until then.
 - The rear look before backing up; the back-up is blind for now. The scan's ±135° corners see part of the rear.
-- On the stand, check which way `side_speed` moves the body (positive is assumed right) and the real distance per cycle sideways.
-- Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.
+- ~~Check which way `side_speed` moves the body and the real distance sideways.~~ Done 2026-12-16 on the floor (`--mission Sidestep --seconds 1`): positive steps right, as assumed; about 6" (150 mm) for 1 s at side_speed 60 plus the finishing step, roughly the assumed 150 mm/s.
+- ~~Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.~~ Done 2026-12-16: a higher Tail End bends the tail right, as assumed; 300 units each way clears the rear legs, so `CURL_UNITS = 300` (as in the sim).
 - Task 10's servo load would say which leg is caught, so the sidestep wouldn't have to guess.
 - SQUAL as a gate on the flow, after task 5.
 
