@@ -37,6 +37,8 @@ def main():
     parser.add_argument('--live', action='store_true',
                         help='also serve the live timeline viewer (http://localhost:8765/), as roz.receiver --live does')
     parser.add_argument('--live-port', type=int, default=8765, help='its port (default %(default)s)')
+    parser.add_argument('--live-host', default='127.0.0.1',
+                        help='address to serve it on (default %(default)s; 0.0.0.0 for other machines, e.g. a tablet)')
     parser.add_argument('--trip-mm', type=float,
                         help='Quick Trip: distance to the end zone in mm (default 4630, the competition length)')
     parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
@@ -62,7 +64,7 @@ def main():
     if args.live:
         if args.no_cycle_log:
             parser.error('--live needs the cycle log')
-        start_live_viewer(args.log_port, args.live_port)
+        start_live_viewer(args.log_port, args.live_port, args.live_host)
     cyclelog.pin_to_core(cyclelog.CORE_CONTROL)
     try:
         run(robot, args)
@@ -71,15 +73,16 @@ def main():
             robot.cycle_log.stop()
 
 
-def start_live_viewer(log_port, live_port):
+def start_live_viewer(log_port, live_port, live_host='127.0.0.1'):
     """Serve the live viewer from this process, fed from the cycle log's stream on this machine."""
     import threading
     from . import receiver
     hub = receiver.LiveHub()
-    receiver.serve_live(hub, '127.0.0.1', live_port)
+    receiver.serve_live(hub, live_host, live_port)
     writer = receiver.RunWriter(None, quiet=True, hub=hub)   # the logger already saves the runs
     threading.Thread(target=receiver.receive, args=('localhost', log_port, writer, 0.5, False, False), daemon=True).start()
-    print('live viewer: http://localhost:{}/'.format(live_port), flush=True)
+    print('live viewer: http://localhost:{}/'.format(live_port)
+          + ('' if live_host in ('127.0.0.1', 'localhost') else ' (and from other machines at this one\'s address)'), flush=True)
 
 
 def run(robot, args):

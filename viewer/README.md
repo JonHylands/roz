@@ -80,7 +80,8 @@ time (`LIVE_SPARE`), and keeps the newest second in view ("follow"); scrolling u
 the bottom starts it again. Joining mid-run loads the run so far. The status line says whether the
 robot link is up. The receiver still saves every run to `logs/runs/`, so finished runs can be opened
 later as files. A page opened from `file://` can go live too: press **Live** and give the
-receiver's address. To watch from the other desktop, start the receiver with `--live-host 0.0.0.0`.
+receiver's address. To watch from the other desktop or a tablet, start the receiver (or the `--sim --live` run) with
+`--live-host 0.0.0.0` and open `http://<this machine's address>:8765/` there (`hostname -I` shows it).
 Without the robot, `python3 -m roz --sim --mission Wander --seconds 60` feeds the same stream from
 the fake bus (run the receiver with `--host localhost`).
 
