@@ -11,6 +11,7 @@ the same JSON packets:
                           {"robot": "ROZ", "server": ...}, then each packet
                           the robot sends, one JSON object per message
     POST /urc/send        one packet from the URC, as a JSON object
+    POST /urc/log         a line of text for the robot's log (the page's errors)
 
 Every connected page gets every packet. A packet from any page goes to
 on_packet(packet), called on the HTTP server's thread.
@@ -64,6 +65,7 @@ class URCWebServer:
             daemon_threads = True
             allow_reuse_address = True
 
+        Server.handle_error = quiet_errors
         self.httpd = Server((self.host, self.port), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, name='urc-web', daemon=True)
         self.thread.start()
@@ -113,6 +115,14 @@ class URCWebServer:
                 self.clients.remove(q)
 
 
+def quiet_errors(httpd, request, client_address):
+    """Phones drop idle connections all the time: say nothing about resets, as before about the rest."""
+    import sys
+    if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, TimeoutError)):
+        return
+    socketserver.BaseServer.handle_error(httpd, request, client_address)
+
+
 def make_handler(server):
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -140,7 +150,8 @@ def make_handler(server):
             super().do_GET()
 
         def do_POST(self):
-            if self.path.split('?')[0] != '/urc/send':
+            path = self.path.split('?')[0]
+            if path not in ('/urc/send', '/urc/log'):
                 self.send_error(404)
                 return
             length = int(self.headers.get('Content-Length') or 0)
@@ -148,6 +159,12 @@ def make_handler(server):
                 self.send_error(400, 'bad length')
                 return
             body = self.rfile.read(length)
+            if path == '/urc/log':
+                self.send_response(204)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                server.log('web URC {}: {}'.format(self.client_address[0], body.decode(errors='replace')[:2000]))
+                return
             try:
                 packet = json.loads(body)
             except ValueError:
