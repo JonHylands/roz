@@ -390,6 +390,8 @@ class Robot:
         self.urc_web_dir = urc_web_dir
         self.interface = interface
         self.urc_interface = None
+        from .control import URCControl
+        self.urc_control = URCControl(self.send_to_urc, self.on_urc_handover)
         self.joints = {name: RobotJoint(name, *definition) for name, definition in self.JOINT_DEFINITIONS.items()}
         self.motion = Motion()
         self.orientation = Orientation()
@@ -412,6 +414,7 @@ class Robot:
         self.mission_seconds = None  # end missions after this long (bench tests), or None
         self.navigator_class = self.default_navigator_class()
         self.mission_started = False
+        self.mission_name = None        # as the URC named it in MISSION-STARTED
         self.build()
         self.sensor_manager = SensorManager(self)
 
@@ -482,7 +485,7 @@ class Robot:
             except OSError as e:
                 log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')
         if links:
-            self.urc_interface = URCLinks(links)
+            self.urc_interface = URCLinks(links, default_to=lambda: self.urc_control.controller)
 
     # -- movement -------------------------------------------------------------
 
@@ -710,8 +713,25 @@ class Robot:
 
     # -- URC ------------------------------------------------------------------
 
+    def send_to_urc(self, packet):
+        if self.urc_interface is not None:
+            self.urc_interface.send_packet(packet)
+
+    def on_urc_handover(self, old, new):
+        """Another URC has control: whatever the last one had open or running stops."""
+        if old is None:
+            return
+        self.sensors_streaming = False
+        if self.mission_started:
+            log('URC control handed over during a mission: ending it', 'URC')
+            if self.navigator is not None:
+                self.navigator.finished = True
+            self.mission_started = False
+
     def process_urc_packet(self, packet):
         log('Got URC packet: {}'.format(packet))
+        if not self.urc_control.admit(packet):
+            return
         packet_type = packet.get('type')
         if packet_type == 'MISSION-STATUS':
             self.set_mission_status(packet.get('paused'))
@@ -723,6 +743,12 @@ class Robot:
             self.set_navigator_from(packet.get('mission_name'))
             self.sensors_streaming = False
             self.mission_started = True
+        elif packet_type == 'SENSORS-START' and self.mission_started:
+            # The SENSORS, SERVOS and POWER screens are only for between missions: say why not, and
+            # the URC goes back to Roz's menu (another URC may have started this mission).
+            log('URC: SENSORS-START during a mission: busy', 'URC')
+            if self.urc_interface is not None:
+                self.urc_interface.send_packet({'type': 'busy', 'mission': self.mission_name or ''})
         elif packet_type == 'SENSORS-START':
             self.sensors_streaming = True
             # The SERVOS screen asks for servo packets faster than the SENSORS screen needs them.
@@ -759,6 +785,7 @@ class Robot:
             self.paused = False
 
     def set_navigator_from(self, mission_name):
+        self.mission_name = mission_name
         from .navigators import MISSIONS, RandomWalkNavigator
         self.navigator_class = MISSIONS.get(mission_name, RandomWalkNavigator)
 

@@ -7,6 +7,18 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
+## One URC in control (2026-12-17)
+
+Jon: one URC controls Roz; switching to another needs a handover. `roz/control.py`: the first URC
+heard has control and keeps it between missions; another asks (CONTROL-REQUEST), the controller
+allows or refuses (CONTROL-ANSWER); a controller not heard for 10 s (URCs say HELLO every 2 s)
+loses control to the next URC heard. A handover during a mission ends it. Only the controller's
+packets reach the robot; others are told who has control. Packets carry "urc" (bridge: the MAC;
+web: web-<page id>); Roz's carry "to" (URCLinks adds the controller). SENSORS-START during a
+mission is answered "busy". Tests: `tests/test_control.py`, plus two in test_roz.py.
+**Needs the new bridge files (urc-large/peer/urc_peer) on Roz's bridge.** Packets from an old
+bridge carry no "urc", and are let through as before.
+
 ## Mission start resets the servos (2026-12-17)
 
 Jon: whatever the URC changes on a servo must not carry into a run; Roz goes back to its own

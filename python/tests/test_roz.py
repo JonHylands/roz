@@ -239,6 +239,30 @@ class URCTests(unittest.TestCase):
         robot.set_servo_torque(3, False)
         self.assertEqual(sum(robot.servos_packet()['q']), 0)
 
+    def test_sensors_screens_are_refused_during_a_mission(self):
+        robot = make_robot()
+        sent = []
+        robot.urc_interface = type('U', (), {'send_packet': lambda self, p: sent.append(p)})()
+        robot.process_urc_packet({'type': 'MISSION-STARTED', 'mission_name': 'Wander'})
+        robot.process_urc_packet({'type': 'SENSORS-START', 'servos_ms': 200})
+        self.assertFalse(robot.sensors_streaming)
+        self.assertEqual(sent, [{'type': 'busy', 'mission': 'Wander'}])
+        robot.process_urc_packet({'type': 'MISSION-ENDED'})
+        robot.process_urc_packet({'type': 'SENSORS-START'})
+        self.assertTrue(robot.sensors_streaming)
+
+    def test_handover_ends_a_mission(self):
+        robot = make_robot()
+        a, b = '28:84:85:87:ba:74', 'web-k3x9'
+        robot.process_urc_packet({'type': 'MISSION-STARTED', 'mission_name': 'Wander', 'urc': a})
+        self.assertTrue(robot.mission_started)
+        robot.process_urc_packet({'type': 'MISSION-ENDED', 'urc': b})        # not in control: ignored
+        self.assertTrue(robot.mission_started)
+        robot.process_urc_packet({'type': 'CONTROL-REQUEST', 'urc': b})
+        robot.process_urc_packet({'type': 'CONTROL-ANSWER', 'urc': a, 'for': b, 'allow': True})
+        self.assertFalse(robot.mission_started)
+        self.assertEqual(robot.urc_control.controller, b)
+
     def test_mission_start_restores_servo_defaults(self):
         robot = make_robot()
         robot.interface.positions.update({1: 773, 3: 254})

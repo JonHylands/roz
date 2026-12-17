@@ -20,6 +20,8 @@ From the URC:  {"type": "MISSION-CATEGORIES"}                             -> cat
                {"type": "SENSORS-START", "servos_ms": 200}            the SERVOS screen: servos faster
                {"type": "TORQUE", "on": true}                         all servos
                {"type": "TORQUE", "id": 3, "on": true}                one servo (on holds where it is)
+               {"type": "HELLO"} / CONTROL-REQUEST / CONTROL-ANSWER   which URC controls Roz (control.py)
+               Every packet carries "urc", its sender's id (the bridge adds it); Roz's carry "to".
 To the URC:    {"type": "categories", "list": [{name, accent, count, desc}, ...]}
                {"type": "missions", "cat": name, "list": [{name, desc}, ...]}
                telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
@@ -41,10 +43,14 @@ DEFAULT_WEB_DIR = '~/urc-web'   # a copy of urc-large/web
 class URCLinks:
     """The URC links in use (the bridge's UART, the web URC): send_packet goes to all."""
 
-    def __init__(self, links):
+    def __init__(self, links, default_to=None):
         self.links = list(links)
+        self.default_to = default_to   # () -> the URC a packet without "to" is for (control.py)
 
     def send_packet(self, packet):
+        to = self.default_to() if self.default_to is not None and 'to' not in packet else None
+        if to is not None:
+            packet = dict({'to': to}, **packet)   # first, so the bridge finds it cheaply
         for link in self.links:
             link.send_packet(packet)
 

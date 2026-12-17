@@ -13,8 +13,12 @@ the same JSON packets:
     POST /urc/send        one packet from the URC, as a JSON object
     POST /urc/log         a line of text for the robot's log (the page's errors)
 
-Every connected page gets every packet. A packet from any page goes to
-on_packet(packet), called on the HTTP server's thread.
+Each page names itself with ?urc=<id> on both URLs (letters and digits, a
+random one per page). Its packets reach on_packet(packet) with "urc":
+"web-<id>" added, called on the HTTP server's thread, so the robot can tell
+its URCs apart (Roz: python/roz/control.py). A packet from the robot with
+"to": "web-<id>" goes to that page only, one "to" a handheld's MAC to no
+page, and any other to every page.
 
 Standard library only (Python 3.7+). The copy here is the original;
 Roz's python/roz/urc_web.py is a copy of it. tools/robot_sim.py --web
@@ -79,17 +83,24 @@ class URCWebServer:
             self.httpd.server_close()
             self.httpd = None
         with self.clients_lock:
-            for q in self.clients:
+            for _, q in self.clients:
                 q.put(None)
             self.clients = []
 
     # -- packets -------------------------------------------------------------
 
     def send(self, packet):
-        """Send a packet (a dict, or JSON text) to every connected page."""
-        data = packet if isinstance(packet, str) else json.dumps(packet, separators=(',', ':'))
+        """Send a packet (a dict, or JSON text) to the page its "to" names, else every page."""
+        if isinstance(packet, str):
+            data = packet
+            to = json.loads(packet).get('to') if packet.startswith('{"to":') else None
+        else:
+            data = json.dumps(packet, separators=(',', ':'))
+            to = packet.get('to')
         with self.clients_lock:
-            for q in self.clients:
+            for page, q in self.clients:
+                if isinstance(to, str) and to != page:
+                    continue
                 try:
                     q.put_nowait(data)
                 except queue.Full:
@@ -103,16 +114,23 @@ class URCWebServer:
         with self.clients_lock:
             return len(self.clients)
 
-    def _subscribe(self):
+    def _subscribe(self, page):
         q = queue.Queue(QUEUE_PACKETS)
         with self.clients_lock:
-            self.clients.append(q)
+            self.clients.append((page, q))
         return q
 
     def _unsubscribe(self, q):
         with self.clients_lock:
-            if q in self.clients:
-                self.clients.remove(q)
+            self.clients = [c for c in self.clients if c[1] is not q]
+
+
+def page_id(handler):
+    """'web-' and the page's ?urc= id, or its address if it gave none."""
+    from urllib.parse import parse_qs, urlsplit
+    given = (parse_qs(urlsplit(handler.path).query).get('urc') or [''])[0]
+    given = ''.join(c for c in given if c.isalnum())[:16]
+    return 'web-' + (given or handler.client_address[0])
 
 
 def quiet_errors(httpd, request, client_address):
@@ -176,6 +194,7 @@ def make_handler(server):
             self.send_response(204)
             self.send_header('Content-Length', '0')
             self.end_headers()
+            packet['urc'] = page_id(self)
             try:
                 server.on_packet(packet)
             except Exception as e:  # the robot's problem, not the page's
@@ -189,7 +208,7 @@ def make_handler(server):
             self.send_header('X-Accel-Buffering', 'no')
             self.end_headers()
             self.close_connection = True
-            q = server._subscribe()
+            q = server._subscribe(page_id(self))
             server.log('web URC connected from {} ({} open)'.format(self.client_address[0], server.connected))
             try:
                 hello = json.dumps({'robot': server.robot, 'server': server.server_name})
