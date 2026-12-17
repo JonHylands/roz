@@ -2,6 +2,7 @@
 
 import math
 import random
+import subprocess
 import time
 
 from . import interface as bus
@@ -400,6 +401,9 @@ class Robot:
         self.servo_health = None    # its last reading: (id, volts x 10, temp C), None if no answer
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
+        self.shutdown_requested = False  # the URC's POWER screen asked for the Pi to shut down
+        # What halts the Pi when the URC asks. None (the default, and with --sim): Roz only says it would.
+        self.shutdown_command = None
         self.pending_torque = []        # (servo id, or None for all; on) from the URC, in order
         self.servos_interval_ms = self.SERVOS_INTERVAL_MS  # the URC's SERVOS screen asks for faster
         self.navigator = None
@@ -733,6 +737,12 @@ class Robot:
                 log('URC: no servo {} to set torque on'.format(servo_id), 'URC')
             else:
                 self.pending_torque.append((servo_id, bool(packet.get('on'))))
+        elif packet_type == 'SHUTDOWN':
+            # From the URC's POWER screen: end any mission (Roz lies down), then halt the Pi (run).
+            log('URC asked to shut down the Pi', 'URC')
+            self.shutdown_requested = True
+            if self.navigator is not None:
+                self.navigator.finished = True
         elif packet_type == 'MISSION-CATEGORIES':
             from .navigators import categories_packet
             self.urc_interface.send_packet(categories_packet())
@@ -883,7 +893,7 @@ class Robot:
         """Wait for the URC to start a mission, serving its SENSORS screen meanwhile."""
         sensors = Metro(self.SENSORS_INTERVAL_MS)
         servos = Metro(self.SERVOS_INTERVAL_MS)
-        while not self.mission_started:
+        while not self.mission_started and not self.shutdown_requested:
             requests, self.pending_torque = self.pending_torque, []
             servos.interval = self.servos_interval_ms
             try:
@@ -948,14 +958,41 @@ class Robot:
                 self.mission_started = False
                 log('Waiting for mission start')
                 self.wait_for_mission()
+                if self.shutdown_requested:
+                    break
                 self.stand_up()
                 self.run_with(self.navigator_class(self))
+                if self.shutdown_requested:
+                    break
+            if self.shutdown_requested:
+                self.power_off()
         except KeyboardInterrupt:
             log('Interrupted')
         except Exception as e:
             log_exception(e)
         finally:
             self.finish()
+
+    SHUTDOWN_SECONDS = 20  # from the command until the Pi has halted (the URC counts it down)
+
+    def power_off(self):
+        """Shut the Pi down for the URC's POWER screen: torque off (Roz is lying down: a mission
+        ended first), tell the URC, then halt. The URC says when it should be safe to cut power."""
+        try:
+            self.torque_off()
+        except BusError as e:
+            log('Error turning torque off before shutting down: {}'.format(e))
+        if self.urc_interface is not None:
+            self.urc_interface.send_packet({'type': 'shutdown', 's': self.SHUTDOWN_SECONDS})
+        time.sleep(0.5)  # let the answer go out before the network does
+        if self.shutdown_command is None:
+            log('Would shut down the Pi now (no shutdown command: simulated)')
+            return
+        log('Shutting down the Pi: {}'.format(' '.join(self.shutdown_command)))
+        try:
+            subprocess.Popen(self.shutdown_command)
+        except OSError as e:
+            log('Error - could not shut down the Pi: {}'.format(e))
 
     def run_with(self, navigator):
         telemetry = Metro(self.TELEMETRY_INTERVAL_MS)

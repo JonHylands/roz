@@ -56,6 +56,8 @@ def main():
     robot.mission_seconds = args.seconds
     robot.trip_length_mm = args.trip_mm
     robot.stuck_detection = not args.no_stuck
+    if not args.sim:
+        robot.shutdown_command = ['sudo', '-n', 'shutdown', '-h', 'now']  # the URC's POWER screen
     if args.sim:
         if args.world == 'none':
             from .sim import SimInterface

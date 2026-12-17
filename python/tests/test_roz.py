@@ -282,6 +282,32 @@ class URCTests(unittest.TestCase):
         self.assertEqual(set(packet), {'rv', 'heading', 'pos', 't_pos', 't_name', 'nav', 'obstacle'})
         self.assertLess(len(json.dumps(packet)), 250)
 
+    def test_shutdown_from_the_urc(self):
+        """SHUTDOWN ends the wait (or a mission), turns torque off, answers, then halts the Pi."""
+        robot = make_robot()
+        sent = []
+        robot.urc_interface = mock.Mock(send_packet=sent.append)
+        robot.process_urc_packet({'type': 'SHUTDOWN'})
+        robot.wait_for_mission()  # returns at once
+        robot.shutdown_command = ['sudo', '-n', 'shutdown', '-h', 'now']
+        with mock.patch('roz.robot.subprocess.Popen') as popen, mock.patch('roz.robot.time.sleep'):
+            robot.power_off()
+        popen.assert_called_once_with(['sudo', '-n', 'shutdown', '-h', 'now'])
+        self.assertEqual(sent[-1], {'type': 'shutdown', 's': robot.SHUTDOWN_SECONDS})
+
+    def test_shutdown_simulated_halts_nothing(self):
+        robot = make_robot()
+        robot.urc_interface = mock.Mock()
+        with mock.patch('roz.robot.subprocess.Popen') as popen, mock.patch('roz.robot.time.sleep'):
+            robot.power_off()
+        popen.assert_not_called()
+
+    def test_shutdown_ends_a_mission(self):
+        robot = make_robot()
+        robot.navigator = QuickTripNavigator(robot)
+        robot.process_urc_packet({'type': 'SHUTDOWN'})
+        self.assertTrue(robot.navigator.finished)
+
     def test_servo_health_round_robin(self):
         """One servo's voltage and temperature a cycle, every servo in turn, into the cycle log."""
         from roz.cyclelog import cycle_record
