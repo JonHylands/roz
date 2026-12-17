@@ -683,6 +683,12 @@ class Robot:
             self.sensors_streaming = False
         elif packet_type == 'TORQUE':
             self.pending_torque = bool(packet.get('on'))
+        elif packet_type == 'MISSION-CATEGORIES':
+            from .navigators import categories_packet
+            self.urc_interface.send_packet(categories_packet())
+        elif packet_type == 'MISSION-LIST':
+            from .navigators import missions_packet
+            self.urc_interface.send_packet(missions_packet(packet.get('cat')))
 
     def set_mission_status(self, paused):
         if paused:

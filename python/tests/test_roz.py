@@ -187,6 +187,32 @@ class URCTests(unittest.TestCase):
         robot.process_urc_packet({'type': 'SENSORS-STOP'})
         self.assertFalse(robot.sensors_streaming)
 
+    def test_mission_catalog_for_the_urc(self):
+        from roz.navigators import MISSION_CATEGORIES, MISSIONS
+        robot = make_robot()
+        sent = []
+        robot.urc_interface = mock.Mock(send_packet=sent.append)
+        robot.process_urc_packet({'type': 'MISSION-CATEGORIES'})
+        cats = sent[-1]
+        self.assertEqual(cats['type'], 'categories')
+        self.assertEqual([c['name'] for c in cats['list']], [c['name'] for c in MISSION_CATEGORIES])
+        listed = []
+        for c in cats['list']:
+            self.assertRegex(c['accent'], '^[0-9A-Fa-f]{6}$')
+            robot.process_urc_packet({'type': 'MISSION-LIST', 'cat': c['name']})
+            missions = sent[-1]
+            self.assertEqual((missions['type'], missions['cat']), ('missions', c['name']))
+            self.assertEqual(len(missions['list']), c['count'])
+            for m in missions['list']:
+                self.assertIn(m['name'], MISSIONS)  # each one can be started
+                self.assertTrue(m['desc'])
+            listed += [m['name'] for m in missions['list']]
+            # The bridge splits long packets, up to 16 fragments of 244 bytes.
+            self.assertLess(len(json.dumps(missions, separators=(',', ':'))), 3904)
+        self.assertEqual(sorted(listed), sorted(MISSIONS))  # every mission is in a category
+        robot.process_urc_packet({'type': 'MISSION-LIST', 'cat': 'Nonesuch'})
+        self.assertEqual(sent[-1]['list'], [])
+
     def test_torque_on_holds_the_present_pose(self):
         robot = make_robot()
         robot.interface.positions.update({1: 773, 2: 225})

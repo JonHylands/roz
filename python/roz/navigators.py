@@ -609,3 +609,43 @@ MISSIONS = {
     'Sidestep': SidestepNavigator,
     'Lidar Scan': LidarScanNavigator,
 }
+
+
+# What the URC shows (it asks with MISSION-CATEGORIES, then MISSION-LIST for a
+# category): categories in display order, each with an accent colour (RRGGBB)
+# and a description, and their missions. A mission may name a run screen on
+# the URC ("screen"); without one the URC uses Roz's radar / map / body.
+MISSION_CATEGORIES = [
+    {'name': 'Normal', 'accent': '2196F3',
+     'desc': "Roz's walking missions. Each starts paused: tap the run screen to go.",
+     'missions': ['Wander', 'Quick Trip']},
+    {'name': 'Tests', 'accent': '26A69A',
+     'desc': 'Bench tests, for checking the gait, the IMU and the sensors.',
+     'missions': ['Simple', 'Straight', 'Sidestep', 'Lidar Scan']},
+]
+
+MISSION_DESCRIPTIONS = {
+    'Wander': 'Wanders forwards, veering away from obstacles at the sides and turning in place at '
+              'ones in front, for as long as you let it.',
+    'Quick Trip': 'Walks 4.63 m along its starting heading, turns around, and walks back to the start.',
+    'Simple': 'Turns in place: handy for checking the gait and the IMU.',
+    'Straight': 'Walks straight ahead, ramping up to full speed.',
+    'Sidestep': 'Steps sideways at the escape speed, to check which way positive side speed moves '
+                'the body.',
+    'Lidar Scan': 'Stands, then shifts the body forward and turns the head to one side, ready to '
+                  'scan. Unfinished: it stops once the body has shifted.',
+}
+
+
+def categories_packet():
+    """The answer to MISSION-CATEGORIES."""
+    return {'type': 'categories', 'list': [
+        {'name': c['name'], 'accent': c['accent'], 'count': len(c['missions']), 'desc': c['desc']}
+        for c in MISSION_CATEGORIES]}
+
+
+def missions_packet(category):
+    """The answer to MISSION-LIST for `category` (an empty list if there's no such category)."""
+    names = next((c['missions'] for c in MISSION_CATEGORIES if c['name'] == category), [])
+    return {'type': 'missions', 'cat': category,
+            'list': [{'name': n, 'desc': MISSION_DESCRIPTIONS.get(n, '')} for n in names if n in MISSIONS]}

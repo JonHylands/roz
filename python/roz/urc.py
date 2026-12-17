@@ -3,12 +3,20 @@
 The URC talks ESP-NOW to an ESP32 bridge on the robot (../urc/urc_peer), which
 relays newline-terminated JSON over the Pi's UART at 1 Mbaud.
 
-From the URC:  {"type": "MISSION-STARTED", "mission_name": "Quick Trip"}
+Packets are JSON lines of any length up to about 3.9 KB: the bridge splits
+longer ones into ESP-NOW-sized fragments (urc-large/peer/urc_peer, which must
+be installed on Roz's bridge for long packets to get through).
+
+From the URC:  {"type": "MISSION-CATEGORIES"}                             -> categories (navigators.py)
+               {"type": "MISSION-LIST", "cat": "Normal"}                  -> that category's missions
+               {"type": "MISSION-STARTED", "mission_name": "Quick Trip", "cat": "Normal"}
                {"type": "MISSION-STATUS", "paused": true}
                {"type": "MISSION-ENDED"}
                {"type": "SENSORS-START"} / {"type": "SENSORS-STOP"}   the SENSORS screen, between missions
                {"type": "TORQUE", "on": true}                         all servos
-To the URC:    telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
+To the URC:    {"type": "categories", "list": [{name, accent, count, desc}, ...]}
+               {"type": "missions", "cat": name, "list": [{name, desc}, ...]}
+               telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
                {"type": "sensors", rng, raw, imu, flow, rv, ps, btn, pose}  10 Hz while SENSORS is open
                {"type": "servos", t, v, q}                                   2 Hz while SENSORS is open
 """
