@@ -394,6 +394,7 @@ class Robot:
         self.run_ik = True
         self.paused = False
         self.voltage = None
+        self.loop_ms = None         # the last mission cycle's work, ms (telemetry's lt)
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
         self.pending_torque = []        # (servo id, or None for all; on) from the URC, in order
@@ -730,19 +731,38 @@ class Robot:
         self.navigator_class = MISSIONS.get(mission_name, RandomWalkNavigator)
 
     def telemetry_packet(self):
-        """Telemetry for the URC. Kept small: it travels over ESP-NOW (250 byte limit)."""
+        """Telemetry for the URC's run screens (radar, map, body). About 250 bytes: over ESP-NOW
+        a longer one goes as fragments, which the bridge (urc-large/peer/urc_peer) joins.
+
+        rng: averaged ranges in the URC's order, F, FL, FR, L, R (mm); att: [pitch, roll]
+        (degrees); ht: [hottest servo's temperature, its id], from the watchdog's readings;
+        ps: power source, if the board is being polled; lt: this cycle's loop time (ms). Each only once it's known."""
         location = self.location
         target = self.navigator.target_location
+        name = self.navigator.target_name
         packet = {
             'heading': self.heading,
             'pos': [round(location.x, 1), round(location.y, 1)],
             't_pos': [round(target.x, 1), round(target.y, 1)],
-            't_name': self.navigator.target_name,
+            't_name': '' if name in (None, 'None') else name,  # the URC: an empty name is no target
             'nav': self.navigator.telemetry_description,
             'obstacle': self.sensor_manager.obstacle_description(),
         }
         if self.voltage is not None:
             packet['rv'] = self.voltage
+        sm = self.sensor_manager
+        ranges = [sm.front_range, sm.front_left_range, sm.front_right_range, sm.left_range, sm.right_range]
+        if all(r.range is not None for r in ranges):
+            packet['rng'] = [round(r.range) for r in ranges]
+        if sm.imu.pitch is not None and sm.imu.roll is not None:
+            packet['att'] = [sm.imu.pitch, sm.imu.roll]
+        temps = [(s.temperature, s.id) for s in self.servos if s is not None and s.temperature is not None]
+        if temps:
+            packet['ht'] = list(max(temps))
+        if sm.poll_button_and_power:  # (otherwise the power board isn't read: its status is a guess)
+            packet['ps'] = sm.power.status
+        if self.loop_ms is not None:
+            packet['lt'] = round(self.loop_ms, 1)
         return packet
 
     def send_telemetry_packet(self):
@@ -938,6 +958,7 @@ class Robot:
                 if not self.paused:
                     self.update()
                     navigator.update()
+                    self.loop_ms = (time.monotonic() - start) * 1000
                     if telemetry.check():
                         self.send_telemetry_packet()
                     if cycle_log is not None:

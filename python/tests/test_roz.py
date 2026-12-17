@@ -282,6 +282,29 @@ class URCTests(unittest.TestCase):
         self.assertEqual(set(packet), {'rv', 'heading', 'pos', 't_pos', 't_name', 'nav', 'obstacle'})
         self.assertLess(len(json.dumps(packet)), 250)
 
+    def test_telemetry_for_the_run_screens(self):
+        """Ranges (in the URC's order), attitude, hottest servo and loop time, once known."""
+        robot = make_robot()
+        robot.voltage = 11.8
+        robot.navigator = QuickTripNavigator(robot)
+        robot.navigator._target_name = 'None'
+        for _ in range(6):
+            robot.update()
+        robot.loop_ms = 5.43
+        robot.servo_with_id(7).temperature = 52
+        robot.servo_with_id(3).temperature = 41
+        packet = robot.telemetry_packet()
+        sm = robot.sensor_manager
+        self.assertEqual(packet['rng'], [round(r.range) for r in (sm.front_range, sm.front_left_range,
+                                                                   sm.front_right_range, sm.left_range,
+                                                                   sm.right_range)])
+        self.assertEqual(packet['att'], [sm.imu.pitch, sm.imu.roll])
+        self.assertEqual(packet['ht'], [52, 7])
+        self.assertEqual(packet['lt'], 5.4)
+        self.assertEqual(packet['t_name'], '')  # no target
+        self.assertNotIn('ps', packet)          # the power board isn't polled during missions
+        self.assertLess(len(json.dumps(packet, separators=(',', ':'))), 300)
+
 
 class NavigatorTests(unittest.TestCase):
 
