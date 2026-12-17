@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/JonHylands/urc-large/protocol/urc_protocol.schema.json",
+  "title": "URC protocol",
+  "description": "Every packet between a URC (the handheld, or the web URC) and a robot: one JSON object each. Packets to the robot have an upper-case \"type\"; packets to the URC a lower-case one, except telemetry, which has none. This file is the one definition: urc-large/protocol is the original, and Roz keeps an identical copy (python/roz/). docs/protocol.md is generated from it (python3 protocol/urc_protocol.py docs). Each message is under $defs, with x-direction (to_robot or to_urc), x-group (a heading for the docs) and an example.",
+  "anyOf": [
+    {"$ref": "#/$defs/MISSION-CATEGORIES"},
+    {"$ref": "#/$defs/MISSION-LIST"},
+    {"$ref": "#/$defs/MISSION-STARTED"},
+    {"$ref": "#/$defs/MISSION-STATUS"},
+    {"$ref": "#/$defs/MISSION-ENDED"},
+    {"$ref": "#/$defs/CALIBRATE-SAVE"},
+    {"$ref": "#/$defs/GET_PID"},
+    {"$ref": "#/$defs/SET_PID"},
+    {"$ref": "#/$defs/SENSORS-START"},
+    {"$ref": "#/$defs/SENSORS-STOP"},
+    {"$ref": "#/$defs/TORQUE"},
+    {"$ref": "#/$defs/SHUTDOWN"},
+    {"$ref": "#/$defs/HELLO"},
+    {"$ref": "#/$defs/CONTROL-REQUEST"},
+    {"$ref": "#/$defs/CONTROL-ANSWER"},
+    {"$ref": "#/$defs/categories"},
+    {"$ref": "#/$defs/missions"},
+    {"$ref": "#/$defs/calib"},
+    {"$ref": "#/$defs/telemetry"},
+    {"$ref": "#/$defs/sensors"},
+    {"$ref": "#/$defs/servos"},
+    {"$ref": "#/$defs/shutdown"},
+    {"$ref": "#/$defs/busy"},
+    {"$ref": "#/$defs/control"},
+    {"$ref": "#/$defs/control-request"}
+  ],
+  "$defs": {
+
+    "urc": {
+      "description": "Who sent it: added on the way to the robot. Roz's bridge adds the sending URC's MAC; the web link adds web- and the page's id.",
+      "type": "string",
+      "examples": ["28:84:85:87:ba:74", "web-k3x9q2ab"]
+    },
+    "to": {
+      "description": "The URC this packet is for (a MAC, or web-<id>). Roz puts it first, so its bridge finds it cheaply; without it, the bridge sends to the URC heard last and the web link to every page.",
+      "type": "string"
+    },
+    "point": {
+      "type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2
+    },
+    "five-ranges": {
+      "description": "Range sensors F, FL, FR, L, R, in mm.",
+      "type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 5, "maxItems": 5
+    },
+    "per-servo": {
+      "description": "One value per servo, ids 1..16 in order.",
+      "type": "array", "items": {"type": "integer"}, "minItems": 16, "maxItems": 16
+    },
+
+    "MISSION-CATEGORIES": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "Opening a robot's menu: what mission categories do you have? Answered with categories.",
+      "type": "object",
+      "properties": {"type": {"const": "MISSION-CATEGORIES"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "MISSION-CATEGORIES"}]
+    },
+    "MISSION-LIST": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "Opening a category: its missions. Answered with missions.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "MISSION-LIST"},
+        "cat": {"type": "string", "description": "The category's name, from categories."},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "cat"], "additionalProperties": false,
+      "examples": [{"type": "MISSION-LIST", "cat": "Normal"}]
+    },
+    "MISSION-STARTED": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "A mission's run screen opened. It starts paused: MISSION-STATUS starts it moving.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "MISSION-STARTED"},
+        "mission_name": {"type": "string"},
+        "cat": {"type": "string", "description": "Its category, if the robot described its missions."},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "mission_name"], "additionalProperties": false,
+      "examples": [{"type": "MISSION-STARTED", "mission_name": "Wander", "cat": "Normal"}]
+    },
+    "MISSION-STATUS": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "Pause or resume the running mission (a tap on the run screen).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "MISSION-STATUS"},
+        "paused": {"type": "boolean"},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "paused"], "additionalProperties": false,
+      "examples": [{"type": "MISSION-STATUS", "paused": false}]
+    },
+    "MISSION-ENDED": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "The run screen closed: end the mission (Roz lies down).",
+      "type": "object",
+      "properties": {"type": {"const": "MISSION-ENDED"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "MISSION-ENDED"}]
+    },
+    "CALIBRATE-SAVE": {
+      "x-direction": "to_robot", "x-group": "Missions",
+      "description": "On a calibration mission's screen (screen calibrate): save the calibration.",
+      "type": "object",
+      "properties": {"type": {"const": "CALIBRATE-SAVE"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "CALIBRATE-SAVE"}]
+    },
+    "categories": {
+      "x-direction": "to_urc", "x-group": "Missions",
+      "description": "The answer to MISSION-CATEGORIES, in display order.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "categories"},
+        "list": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "accent": {"type": "string", "pattern": "^[0-9A-Fa-f]{6}$", "description": "Its colour, RRGGBB."},
+              "count": {"type": "integer", "minimum": 0, "description": "How many missions it has."},
+              "desc": {"type": "string"}
+            },
+            "required": ["name"], "additionalProperties": false
+          }
+        },
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type", "list"], "additionalProperties": false,
+      "examples": [{"type": "categories", "list": [{"name": "Normal", "accent": "2196F3", "count": 2, "desc": "Missions for the floor."}]}]
+    },
+    "missions": {
+      "x-direction": "to_urc", "x-group": "Missions",
+      "description": "The answer to MISSION-LIST: a category's missions (an empty list if there's no such category).",
+      "type": "object",
+      "properties": {
+        "type": {"const": "missions"},
+        "cat": {"type": "string"},
+        "list": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "screen": {"type": "string", "description": "The run screen to use (telemetry, roz-nav, calibrate); none: the robot's default."},
+              "desc": {"type": "string"},
+              "steps": {"type": "array", "items": {"type": "string"}, "description": "Calibration instructions, shown before START."}
+            },
+            "required": ["name"], "additionalProperties": false
+          }
+        },
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type", "cat", "list"], "additionalProperties": false,
+      "examples": [{"type": "missions", "cat": "Normal", "list": [{"name": "Wander", "desc": "Walks about, avoiding things."}]}]
+    },
+    "calib": {
+      "x-direction": "to_urc", "x-group": "Missions",
+      "description": "A calibration mission's progress. Any subset of the fields.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "calib"},
+        "p": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Progress, percent."},
+        "q": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Quality, 0..3."},
+        "msg": {"type": "string"},
+        "ready": {"type": "boolean", "description": "Good enough to save."},
+        "saved": {"type": "boolean"},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "calib", "p": 40, "q": 2, "msg": "Turn it slowly", "ready": false}]
+    },
+
+    "telemetry": {
+      "x-direction": "to_urc", "x-group": "Missions",
+      "description": "While a mission runs (Roz: and isn't paused): the robot's state, for the run screens. It has no type. Each key only once it's known; robots send any subset. Roz sends heading, pos, t_pos, t_name, nav, obstacle, rv, rng, att, ht, ps, lt; the old robots heading, pos, nav, obstacle, rv, state, gps_sc, gps_sf, and the PID values in answer to GET_PID.",
+      "type": "object",
+      "properties": {
+        "rv": {"type": "number", "description": "Robot battery or bus voltage, V."},
+        "heading": {"type": "number", "description": "Degrees."},
+        "pos": {"$ref": "#/$defs/point", "description": "Position [x, y], the robot's units (Roz: mm)."},
+        "t_pos": {"$ref": "#/$defs/point", "description": "The target's position [x, y]."},
+        "t_name": {"type": "string", "description": "The target's name; empty: no target."},
+        "nav": {"type": "string", "description": "The navigator's state, as text."},
+        "obstacle": {"type": ["integer", "string"], "description": "The Crawler sends 0/1; Roz sends a string (today always \"-----\"). The URC reads only a number."},
+        "state": {"type": "string", "description": "The Crawler's state machine."},
+        "gps_sc": {"type": "integer", "minimum": 0, "description": "GPS satellites."},
+        "gps_sf": {"type": "integer", "enum": [0, 1, 2], "description": "GPS fix: 0 none, 1 GPS, 2 DGPS."},
+        "pid_p": {"type": "number"},
+        "pid_i": {"type": "number"},
+        "pid_d": {"type": "number"},
+        "rng": {"$ref": "#/$defs/five-ranges", "description": "Averaged ranges F, FL, FR, L, R, mm."},
+        "att": {"$ref": "#/$defs/point", "description": "[pitch, roll], degrees."},
+        "ht": {"$ref": "#/$defs/point", "description": "The hottest servo: [temperature C, servo id]."},
+        "ps": {"type": "string", "enum": ["battery", "wall"], "description": "Power source."},
+        "lt": {"type": "number", "minimum": 0, "description": "This cycle's loop time, ms."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "additionalProperties": false,
+      "examples": [{"heading": 12.5, "pos": [412.0, -30.5], "t_pos": [4630.0, 0.0], "t_name": "End Zone", "nav": "Walking", "obstacle": "-----", "rv": 11.8, "rng": [640, 520, 900, 310, 1150], "att": [-2.0, 1.0], "ht": [44, 6], "ps": "battery", "lt": 7.4}]
+    },
+
+    "GET_PID": {
+      "x-direction": "to_robot", "x-group": "PID (Pendu)",
+      "description": "Ask for the balance PID values: answered with telemetry pid_p, pid_i, pid_d. (The URC doesn't send it yet.)",
+      "type": "object",
+      "properties": {"type": {"const": "GET_PID"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "GET_PID"}]
+    },
+    "SET_PID": {
+      "x-direction": "to_robot", "x-group": "PID (Pendu)",
+      "description": "Set the balance PID values. (The URC doesn't send it yet.)",
+      "type": "object",
+      "properties": {
+        "type": {"const": "SET_PID"},
+        "p_value": {"type": "number"},
+        "i_value": {"type": "number"},
+        "d_value": {"type": "number"},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "p_value", "i_value", "d_value"], "additionalProperties": false,
+      "examples": [{"type": "SET_PID", "p_value": 12.0, "i_value": 0.5, "d_value": 3.0}]
+    },
+
+    "SENSORS-START": {
+      "x-direction": "to_robot", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "One of these screens is open: stream sensors (10 Hz) and servos. Sent again every 2 s while nothing comes. During a mission Roz answers busy instead.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "SENSORS-START"},
+        "servos_ms": {"type": "integer", "minimum": 1, "description": "Send servos this often (the SERVOS screen: 200). Default 500; Roz's minimum is 100."},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "SENSORS-START", "servos_ms": 200}]
+    },
+    "SENSORS-STOP": {
+      "x-direction": "to_robot", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "The screen closed: stop streaming.",
+      "type": "object",
+      "properties": {"type": {"const": "SENSORS-STOP"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "SENSORS-STOP"}]
+    },
+    "TORQUE": {
+      "x-direction": "to_robot", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "Servo torque on or off: all servos, or one. On holds each servo where it is (its goal is set to its present position first). A mission start turns every servo on again.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "TORQUE"},
+        "on": {"type": "boolean"},
+        "id": {"type": "integer", "minimum": 1, "maximum": 16, "description": "One servo; none: all of them."},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "on"], "additionalProperties": false,
+      "examples": [{"type": "TORQUE", "id": 3, "on": false}]
+    },
+    "SHUTDOWN": {
+      "x-direction": "to_robot", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "The POWER screen's SHUT DOWN: end any mission (Roz lies down), torque off, halt the Pi. Answered with shutdown.",
+      "type": "object",
+      "properties": {"type": {"const": "SHUTDOWN"}, "urc": {"$ref": "#/$defs/urc"}},
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "SHUTDOWN"}]
+    },
+    "sensors": {
+      "x-direction": "to_urc", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "10 Hz while a screen is open. Each sensor only once it's read.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "sensors"},
+        "rng": {"$ref": "#/$defs/five-ranges", "description": "Averaged ranges F, FL, FR, L, R, mm."},
+        "raw": {"$ref": "#/$defs/five-ranges", "description": "The latest readings, mm."},
+        "imu": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[pitch, roll, yaw], degrees."},
+        "flow": {"$ref": "#/$defs/point", "description": "The flow sensor's [dx, dy], counts."},
+        "rv": {"type": "number", "description": "Servo bus voltage, V (the median servo)."},
+        "ps": {"type": "string", "enum": ["battery", "wall"], "description": "Power source."},
+        "btn": {"type": "integer", "enum": [0, 1], "description": "The button."},
+        "pose": {"type": "array", "items": {"type": "integer"}, "minItems": 7, "maxItems": 7, "description": "Present positions of LF, RF, LR, RR coxa, Head Yaw, Tail Base, Tail End (servos 1, 2, 7, 8, 13, 14, 15): all that changes Roz's outline from above."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "sensors", "rng": [640, 520, 900, 310, 1150], "raw": [652, 515, 893, 318, 1144], "imu": [-2, 1, 37], "flow": [0, 0], "rv": 11.7, "ps": "battery", "btn": 0, "pose": [599, 424, 424, 599, 611, 540, 520]}]
+    },
+    "servos": {
+      "x-direction": "to_urc", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "Every servo's health, every 500 ms (or servos_ms) while a screen is open. About 300 bytes, so it goes as fragments. A servo that didn't answer reads as zeros, with position -1.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "servos"},
+        "t": {"$ref": "#/$defs/per-servo", "description": "Temperatures, C."},
+        "v": {"$ref": "#/$defs/per-servo", "description": "Voltages x 10."},
+        "q": {"$ref": "#/$defs/per-servo", "description": "Torque on: 0/1."},
+        "p": {"$ref": "#/$defs/per-servo", "description": "Present positions 0..1023; -1: no answer."},
+        "l": {"$ref": "#/$defs/per-servo", "description": "Load, percent; negative = clockwise."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type", "t", "v", "q"], "additionalProperties": false,
+      "examples": [{"type": "servos", "t": [36, 43, 41, 39, 37, 44, 42, 40, 38, 36, 52, 41, 39, 37, 44, 42], "v": [116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116], "q": [0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], "p": [560, 424, 356, 566, 428, 594, 424, 599, 456, 566, 428, 594, 611, 540, 700, 560], "l": [0, 12, 0, 12, 0, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]}]
+    },
+    "shutdown": {
+      "x-direction": "to_urc", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "The answer to SHUTDOWN: the Pi is halting.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "shutdown"},
+        "s": {"type": "number", "minimum": 0, "description": "Safe to cut power after this many seconds."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "shutdown", "s": 20}]
+    },
+    "busy": {
+      "x-direction": "to_urc", "x-group": "SENSORS, SERVOS and POWER screens (Roz, between missions)",
+      "description": "The answer to SENSORS-START during a mission: the screen goes back to Roz's menu.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "busy"},
+        "mission": {"type": "string", "description": "The mission running; empty if unnamed."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "busy", "mission": "Wander"}]
+    },
+
+    "HELLO": {
+      "x-direction": "to_robot", "x-group": "Which URC controls the robot (Roz)",
+      "description": "Every 2 s, to a robot that keeps one URC in control: keeps this URC's control, and asks who has it. Answered with control. A controller not heard for 10 s loses control to the next URC heard.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "HELLO"},
+        "name": {"type": "string", "description": "This URC's name, shown to the others (\"URC ba:74\", \"web URC k3x9\")."},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "HELLO", "name": "URC ba:74"}]
+    },
+    "CONTROL-REQUEST": {
+      "x-direction": "to_robot", "x-group": "Which URC controls the robot (Roz)",
+      "description": "TAKE CONTROL: ask the controller for control. The controller gets control-request; the asker gets control with asking.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "CONTROL-REQUEST"},
+        "name": {"type": "string"},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type"], "additionalProperties": false,
+      "examples": [{"type": "CONTROL-REQUEST", "name": "web URC k3x9"}]
+    },
+    "CONTROL-ANSWER": {
+      "x-direction": "to_robot", "x-group": "Which URC controls the robot (Roz)",
+      "description": "The controller's ALLOW / NO. Only the controller's answer counts. Allowing during a mission ends the mission.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "CONTROL-ANSWER"},
+        "for": {"type": "string", "description": "The asking URC's id, from control-request."},
+        "allow": {"type": "boolean"},
+        "urc": {"$ref": "#/$defs/urc"}
+      },
+      "required": ["type", "for", "allow"], "additionalProperties": false,
+      "examples": [{"type": "CONTROL-ANSWER", "for": "web-k3x9q2ab", "allow": true}]
+    },
+    "control": {
+      "x-direction": "to_urc", "x-group": "Which URC controls the robot (Roz)",
+      "description": "Who has control: the answer to HELLO, sent on any change, and to a URC that isn't in control instead of acting on its packet.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "control"},
+        "you": {"type": "boolean", "description": "This URC has control."},
+        "by": {"type": "string", "description": "The controller's name."},
+        "asking": {"type": "boolean", "description": "Your CONTROL-REQUEST is with the controller."},
+        "denied": {"type": "boolean", "description": "The controller said no."},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type", "you"], "additionalProperties": false,
+      "examples": [{"to": "web-k3x9q2ab", "type": "control", "you": false, "by": "URC ba:74", "asking": true}]
+    },
+    "control-request": {
+      "x-direction": "to_urc", "x-group": "Which URC controls the robot (Roz)",
+      "description": "To the controller: another URC asks for control. Answer with CONTROL-ANSWER; the URC asks ALLOW / NO, and no answer in 30 s is no.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "control-request"},
+        "urc": {"type": "string", "description": "The asking URC's id: answer with it in for."},
+        "name": {"type": "string"},
+        "to": {"$ref": "#/$defs/to"}
+      },
+      "required": ["type", "urc"], "additionalProperties": false,
+      "examples": [{"to": "28:84:85:87:ba:74", "type": "control-request", "urc": "web-k3x9q2ab", "name": "web URC k3x9"}]
+    }
+  }
+}

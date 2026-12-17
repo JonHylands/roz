@@ -1,0 +1,120 @@
+"""Roz against the URC protocol (roz/urc_protocol.schema.json, a copy of urc-large/protocol).
+
+Every packet Roz builds for the URC matches the schema, every message a URC can send is
+handled without error, and the copy is the same as the original when urc-large is checked
+out beside this repo.
+"""
+
+import filecmp
+import os
+import unittest
+from unittest import mock
+
+from roz import urc_protocol as up
+from roz.navigators import MISSION_CATEGORIES, QuickTripNavigator, categories_packet, missions_packet
+from roz.robot import Roz
+from roz.sim import SimInterface
+from roz.support import Point
+from roz.urc import URCLinks
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROZ_DIR = os.path.join(HERE, '..', 'roz')
+ORIGINAL = os.path.join(HERE, '..', '..', '..', 'urc-large', 'protocol')
+
+A = '28:84:85:87:ba:74'
+B = 'web-k3x9q2ab'
+
+
+class Capture:
+    """A URC link that keeps what Roz sends."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send_packet(self, packet):
+        self.sent.append(packet)
+
+    def close(self):
+        pass
+
+
+def make_robot():
+    robot = Roz(urc_port_name=None)
+    robot.interface = SimInterface(robot)
+    link = Capture()
+    robot.urc_interface = URCLinks([link], default_to=lambda: robot.urc_control.controller)
+    return robot, link
+
+
+class TestRozPackets(unittest.TestCase):
+
+    def assertValid(self, packet):
+        self.assertEqual(up.check(packet, 'to_urc'), [], packet)
+
+    def test_mission_menu_answers(self):
+        self.assertValid(categories_packet())
+        for c in MISSION_CATEGORIES:
+            self.assertValid(missions_packet(c['name']))
+        self.assertValid(missions_packet('No Such Category'))
+
+    def test_telemetry(self):
+        robot, _ = make_robot()
+        robot.voltage = 11.8
+        robot.navigator = QuickTripNavigator(robot)
+        robot.sensor_manager.location_manager.position = Point(-4321.1, 1234.9)
+        robot.navigator._target_location = Point(-4352.1, 1580.1)
+        robot.navigator._target_name = 'Start Zone'
+        robot.update()
+        self.assertValid(robot.telemetry_packet())
+
+    def test_sensors_and_servos(self):
+        robot, _ = make_robot()
+        for _ in range(5):
+            packet = robot.sensors_packet()
+        self.assertValid(packet)
+        self.assertValid(robot.servos_packet())
+        robot.voltage = 11.7
+        self.assertValid(robot.sensors_packet())
+
+    def test_every_message_a_urc_sends_is_handled(self):
+        """Each example of each URC -> robot message, from the controlling URC, then from another."""
+        robot, link = make_robot()
+        robot.process_urc_packet({'type': 'HELLO', 'name': 'URC ba:74', 'urc': A})
+        with mock.patch('roz.robot.Roz.power_off'):
+            for urc in (A, B):
+                for name in up.messages('to_robot'):
+                    for example in up.definition(name)['examples']:
+                        robot.process_urc_packet(dict(example, urc=urc))
+        self.assertTrue(link.sent)
+        for packet in link.sent:
+            self.assertValid(packet)
+        kinds = {up.message_name(p) for p in link.sent}
+        self.assertTrue({'categories', 'missions', 'control', 'control-request'} <= kinds, kinds)
+
+    def test_busy_and_shutdown_answers(self):
+        robot, link = make_robot()
+        robot.process_urc_packet({'type': 'MISSION-STARTED', 'mission_name': 'Wander', 'urc': A})
+        robot.process_urc_packet({'type': 'SENSORS-START', 'urc': A})
+        robot.process_urc_packet({'type': 'SHUTDOWN', 'urc': A})
+        with mock.patch('roz.robot.subprocess.Popen'), mock.patch('roz.robot.time.sleep'):
+            robot.power_off()
+        kinds = [up.message_name(p) for p in link.sent]
+        self.assertIn('busy', kinds)
+        self.assertIn('shutdown', kinds)
+        for packet in link.sent:
+            self.assertValid(packet)
+            self.assertEqual(packet.get('to'), A)   # all for the controller, "to" first
+            self.assertEqual(next(iter(packet)), 'to')
+
+
+@unittest.skipUnless(os.path.isdir(ORIGINAL), 'urc-large is not checked out beside this repo')
+class TestCopy(unittest.TestCase):
+
+    def test_same_as_urc_large(self):
+        for f in ('urc_protocol.py', 'urc_protocol.schema.json'):
+            self.assertTrue(filecmp.cmp(os.path.join(ROZ_DIR, f), os.path.join(ORIGINAL, f), shallow=False),
+                            '{} differs from urc-large/protocol/{}: copy it here again'.format(f, f))
+
+
+if __name__ == '__main__':
+    unittest.main()

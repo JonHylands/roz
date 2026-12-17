@@ -11,23 +11,9 @@ Packets are JSON lines of any length up to about 3.9 KB: the bridge splits
 longer ones into ESP-NOW-sized fragments (urc-large/peer/urc_peer, which must
 be installed on Roz's bridge for long packets to get through).
 
-From the URC:  {"type": "MISSION-CATEGORIES"}                             -> categories (navigators.py)
-               {"type": "MISSION-LIST", "cat": "Normal"}                  -> that category's missions
-               {"type": "MISSION-STARTED", "mission_name": "Quick Trip", "cat": "Normal"}
-               {"type": "MISSION-STATUS", "paused": true}
-               {"type": "MISSION-ENDED"}
-               {"type": "SENSORS-START"} / {"type": "SENSORS-STOP"}   the SENSORS screen, between missions
-               {"type": "SENSORS-START", "servos_ms": 200}            the SERVOS screen: servos faster
-               {"type": "TORQUE", "on": true}                         all servos
-               {"type": "TORQUE", "id": 3, "on": true}                one servo (on holds where it is)
-               {"type": "HELLO"} / CONTROL-REQUEST / CONTROL-ANSWER   which URC controls Roz (control.py)
-               Every packet carries "urc", its sender's id (the bridge adds it); Roz's carry "to".
-To the URC:    {"type": "categories", "list": [{name, accent, count, desc}, ...]}
-               {"type": "missions", "cat": name, "list": [{name, desc}, ...]}
-               telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
-               {"type": "sensors", rng, raw, imu, flow, rv, ps, btn, pose}  10 Hz while SENSORS is open
-               {"type": "servos", t, v, q, p, l}       2 Hz while SENSORS is open (servos_ms if asked)
-                   p: present positions (-1: didn't answer), l: load percent (negative = clockwise)
+The packets are defined once, in urc_protocol.schema.json (a copy of urc-large's
+protocol/; the reference is urc-large/docs/protocol.md). urc_protocol.check(packet) says
+what's wrong with one; tests/test_protocol.py checks everything Roz sends.
 """
 
 import json

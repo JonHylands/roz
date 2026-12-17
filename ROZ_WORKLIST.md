@@ -7,6 +7,17 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
+## The URC protocol is defined once (2026-12-17, task 18)
+
+`roz/urc_protocol.schema.json` (JSON Schema) defines every packet between a URC and Roz, and
+`roz/urc_protocol.py` checks one (stdlib only). Both are identical copies of
+urc-large/protocol/: change them there, then copy both here. `tests/test_protocol.py` checks
+everything Roz sends (categories, missions, telemetry, sensors, servos, control, busy,
+shutdown), feeds every URC message's example through `process_urc_packet`, and checks the
+copy matches urc-large when it's checked out alongside. Reference: urc-large/docs/protocol.md.
+Still open: Roz sends `obstacle` as a string ("-----"), the Crawler as 0/1, and the URC only
+reads a number.
+
 ## One URC in control (2026-12-17)
 
 Jon: one URC controls Roz; switching to another needs a handover. `roz/control.py`: the first URC
@@ -349,6 +360,7 @@ This directly speeds up the walking analysis, and later becomes the log view of 
 
 ### 18. Shared JSON message schema
 Write down the status and command messages once, as one definition file: what the URC already sends and receives (`MISSION-STARTED`, `MISSION-STATUS`, `MISSION-ENDED`, telemetry with `heading`, `pos`, `nav`, `obstacle`, `rv`) plus what the web app needs (stop, torque off, servo table, questions). The URC, the Pi and the web app all follow it. Keep telemetry under the 250-byte ESP-NOW limit.
+**Status (2026-12-17):** done for the URC (handheld and web): `roz/urc_protocol.schema.json`, a copy of urc-large/protocol (see the note at the top). The web app's own messages join it when task 19 starts.
 
 ### 19. Command layer and minimal Roz web app
 On the Pi: one command and status layer that the URC bridge and a WebSocket both use. First web screens: status, an always-visible stop / torque-off, start and stop missions, recent log events. Home network only, with a simple token.

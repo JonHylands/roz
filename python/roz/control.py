@@ -17,12 +17,8 @@ for (put first, so the bridge finds it cheaply); URCLinks adds the controller.
 Only the controller's packets reach the robot; any other URC is told who has
 control instead. A packet without "urc" (an old bridge) is always let through.
 
-From a URC:  {"type": "HELLO", "name": "URC ba:74"}   every 2 s: keeps control, and asks who has it
-             {"type": "CONTROL-REQUEST", "name": ...}  ask the controller for control
-             {"type": "CONTROL-ANSWER", "for": id, "allow": true}   the controller's answer
-To a URC:    {"to": id, "type": "control", "you": bool, "by": name}   who has control; with
-                 "asking": true (your request is with the controller), "denied": true (it said no)
-To the controller: {"to": id, "type": "control-request", "urc": id, "name": name}
+The messages (HELLO, CONTROL-REQUEST, CONTROL-ANSWER, control, control-request) are
+defined in urc_protocol.schema.json, with the rest of the protocol.
 """
 
 import threading
