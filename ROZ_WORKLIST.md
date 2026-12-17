@@ -222,7 +222,7 @@ Still to do:
 - ~~On the stand, check that legs in the air don't count as stuck.~~ They do (above). Pitch still swung 6–8° per gait cycle with the legs in the air on 2026-12-15, so the IMU gate alone won't stop it, and the flow and range must. Use `--no-stuck` for bench runs until then.
 - The rear look before backing up; the back-up is blind for now. The scan's ±135° corners see part of the rear.
 - ~~Check which way `side_speed` moves the body and the real distance sideways.~~ Done 2026-12-16 on the floor (`--mission Sidestep --seconds 1`): positive steps right, as assumed; about 6" (150 mm) for 1 s at side_speed 60 plus the finishing step, roughly the assumed 150 mm/s.
-- ~~Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.~~ Done 2026-12-16: a higher Tail End bends the tail right, as assumed; 300 units each way clears the rear legs, so `CURL_UNITS = 300` (as in the sim).
+- ~~Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.~~ Done 2026-12-16: a higher Tail End bends the tail right, as assumed (Tail Base is mounted the same way, so a higher Tail Base swings it right too: Jon, 2026-12-17); 300 units each way clears the rear legs, so `CURL_UNITS = 300` (as in the sim).
 - Task 10's servo load would say which leg is caught, so the sidestep wouldn't have to guess.
 - SQUAL as a gate on the flow, after task 5.
 

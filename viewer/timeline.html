@@ -1974,7 +1974,8 @@ function mapVisibleCycles() {
 // and head turn with Head Yaw, and the tail's two segments bend sideways at Tail Base and Tail End.
 // Jon's numbers: the head's front 290 mm ahead of the centre; the tail's mounting plate 83 mm
 // behind, its pivots 40 and 105 mm on from that, the tip 134 mm past the second. Body and head
-// widths, the head yaw pivot (the neck's base) and the tail servos' signs are guesses. Too small to
+// widths and the head yaw pivot (the neck's base) are guesses. The signs are checked: a higher Head Yaw
+// turns the head left, and a higher Tail Base or Tail End swings the tail right (2026-12-16/17). Too small to
 // see, it's a dot with a heading tick.
 const ROZ_COXA = {   // as the run header's 'coxa', for logs from before it was there
   units_per_radian: 180 / Math.PI * 1023 / 300,
