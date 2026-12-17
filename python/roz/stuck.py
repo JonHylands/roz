@@ -265,6 +265,7 @@ class MoveWatch:
         self.judgements = 0      # whole gait cycles judged so far
         self.moving = 0          # of those, judged moving
         self.moved_mm = 0.0      # how far the flow says Roz really went, over the cycles judged moving
+        self.by_gait = False     # True if moved_mm is the gait's travel: the flow scale isn't learned yet
 
     def blocked(self):
         """Call once per cycle while the move runs. True when a whole gait cycle went by with the floor
@@ -288,9 +289,22 @@ class MoveWatch:
             stuck = counts <= StuckDetector.FLOW_STILL_COUNTS / StuckDetector.WINDOW
         if not stuck:
             self.moving += 1
-            if counts is not None:
-                self.moved_mm += counts / (scale or 1.0)
+            if counts is None:
+                pass                                   # no flow: no distance
+            elif scale:
+                self.moved_mm += counts / scale
+            elif counts >= StuckDetector.FLOW_MOVING_COUNTS / StuckDetector.WINDOW:
+                # No scale yet (Roz hasn't walked free since starting): counts aren't millimetres, so a
+                # gait cycle with clearly moving flow counts as the gait's own travel. (2026-12-16 on the
+                # robot, held: 511 counts in one gait cycle had passed as 511 mm, and "free".)
+                self.moved_mm += start_travel
+                self.by_gait = True
         return stuck
+
+    def trusted(self):
+        """Enough evidence to call the move free: one gait cycle judged moving by a learned flow scale,
+        or two by the gait's travel."""
+        return self.moving >= (2 if self.by_gait else 1)
 
 
 class Escape:
@@ -471,7 +485,7 @@ class Escape:
         blocked = self.watch.blocked()
         just_judged = self.watch.judgements > judged
         travelled = self.watch.moved_mm      # by the flow: dead reckoning counts steps that slip
-        far_enough = travelled >= self.limit
+        far_enough = travelled >= self.limit and self.watch.trusted()
         if blocked:
             if far_enough:
                 return self._freed('blocked after {:.0f} mm, but clear of the trap'.format(travelled))
@@ -486,6 +500,8 @@ class Escape:
             return self._next_attempt()
 
     def _freed(self, how):
+        if self.watch is not None and self.watch.by_gait:
+            how += ' (by the gait: the flow scale is not learned yet)'
         log('Escape: {} {}: free'.format(self.move, how), 'Stuck')
         self.freed = True
         self._halt()

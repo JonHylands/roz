@@ -1088,6 +1088,41 @@ class LegTrapTests(unittest.TestCase):
         self.assertLess(math.dist((sim.x, sim.y), (1000, 2000)), 150)
         self.assertEqual(sim.blocked_by[0], 'rear right leg')
 
+    def watch_move(self, counts_per_gait_cycle, gait_cycles, scale=None):
+        """A back-up at the escape's speed (120 mm of gait travel a gait cycle), watched by MoveWatch."""
+        from types import SimpleNamespace as NS
+        from roz.stuck import MoveWatch
+        robot = NS(gait=NS(step_count=40, push_step_count=20), forward_speed=-60, side_speed=0,
+                   sensor_manager=NS(flow=NS(x=0, y=0)))
+        watch = MoveWatch(robot, NS(flow_counts_per_mm=scale))
+        flow = 0.0
+        for _ in range(40 * gait_cycles):
+            self.assertFalse(watch.blocked())
+            flow -= counts_per_gait_cycle / 40
+            robot.sensor_manager.flow.y = round(flow)
+        return watch
+
+    def test_move_without_a_flow_scale_goes_by_the_gait(self):
+        # The robot, 2026-12-16, held by Jon: 511 counts in the back-up's first gait cycle passed as
+        # 511 mm and "free". Without a learned scale the counts aren't millimetres.
+        watch = self.watch_move(511, 1)
+        self.assertTrue(watch.by_gait)
+        self.assertAlmostEqual(watch.moved_mm, 120, delta=5)    # the gait's travel, not 511
+        self.assertFalse(watch.trusted())                       # and one gait cycle isn't enough
+        watch = self.watch_move(511, 2)
+        self.assertAlmostEqual(watch.moved_mm, 240, delta=5)
+        self.assertTrue(watch.trusted())
+
+    def test_move_with_a_flow_scale_goes_by_the_flow(self):
+        watch = self.watch_move(511, 1, scale=4.0)
+        self.assertFalse(watch.by_gait)
+        self.assertAlmostEqual(watch.moved_mm, 511 / 4.0, delta=5)
+        self.assertTrue(watch.trusted())
+
+    def test_move_with_faint_flow_and_no_scale_gets_no_distance(self):
+        watch = self.watch_move(20, 3)            # more than still, less than clearly moving
+        self.assertEqual(watch.moved_mm, 0)
+
     def test_escape_sidesteps_away_from_the_post(self):
         navigator, sim, moves = self.run_for(self.trap_robot(), 70)
         self.assertIn('sidestep left', moves)                       # away from the post, on the right
