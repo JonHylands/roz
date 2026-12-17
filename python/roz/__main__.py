@@ -1,6 +1,6 @@
 """Run Roz.
 
-    python3 -m roz                      # stand, then take missions from the URC
+    python3 -m roz                      # stand, then take missions from the URC (or the web URC, port 8080)
     python3 -m roz --mission Wander     # no URC: stand, then run one mission right away
     python3 -m roz --sim --mission "Quick Trip" --echo    # no hardware
 
@@ -22,6 +22,10 @@ def main():
                         help='servo bus serial port (default %(default)s)')
     parser.add_argument('--urc-port', default=os.getenv('ROZ_URC_PORT', urc.DEFAULT_PORT),
                         help='URC bridge serial port (default %(default)s)')
+    parser.add_argument('--web-port', type=int, default=int(os.getenv('ROZ_WEB_PORT', urc.DEFAULT_WEB_PORT)),
+                        help='serve the web URC (a phone or tablet) on this port, 0 for none (default %(default)s)')
+    parser.add_argument('--web-dir', default=os.getenv('ROZ_WEB_DIR', urc.DEFAULT_WEB_DIR),
+                        help="the web URC's files: a copy of urc-large/web (default %(default)s)")
     parser.add_argument('--mission', choices=sorted(MISSIONS),
                         help='run this mission immediately, without the URC')
     parser.add_argument('--sim', action='store_true', help='use a simulated bus (no hardware)')
@@ -47,7 +51,8 @@ def main():
     args = parser.parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
-    robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port)
+    robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port,
+                urc_web_port=None if args.mission else (args.web_port or None), urc_web_dir=args.web_dir)
     robot.mission_seconds = args.seconds
     robot.trip_length_mm = args.trip_mm
     robot.stuck_detection = not args.no_stuck

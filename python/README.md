@@ -24,6 +24,11 @@ Ports default to `/dev/ttyACM0` (servo bus) and `/dev/ttyAMA0` (URC bridge). Ove
 `--port` and `--urc-port`, or with `ROZ_BUS_PORT` and `ROZ_URC_PORT`. Logs go to
 `logs/YYYY-MM-DD-roz.log` in the same pipe-separated format as the Smalltalk logs.
 
+With the URC, Roz also serves the web URC (urc-large/web, for a phone or tablet) at
+`http://<the Pi>:8080/`. It uses the same packets over HTTP (`urc_web.py`), and the files
+are a copy in `~/urc-web`. Change these with `--web-port` (0 for none) and `--web-dir`, or
+`ROZ_WEB_PORT` and `ROZ_WEB_DIR`.
+
 ## Cycle log
 
 Each mission run also gets a cycle log: one JSON record per 20 ms cycle (gait step, commanded
@@ -54,7 +59,8 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
 | `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration |
 | `fsm.py` | FSMState, FiniteStateMachine |
-| `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`) |
+| `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`); URCLinks (it and the web URC) |
+| `urc_web.py` | The web URC's server: its files, and the same packets over HTTP (a copy of urc-large/web/urc_web.py) |
 | `support.py` | Point3D, Metro, RingBuffer, Orientation, Motion, IKSolution, Squeak `rounded`/`bearingToPoint:` |
 | `sim.py` | (new) fake bus for running without hardware |
 | `world.py` | (new) the fake bus in a 2D world: true pose at the gait's speed scale, ToF cones cast against walls, posts and the floor, gait-locked pitch and roll, stumbles (task 20a) |

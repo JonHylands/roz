@@ -380,9 +380,12 @@ class Robot:
     SERVO_COUNT = 0
     JOINT_DEFINITIONS = {}
 
-    def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None):
+    def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None, urc_web_port=None,
+                 urc_web_dir=None):
         self.port_name = port_name
         self.urc_port_name = urc_port_name
+        self.urc_web_port = urc_web_port   # serve the web URC on this port (roz/urc_web.py), or None
+        self.urc_web_dir = urc_web_dir
         self.interface = interface
         self.urc_interface = None
         self.joints = {name: RobotJoint(name, *definition) for name, definition in self.JOINT_DEFINITIONS.items()}
@@ -452,11 +455,26 @@ class Robot:
             self.interface = None
 
     def setup_urc_interface(self):
-        from .urc import URCInterface
-        if self.urc_port_name is None:
-            return
-        self.urc_interface = URCInterface(self)
-        self.urc_interface.open(self.urc_port_name)
+        """The URC's bridge on the UART, and the web URC if asked for: either one can fail alone."""
+        from .urc import URCInterface, URCLinks, DEFAULT_WEB_DIR
+        links = []
+        if self.urc_port_name is not None:
+            try:
+                uart = URCInterface(self)
+                uart.open(self.urc_port_name)
+                links.append(uart)
+            except Exception as e:
+                log('ERROR: no URC bridge on {}: {}'.format(self.urc_port_name, e), 'URC')
+        if self.urc_web_port:
+            from .urc_web import URCWebServer
+            try:
+                links.append(URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
+                                          port=self.urc_web_port, server_name='roz',
+                                          log=lambda message: log(message, 'URC')).start())
+            except OSError as e:
+                log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')
+        if links:
+            self.urc_interface = URCLinks(links)
 
     # -- movement -------------------------------------------------------------
 

@@ -3,6 +3,10 @@
 The URC talks ESP-NOW to an ESP32 bridge on the robot (../urc/urc_peer), which
 relays newline-terminated JSON over the Pi's UART at 1 Mbaud.
 
+The web URC (urc-large/web, on a phone or tablet) skips the bridge: roz/urc_web.py
+serves it over HTTP on the Pi and carries the same packets. URCLinks sends every
+packet to both, and packets from either go to Robot.process_urc_packet.
+
 Packets are JSON lines of any length up to about 3.9 KB: the bridge splits
 longer ones into ESP-NOW-sized fragments (urc-large/peer/urc_peer, which must
 be installed on Roz's bridge for long packets to get through).
@@ -30,6 +34,23 @@ import threading
 from .log import log
 
 DEFAULT_PORT = '/dev/ttyAMA0'
+DEFAULT_WEB_PORT = 8080
+DEFAULT_WEB_DIR = '~/urc-web'   # a copy of urc-large/web
+
+
+class URCLinks:
+    """The URC links in use (the bridge's UART, the web URC): send_packet goes to all."""
+
+    def __init__(self, links):
+        self.links = list(links)
+
+    def send_packet(self, packet):
+        for link in self.links:
+            link.send_packet(packet)
+
+    def close(self):
+        for link in self.links:
+            link.close()
 
 
 class URCInterface:
