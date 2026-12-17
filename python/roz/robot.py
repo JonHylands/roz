@@ -875,6 +875,16 @@ class Robot:
             servo.desired_position = servo.position
         self.interface.sync_write_positions(self.servos)
 
+    def restore_servo_defaults(self):
+        """Undo whatever the URC's SENSORS and SERVOS screens changed, so every mission starts from
+        Roz's own defaults: nothing set from the URC carries into a run (Jon, 2026-12-17). Making a
+        change permanent would need its own mechanism (e.g. the SERVOS screen baking it into Roz's
+        setup). Today the screens change only torque enable, so this turns every servo's torque on,
+        holding the present pose; anything the URC can change later must be reset here too."""
+        self.pending_torque = []
+        log('Mission start: restoring servo defaults')
+        self.set_torque(True)
+
     def set_servo_torque(self, servo_id, on):
         """One servo's torque on or off. On holds it where it is now, as set_torque does."""
         if not on:
@@ -960,6 +970,7 @@ class Robot:
                 self.wait_for_mission()
                 if self.shutdown_requested:
                     break
+                self.restore_servo_defaults()
                 self.stand_up()
                 self.run_with(self.navigator_class(self))
                 if self.shutdown_requested:

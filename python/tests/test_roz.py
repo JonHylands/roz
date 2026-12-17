@@ -239,6 +239,18 @@ class URCTests(unittest.TestCase):
         robot.set_servo_torque(3, False)
         self.assertEqual(sum(robot.servos_packet()['q']), 0)
 
+    def test_mission_start_restores_servo_defaults(self):
+        robot = make_robot()
+        robot.interface.positions.update({1: 773, 3: 254})
+        robot.set_torque(False)
+        robot.set_servo_torque(3, True)
+        robot.pending_torque = [(5, False)]           # arrived just before MISSION-STARTED
+        robot.restore_servo_defaults()
+        self.assertEqual(robot.pending_torque, [])
+        self.assertEqual(robot.servos_packet()['q'], [1] * 16)
+        self.assertEqual(robot.interface.positions[1], 773)   # held where it was
+        self.assertEqual(robot.interface.positions[3], 254)
+
     def test_servos_screen_asks_for_faster_servo_packets(self):
         robot = make_robot()
         robot.process_urc_packet({'type': 'SENSORS-START', 'servos_ms': 200})

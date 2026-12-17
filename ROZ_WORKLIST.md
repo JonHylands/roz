@@ -7,6 +7,15 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
+## Mission start resets the servos (2026-12-17)
+
+Jon: whatever the URC changes on a servo must not carry into a run; Roz goes back to its own
+defaults when a mission starts. Permanent changes would need their own mechanism (for example,
+letting the SERVOS screen bake a value into Roz's setup). `Robot.restore_servo_defaults()` runs at
+every mission start, before standing up. Today the screens change only torque enable, so it drops
+any queued torque requests and turns every servo on, holding the present pose. **Anything the URC
+can change later must be reset there too.** Test: `test_mission_start_restores_servo_defaults`.
+
 ## Where we left off (2026-12-16, evening)
 
 **Committed and pushed:** support for URC-LARGE's new SENSORS screen (the URC side is in
