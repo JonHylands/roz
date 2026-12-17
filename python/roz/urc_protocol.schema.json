@@ -191,7 +191,7 @@
         "t_pos": {"$ref": "#/$defs/point", "description": "The target's position [x, y]."},
         "t_name": {"type": "string", "description": "The target's name; empty: no target."},
         "nav": {"type": "string", "description": "The navigator's state, as text."},
-        "obstacle": {"type": ["integer", "string"], "description": "The Crawler sends 0/1; Roz sends a string (today always \"-----\"). The URC reads only a number."},
+        "obstacle": {"type": ["integer", "string"], "description": "The Crawler sends 0/1; Roz sends a string (today always \"-----\"). The URC shows either as text."},
         "state": {"type": "string", "description": "The Crawler's state machine."},
         "gps_sc": {"type": "integer", "minimum": 0, "description": "GPS satellites."},
         "gps_sf": {"type": "integer", "enum": [0, 1, 2], "description": "GPS fix: 0 none, 1 GPS, 2 DGPS."},

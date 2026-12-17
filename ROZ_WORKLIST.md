@@ -15,8 +15,7 @@ urc-large/protocol/: change them there, then copy both here. `tests/test_protoco
 everything Roz sends (categories, missions, telemetry, sensors, servos, control, busy,
 shutdown), feeds every URC message's example through `process_urc_packet`, and checks the
 copy matches urc-large when it's checked out alongside. Reference: urc-large/docs/protocol.md.
-Still open: Roz sends `obstacle` as a string ("-----"), the Crawler as 0/1, and the URC only
-reads a number.
+Roz sends `obstacle` as a string ("-----"), the Crawler as 0/1; the URC now shows either as text.
 
 ## One URC in control (2026-12-17)
 
