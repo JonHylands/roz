@@ -393,7 +393,8 @@ class Robot:
         self.voltage = None
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
-        self.pending_torque = None      # True / False: turn every servo's torque on / off
+        self.pending_torque = []        # (servo id, or None for all; on) from the URC, in order
+        self.servos_interval_ms = self.SERVOS_INTERVAL_MS  # the URC's SERVOS screen asks for faster
         self.navigator = None
         self.cycle_log = None  # a cyclelog.CycleLog, if the cycle log is running
         self.ik_step = None
@@ -679,10 +680,18 @@ class Robot:
             self.mission_started = True
         elif packet_type == 'SENSORS-START':
             self.sensors_streaming = True
+            # The SERVOS screen asks for servo packets faster than the SENSORS screen needs them.
+            interval = packet.get('servos_ms')
+            self.servos_interval_ms = (max(100, int(interval)) if isinstance(interval, (int, float))
+                                       else self.SERVOS_INTERVAL_MS)
         elif packet_type == 'SENSORS-STOP':
             self.sensors_streaming = False
         elif packet_type == 'TORQUE':
-            self.pending_torque = bool(packet.get('on'))
+            servo_id = packet.get('id')
+            if servo_id is not None and not (isinstance(servo_id, int) and 1 <= servo_id <= self.SERVO_COUNT):
+                log('URC: no servo {} to set torque on'.format(servo_id), 'URC')
+            else:
+                self.pending_torque.append((servo_id, bool(packet.get('on'))))
         elif packet_type == 'MISSION-CATEGORIES':
             from .navigators import categories_packet
             self.urc_interface.send_packet(categories_packet())
@@ -751,23 +760,32 @@ class Robot:
         return packet
 
     def servos_packet(self):
-        """Every servo's temperature, voltage (x 10) and torque; the URC's "servos" packet.
-        A servo that doesn't answer reads as zeros."""
-        temps, volts, torque = [], [], []
+        """Every servo's temperature, voltage (x 10), torque, present position and load (percent,
+        negative = clockwise); the URC's "servos" packet. A servo that doesn't answer reads as
+        zeros, with position -1."""
+        temps, volts, torque, positions, loads = [], [], [], [], []
         for servo_id in range(1, self.SERVO_COUNT + 1):
             try:
-                v, t = self.interface.read_data(servo_id, bus.AX_PRESENT_VOLTAGE, 2)
+                # 36..43: present position, speed, load, voltage, temperature.
+                d = self.interface.read_data(servo_id, bus.AX_PRESENT_POSITION, 8)
                 q = self.interface.read_u8(servo_id, bus.AX_TORQUE_ENABLE)
+                p = d[0] | (d[1] << 8)
+                raw = d[4] | (d[5] << 8)
+                load = (raw & 0x3FF) * 100 // 1023
+                load = -load if raw & 0x400 else load
+                v, t = d[6], d[7]
             except BusError as e:
                 log('Error reading servo {} for the URC: {}'.format(servo_id, e), 'URC')
-                v, t, q = 0, 0, 0
+                v, t, q, p, load = 0, 0, 0, -1, 0
             temps.append(t)
             volts.append(v)
             torque.append(1 if q else 0)
+            positions.append(p)
+            loads.append(load)
         answered = sorted(v for v in volts if v)
         if answered:
             self.voltage = answered[len(answered) // 2] / 10.0
-        return {'type': 'servos', 't': temps, 'v': volts, 'q': torque}
+        return {'type': 'servos', 't': temps, 'v': volts, 'q': torque, 'p': positions, 'l': loads}
 
     def set_torque(self, on):
         """All servos' torque on or off. On holds each servo where it is now: its goal is set to its
@@ -787,15 +805,33 @@ class Robot:
             servo.desired_position = servo.position
         self.interface.sync_write_positions(self.servos)
 
+    def set_servo_torque(self, servo_id, on):
+        """One servo's torque on or off. On holds it where it is now, as set_torque does."""
+        if not on:
+            log('URC: servo {} torque off'.format(servo_id))
+            self.interface.write_u8(servo_id, bus.AX_TORQUE_ENABLE, 0)
+            return
+        log('URC: servo {} torque on, holding its present position'.format(servo_id))
+        position = self.interface.read_u16(servo_id, bus.AX_PRESENT_POSITION)
+        for servo in self.servos:
+            if servo.id == servo_id:
+                servo.position = servo.desired_position = position
+        self.interface.write_u16(servo_id, bus.AX_GOAL_POSITION, position)
+        self.interface.write_u8(servo_id, bus.AX_TORQUE_ENABLE, 1)
+
     def wait_for_mission(self):
         """Wait for the URC to start a mission, serving its SENSORS screen meanwhile."""
         sensors = Metro(self.SENSORS_INTERVAL_MS)
         servos = Metro(self.SERVOS_INTERVAL_MS)
         while not self.mission_started:
-            torque, self.pending_torque = self.pending_torque, None
+            requests, self.pending_torque = self.pending_torque, []
+            servos.interval = self.servos_interval_ms
             try:
-                if torque is not None:
-                    self.set_torque(torque)
+                for servo_id, on in requests:
+                    if servo_id is None:
+                        self.set_torque(on)
+                    else:
+                        self.set_servo_torque(servo_id, on)
                 if self.sensors_streaming and self.urc_interface is not None:
                     # One packet per pass, so the two never go out back to back in one burst.
                     if sensors.check():

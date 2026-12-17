@@ -183,7 +183,8 @@ class URCTests(unittest.TestCase):
         self.assertEqual(servos['t'], [40] * 16)
         self.assertEqual(servos['v'], [120] * 16)
         self.assertEqual(robot.voltage, 12.0)
-        self.assertLess(len(json.dumps(dict(servos, t=[100] * 16, v=[126] * 16, q=[1] * 16))), 250)
+        self.assertEqual(servos['p'][0], 773)
+        self.assertEqual(servos['l'], [0] * 16)
         robot.process_urc_packet({'type': 'SENSORS-STOP'})
         self.assertFalse(robot.sensors_streaming)
 
@@ -224,20 +225,44 @@ class URCTests(unittest.TestCase):
         robot.set_torque(False)
         self.assertFalse(robot.interface.torque_on)
 
+    def test_one_servos_torque(self):
+        robot = make_robot()
+        robot.interface.positions[3] = 300
+        robot.process_urc_packet({'type': 'TORQUE', 'id': 3, 'on': True})
+        robot.process_urc_packet({'type': 'TORQUE', 'id': 99, 'on': True})  # no such servo: ignored
+        self.assertEqual(robot.pending_torque, [(3, True)])
+        robot.set_servo_torque(3, True)
+        q = robot.servos_packet()['q']
+        self.assertEqual(q[2], 1)
+        self.assertEqual(sum(q), 1)
+        self.assertEqual(robot.interface.positions[3], 300)  # held where it was
+        robot.set_servo_torque(3, False)
+        self.assertEqual(sum(robot.servos_packet()['q']), 0)
+
+    def test_servos_screen_asks_for_faster_servo_packets(self):
+        robot = make_robot()
+        robot.process_urc_packet({'type': 'SENSORS-START', 'servos_ms': 200})
+        self.assertEqual(robot.servos_interval_ms, 200)
+        robot.process_urc_packet({'type': 'SENSORS-START', 'servos_ms': 5})
+        self.assertEqual(robot.servos_interval_ms, 100)
+        robot.process_urc_packet({'type': 'SENSORS-START'})
+        self.assertEqual(robot.servos_interval_ms, robot.SERVOS_INTERVAL_MS)
+
     def test_wait_for_mission_serves_the_sensors_screen(self):
         robot = make_robot()
         sent = []
         robot.urc_interface = mock.Mock(send_packet=sent.append)
+        robot.SENSORS_INTERVAL_MS, robot.SERVOS_INTERVAL_MS = 20, 50
         robot.process_urc_packet({'type': 'SENSORS-START'})
         robot.process_urc_packet({'type': 'TORQUE', 'on': False})
-        robot.SENSORS_INTERVAL_MS, robot.SERVOS_INTERVAL_MS = 20, 50
+        robot.process_urc_packet({'type': 'TORQUE', 'id': 5, 'on': True})
         import threading
         threading.Timer(0.3, robot.process_urc_packet, [{'type': 'MISSION-STARTED', 'mission_name': 'Wander'}]).start()
         robot.wait_for_mission()
         kinds = [p['type'] for p in sent]
         self.assertGreater(kinds.count('sensors'), 3)
         self.assertGreater(kinds.count('servos'), 1)
-        self.assertIsNone(robot.pending_torque)
+        self.assertEqual(robot.pending_torque, [])
         self.assertFalse(robot.sensors_streaming)  # a mission start ends the screen
 
     def test_unknown_mission_defaults_to_wander(self):

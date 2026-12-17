@@ -25,7 +25,7 @@ class SimInterface(BioloidInterface):
         self.yaw = 19.0
         self.last_time = time.monotonic()
         self.sync_write_count = 0
-        self.torque_on = False  # an AX-12 turns torque on when it gets a goal position
+        self.torque = set()  # servo ids with torque on; an AX-12 turns it on when it gets a goal position
 
     def close(self):
         pass
@@ -51,7 +51,7 @@ class SimInterface(BioloidInterface):
             table[bus.AX_PRESENT_POSITION:bus.AX_PRESENT_POSITION + 2] = struct.pack('<H', self.positions[dev_id])
             table[bus.AX_PRESENT_VOLTAGE] = 120
             table[bus.AX_PRESENT_TEMPERATURE] = 40
-            table[bus.AX_TORQUE_ENABLE] = 1 if self.torque_on else 0
+            table[bus.AX_TORQUE_ENABLE] = 1 if dev_id in self.torque else 0
             return bytes(table[address:address + length])
         if dev_id == HEAD_BOARD_ID:
             self._advance_yaw()
@@ -68,9 +68,19 @@ class SimInterface(BioloidInterface):
             return bytes(table[address:address + length])
         raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
 
+    @property
+    def torque_on(self):
+        return bool(self.torque)
+
     def write_data(self, dev_id, address, data):
         if dev_id not in self.positions and dev_id not in (HEAD_BOARD_ID, POWER_BOARD_ID):
             raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
+        if dev_id in self.positions:
+            if address == bus.AX_TORQUE_ENABLE:
+                (self.torque.add if data[0] else self.torque.discard)(dev_id)
+            elif address == bus.AX_GOAL_POSITION:
+                self.positions[dev_id] = data[0] | (data[1] << 8)
+                self.torque.add(dev_id)
 
     def sync_write_positions(self, servos):
         for servo in servos:
@@ -81,7 +91,7 @@ class SimInterface(BioloidInterface):
         for servo in servos:
             self.positions[servo.id] = servo.desired_position
         self.sync_write_count += 1
-        self.torque_on = True
+        self.torque.update(servo.id for servo in servos)
 
     def torque_off_all(self):
-        self.torque_on = False
+        self.torque.clear()

@@ -13,12 +13,15 @@ From the URC:  {"type": "MISSION-CATEGORIES"}                             -> cat
                {"type": "MISSION-STATUS", "paused": true}
                {"type": "MISSION-ENDED"}
                {"type": "SENSORS-START"} / {"type": "SENSORS-STOP"}   the SENSORS screen, between missions
+               {"type": "SENSORS-START", "servos_ms": 200}            the SERVOS screen: servos faster
                {"type": "TORQUE", "on": true}                         all servos
+               {"type": "TORQUE", "id": 3, "on": true}                one servo (on holds where it is)
 To the URC:    {"type": "categories", "list": [{name, accent, count, desc}, ...]}
                {"type": "missions", "cat": name, "list": [{name, desc}, ...]}
                telemetry with keys rv, heading, pos, t_pos, t_name, nav, obstacle (missions)
                {"type": "sensors", rng, raw, imu, flow, rv, ps, btn, pose}  10 Hz while SENSORS is open
-               {"type": "servos", t, v, q}                                   2 Hz while SENSORS is open
+               {"type": "servos", t, v, q, p, l}       2 Hz while SENSORS is open (servos_ms if asked)
+                   p: present positions (-1: didn't answer), l: load percent (negative = clockwise)
 """
 
 import json
