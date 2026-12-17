@@ -282,6 +282,22 @@ class URCTests(unittest.TestCase):
         self.assertEqual(set(packet), {'rv', 'heading', 'pos', 't_pos', 't_name', 'nav', 'obstacle'})
         self.assertLess(len(json.dumps(packet)), 250)
 
+    def test_servo_health_round_robin(self):
+        """One servo's voltage and temperature a cycle, every servo in turn, into the cycle log."""
+        from roz.cyclelog import cycle_record
+        robot = make_robot()
+        robot.navigator = QuickTripNavigator(robot)
+        seen = []
+        for _ in range(robot.SERVO_COUNT + 1):
+            robot.read_next_servo_health()
+            seen.append(robot.servo_health[0])
+        self.assertEqual(seen, list(range(1, robot.SERVO_COUNT + 1)) + [1])
+        self.assertEqual(robot.servo_health, (1, 120, 40))  # the sim bus: 12.0 V, 40 C
+        self.assertEqual(robot.servo_with_id(1).voltage, 12.0)
+        self.assertEqual(cycle_record(robot, robot.navigator, 1, 5.0)['sv'], [1, 120, 40])
+        robot.servo_health = None
+        self.assertNotIn('sv', cycle_record(robot, robot.navigator, 2, 5.0))
+
     def test_telemetry_for_the_run_screens(self):
         """Ranges (in the URC's order), attitude, hottest servo and loop time, once known."""
         robot = make_robot()

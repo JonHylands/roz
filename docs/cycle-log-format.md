@@ -104,6 +104,7 @@ written to any run file. They are still in the text log.
 | `goal` | int[16] | Servo goal positions written this cycle, in `servos` order (0 to 1023). |
 | `loop_ms` | float, 1 dp | Time spent on this cycle's work, in ms (the budget is `cycle_ms`). |
 | `head_ok` | bool | False if this cycle's head sensor read failed (ranges and IMU are then stale). |
+| `sv` | [id, volts x 10, temp C] | One servo's supply voltage and temperature, read this cycle under load: the servos take turns (ids 1..16, one a cycle), so each is read every 16 cycles. `[id, null, null]` if it didn't answer. Since 2026-12-17. |
 | `true`, `bump` | float[3], bool | Simulated runs only. `true` is the real pose in the world, `[x, y, yaw]` (mm, degrees), in the same frame as `pos` but from the world's `start` rather than (0, 0). `bump` is present (true) when a step was blocked by a wall or post since the last cycle. The sim also logs `Sim` events: each stumble, and when a blocked spell starts and ends. |
 | `tgt`, `tgt_pos` | string, float[2] | The navigator's target name and position (mm), when it has one (Quick Trip: `End Zone`, `Start Zone`). Replaces the old per-cycle "heading / distance to zone" text log lines. |
 | `squal` | int | *(later, task 5)* PMW3901 surface quality. |

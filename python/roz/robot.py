@@ -24,6 +24,7 @@ class Servo:
         self.position = None           # last read present position
         self.desired_position = None   # goal position for the next sync write
         self.temperature = None
+        self.voltage = None            # last read, volts (Robot.read_next_servo_health)
         self.set_resolution(resolution)
 
     def set_resolution(self, resolution):
@@ -395,6 +396,8 @@ class Robot:
         self.paused = False
         self.voltage = None
         self.loop_ms = None         # the last mission cycle's work, ms (telemetry's lt)
+        self.health_servo_id = 1    # the next servo read_next_servo_health reads
+        self.servo_health = None    # its last reading: (id, volts x 10, temp C), None if no answer
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
         self.pending_torque = []        # (servo id, or None for all; on) from the URC, in order
@@ -608,6 +611,25 @@ class Robot:
     @property
     def location(self):
         return self.sensor_manager.location_manager.position
+
+    def read_next_servo_health(self):
+        """Read one servo's voltage and temperature, the next in turn, so a mission sees every
+        servo's under load: one read a cycle (about 1 ms), each servo every SERVO_COUNT cycles.
+        Each servo reads the voltage at its own connector, so a leg with a poor supply shows up
+        against the others. Kept in servo_health for the cycle log; None values if it didn't answer."""
+        servo_id = self.health_servo_id
+        self.health_servo_id = servo_id % self.SERVO_COUNT + 1
+        try:
+            data = self.interface.read_data(servo_id, bus.AX_PRESENT_VOLTAGE, 2)
+        except BusError:
+            self.servo_health = (servo_id, None, None)
+            return
+        volts, temperature = data[0], data[1]
+        servo = self.servo_with_id(servo_id)
+        if servo is not None:
+            servo.voltage = volts / 10.0
+            servo.temperature = temperature
+        self.servo_health = (servo_id, volts, temperature)
 
     def check_voltage_and_temperature(self, servo_id):
         """Returns None if all is well, else 'lowVoltage' or 'highTemperature'."""
@@ -958,6 +980,7 @@ class Robot:
                 if not self.paused:
                     self.update()
                     navigator.update()
+                    self.read_next_servo_health()
                     self.loop_ms = (time.monotonic() - start) * 1000
                     if telemetry.check():
                         self.send_telemetry_packet()
@@ -972,6 +995,7 @@ class Robot:
         except KeyboardInterrupt:
             interrupted = True
             log('Interrupted: ending the mission (Ctrl-C again to exit at once)')
+        self.servo_health = None  # (the finishing step's cycles read no servo)
         try:
             log('Finished mission: {}'.format(navigator.telemetry_description))
             self.end_mission(navigator)

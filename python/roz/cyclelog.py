@@ -219,6 +219,9 @@ def cycle_record(robot, navigator, n, loop_ms):
         'goal': [servo.desired_position for servo in robot.servos],
         'loop_ms': round(loop_ms, 1), 'head_ok': sm.sensor_group.last_ok,
     }
+    health = getattr(robot, 'servo_health', None)
+    if health is not None:
+        record['sv'] = list(health)
     target = navigator.target_name
     if target != 'None':
         t = navigator.target_location
