@@ -106,6 +106,7 @@ Today `log.py` writes text lines to `logs/YYYY-MM-DD-roz.log` on the SD card, op
 - Add a separate structured cycle log (one record per cycle, e.g. CSV or JSON lines): time, gait step, commanded forward/side/rotation speed, servo goal positions, head pitch/roll/yaw, flow X/Y, the five raw and averaged ranges, navigator state and avoidance decision.
 - Buffer it in RAM and stream it to the desktop at home; write to the card only in large, infrequent chunks when offline.
 - Move the per-cycle text log lines (heading, distance to zone) to the cycle log.
+- Log only while a mission runs (decided 2026-12-18). Missions start from the URC, which sets the Pi's clock when it connects (the Pi has no RTC), so every run log has wall-clock time. Outside missions, keep only a 30–60 s in-RAM ring buffer of recent cycles, written out after a fall, brownout or crash, plus a small persistent power event log (boots, shutdowns, low-battery cutoffs, servo rail drops, brownouts) stamped with a boot ID and monotonic time.
 **Done when:** a walking run produces one cycle log with all of these on the desktop, and the text log only gets events.
 
 ### 1a. Run timeline viewer, first version
@@ -330,14 +331,15 @@ Note: only one USB2AX exists and it is no longer made, so keep the bus code behi
 ### 16. Pi shutdown handshake
 Low priority: the current workflow is to shut the Pi down by hand over SSH (`sudo shutdown now`), then switch off the main slide switch.
 The power board firmware cuts power with no handshake today (and its shutdown path has a likely bug: `self.timer` doesn't exist). Add a clean shutdown request from the power board to the Pi and a confirmation back, before power is dropped.
+On the next-gen power board (RP2040-Zero on the logic wall, decided 2026-12-18) there is no UART to the Pi: the request and acknowledgement are power-board registers the Pi reads over the servo bus.
 
 ### 16a. Behaviour architecture (decide before tasks 8–10)
 Navigators today are single state machines with avoidance written inline (`RandomWalkNavigator.handle_walking`). Stuck recovery, the scanner, the stumble reflex and head stabilisation all want to run as prioritised layers (subsumption: escape > avoid > go to target > wander) underneath whatever mission is active. Decide the structure first: behaviours that each propose a motion command, an arbiter that picks by priority, and missions that only set goals. Keep the existing missions working on top of it.
 **Done when:** Wander and Quick Trip run on the layered structure with the same behaviour as before, and adding a new layer doesn't touch mission code.
 Process layout to plan for (Pi Zero 2 W, four cores): one process per core, talking through queues or shared memory, so a slow layer can never stall the loop.
 - Control loop: gait, IK, bus I/O at 50 Hz, pinned to its own core (CPU affinity) at real-time priority; publishes each cycle's record and takes the latest command without ever waiting.
-- Behaviours ("thought"): arbiter, missions, character layer, comms with the ESP32, URC and web app.
-- Perception: OAK results (the OAK does the heavy work on-device), later scan and map updates.
+- Behaviours ("thought"): arbiter, missions, character layer, comms with the power board (over the bus), URC and web app.
+- Perception: Nicla Vision results (OpenMV does the heavy work on-device; the OAK-D Lite moved to Crawler, 2026-12-18), later scan and map updates.
 - Logging: buffering and streaming the cycle log; light, so this core also absorbs Linux, WiFi and SSH.
 Watch for thermal throttling with all four busy (heatsink), and keep the processes within the 512 MB RAM.
 
