@@ -37,14 +37,25 @@ class RangeSensor(RobotSensor):
     device_id = HEAD_BOARD_ID
     control_table_size = 2
     ADDRESSES = {'Front': 26, 'FrontLeft': 28, 'FrontRight': 30, 'Left': 32, 'Right': 34}
+    # The head reports NO_TARGET when the sensor marks a reading invalid: usually nothing within
+    # range (head/main.py RANGE_NO_TARGET). Head firmware from before 2026-12-19 reported those as 0
+    # (or a random far value), so 0 means the same. Either reads as OUT_OF_RANGE, the short mode's
+    # reach: "nothing there" to every threshold, as the sim reports it (robustness only: the
+    # Smalltalk used the number as it came, and a 0 looked like an obstacle against the nose).
+    NO_TARGET = 0xFFFF
+    OUT_OF_RANGE = 1300
 
     def __init__(self, robot, name):
         super().__init__(robot, name, offset=self.ADDRESSES[name])
         self.range = None
         self.raw = None  # the latest reading, before averaging
+        self.no_target = False  # True if the latest reading was "nothing there"
         self.history = RingBuffer(5)
 
     def set_range(self, value):
+        self.no_target = value in (self.NO_TARGET, 0)
+        if self.no_target:
+            value = self.OUT_OF_RANGE
         self.raw = value
         self.history.add(value)
         self.range = st_round(self.history.average())

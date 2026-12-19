@@ -94,7 +94,7 @@ written to any run file. They are still in the text log.
 | `rot` | float, 2 dp | Commanded rotation speed. Positive values decrease yaw (a compass turn to the left). |
 | `nav` | string | Current navigator state name, for example `Walking` or `Obstacle Avoidance`. |
 | `dec` | string or null | Avoidance decision in force this cycle: `front`, `side-left` (obstacle on the left, turning right), `side-right`, `stuck` (the escape from walking in place is driving, task 8; `nav` then names its state, `Stuck: Stop`, `Back Up`, `Look`, `Turn` or `Detour`), or null. |
-| `rng` | int[5] | Raw ToF ranges in mm, in `ranges` order, as read this cycle. |
+| `rng` | int[5] | Raw ToF ranges in mm, in `ranges` order, as read this cycle. A reading the sensor marked invalid (usually nothing within range) shows as 1300, the short mode's reach: since 2026-12-19; before, the head passed the bad distance on, often 0. |
 | `rng_avg` | int[5] | The 5-sample averages the navigators actually use. |
 | `pitch`, `roll` | int | Head IMU angles in whole degrees, as the head board publishes them. Pitch goes negative as the nose drops *(sign to be confirmed on the robot)*. |
 | `yaw` | int | Head IMU yaw, 0 to 359 degrees (magnetic, with declination applied). |

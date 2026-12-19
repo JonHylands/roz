@@ -112,6 +112,12 @@ These are robustness and smoothness fixes; none changes the kinematics. Three ch
 (the heading wrap fixes, task 6a, the dead-reckoning scale, task 6b, and stuck detection, task 8,
 at the end), with Jon's agreement.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
+- A range reading the sensor marks invalid counts as "nothing there" (`RangeSensor.OUT_OF_RANGE`,
+  1300 mm, raw and averaged). The head now checks each VL53L1X's range status and reports
+  `0xFFFF` (`RANGE_NO_TARGET` in `head/main.py`); the old head firmware passed the bad distance on,
+  usually 0, so 0 counts the same. Facing open space on 2026-12-19 the front sensor read 0 on 59%
+  of cycles, which averaged under the 250 mm obstacle threshold. The Smalltalk used the number as
+  it came. The sim reports `0xFFFF` for nothing in range too.
 - `MISSION-ENDED` before any mission is ignored.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
   and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose

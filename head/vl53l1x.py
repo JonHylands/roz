@@ -561,6 +561,26 @@ class VL53L1X(object):
     return distance
 
 
+  # RESULT__RANGE_STATUS (low 5 bits) to the ULD's range status, as in ST's VL53L1X_GetRangeStatus:
+  # 0 = valid, 1 = sigma fail, 2 = signal fail, 4 = phase out of bounds (typically nothing there),
+  # 7 = wrap-around, 255 = undefined. Only 0 is a trustworthy distance.
+  RANGE_STATUS_TABLE = (255, 255, 255, 5, 2, 4, 1, 7, 3, 0, 255, 255, 9, 13, 255, 255,
+                        255, 255, 10, 6, 255, 255, 11, 12)
+
+  def get_range_status(self):
+    """
+    This function returns the status of the last measurement (0 = valid; see RANGE_STATUS_TABLE)
+
+    :return:  Range status
+    :rtype:    Integer
+    """
+    self.status = 0
+    raw = self.__i2cRead(self.address, VL53L1_RESULT__RANGE_STATUS, 1) & 0x1F
+    if raw < len(self.RANGE_STATUS_TABLE):
+      return self.RANGE_STATUS_TABLE[raw]
+    return 255
+
+
   def init_sensor(self, address):
     """
     Initialize the sensor with default values

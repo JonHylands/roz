@@ -19,6 +19,7 @@ from roz.navigators import MISSIONS, QuickTripNavigator, RandomWalkNavigator, St
 from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
 from roz.scan import Scanner
+from roz.sensors import RangeSensor
 from roz.stuck import Escape, StuckDetector
 from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit, load_world
@@ -721,6 +722,22 @@ class DeadReckoningTests(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(navigator.end_zone_location.x, navigator.end_zone_location.y), 2900)
 
 
+class RangeSensorTests(unittest.TestCase):
+
+    def test_no_target_reads_as_nothing_there(self):
+        """The head's "no target" (and the old head's 0) reads as the short mode's reach, raw and
+        averaged, instead of an obstacle against the nose (2026-12-19: 59% zeros facing open space)."""
+        sensor = RangeSensor(None, 'Front')
+        sensor.set_range(500)
+        self.assertEqual((sensor.raw, sensor.range, sensor.no_target), (500, 500, False))
+        sensor.set_range(RangeSensor.NO_TARGET)
+        self.assertEqual((sensor.raw, sensor.no_target), (RangeSensor.OUT_OF_RANGE, True))
+        self.assertEqual(sensor.range, 900)          # (500 + 1300) / 2
+        sensor.set_range(0)
+        self.assertEqual((sensor.raw, sensor.no_target), (RangeSensor.OUT_OF_RANGE, True))
+        self.assertGreater(sensor.range, Roz.FRONT_SENSOR_OBSTACLE)
+
+
 class WorldSimTests(unittest.TestCase):
 
     def test_sensors_see_the_walls(self):
@@ -732,7 +749,7 @@ class WorldSimTests(unittest.TestCase):
         self.assertAlmostEqual(right, 600, delta=25)
         self.assertLess(front_left, 330)         # the 45 degree cones reach the corner first
         sim.yaw = 0                              # 5.7 m of corridor ahead: out of range
-        self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
+        self.assertEqual(sim.ranges()[2], RangeSensor.NO_TARGET)
 
     def test_speed_scale_follows_the_gait(self):
         sim = WorldSim('corridor', seed=1)
@@ -754,7 +771,7 @@ class WorldSimTests(unittest.TestCase):
         self.assertAlmostEqual(sim.ranges()[2], 95 / math.sin(math.radians(38.5)), delta=25)
         sim.p.cone_below = 0
         sim.pitch = -2                           # standing: the floor is out of range
-        self.assertAlmostEqual(sim.ranges()[2], sim.p.max_range, delta=25)
+        self.assertEqual(sim.ranges()[2], RangeSensor.NO_TARGET)
         self.assertGreater(sim.ranges()[0], 550)   # the side sensors don't
 
     def test_walls_block(self):

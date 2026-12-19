@@ -33,7 +33,7 @@ import struct
 import time
 
 from .log import log
-from .sensors import HEAD_BOARD_ID
+from .sensors import HEAD_BOARD_ID, RangeSensor
 from .sim import SimInterface
 
 RANGE_NAMES = ['Left', 'FrontLeft', 'Front', 'FrontRight', 'Right']
@@ -429,10 +429,11 @@ class WorldSim:
             if abs(angle) < 90:
                 d = min(d, floor)
             if d > p.max_range:
-                d = p.max_range + self.rng.uniform(-20, 20)    # nothing in range
-            else:
-                d += self.rng.gauss(0, p.range_noise)
-            out.append(max(0, int(round(d))))
+                self.rng.uniform(-20, 20)            # (kept so seeded runs draw the same numbers as before)
+                out.append(RangeSensor.NO_TARGET)    # nothing in range: the head reports no target
+                continue
+            d += self.rng.gauss(0, p.range_noise)
+            out.append(max(1, int(round(d))))       # (0 is the old head's "no target")
         return out
 
     def imu(self, head_yaw=0.0):

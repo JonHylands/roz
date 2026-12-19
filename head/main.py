@@ -345,6 +345,11 @@ HEAD_RANGE_FRONT_RIGHT_ADDRESS = 0x32
 HEAD_RANGE_LEFT_ADDRESS = 0x33
 HEAD_RANGE_RIGHT_ADDRESS = 0x34
 
+# Reported in a range register when the sensor marks its reading invalid (range status not 0):
+# usually nothing within range (short mode reaches about 1.3 m). The raw distance is then 0 or a
+# random far value, so it is not passed on. The Pi treats this as "nothing there".
+RANGE_NO_TARGET = 0xFFFF
+
 HEAD_IMU_MAG_RATE = 100  # Hz
 HEAD_IMU_ACCEL_RATE = 200  # Hz
 HEAD_IMU_GYRO_RATE = 200  # Hz
@@ -503,18 +508,24 @@ class HeadBoard:
   def initializeFlowSensor(self):
     self.flow = PMW3901(spi_port=HEAD_SPI_BUS, spi_cs_gpio=HEAD_SPI_CS)
 
+  def readRange(self, lidar):
+    # The distance only if the sensor says it is valid (status, then distance, as in ST's examples).
+    if lidar.get_range_status() != 0:
+      return RANGE_NO_TARGET
+    return lidar.get_distance()
+
   def updateSensors(self):
     # self.logger.debug('#updateSensors')
     # Service the bus between each sensor read, so a request never waits for the whole update.
-    self.frontRange = self.front_lidar.get_distance()
+    self.frontRange = self.readRange(self.front_lidar)
     self.device.update()
-    self.frontLeftRange = self.front_left_lidar.get_distance()
+    self.frontLeftRange = self.readRange(self.front_left_lidar)
     self.device.update()
-    self.frontRightRange = self.front_right_lidar.get_distance()
+    self.frontRightRange = self.readRange(self.front_right_lidar)
     self.device.update()
-    self.leftRange = self.left_lidar.get_distance()
+    self.leftRange = self.readRange(self.left_lidar)
     self.device.update()
-    self.rightRange = self.right_lidar.get_distance()
+    self.rightRange = self.readRange(self.right_lidar)
     self.device.update()
     if self.check_flow:
       # One read, no waiting: a low-quality reading is just skipped. (get_motion(100) used to
