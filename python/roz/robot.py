@@ -391,7 +391,8 @@ class Robot:
         self.interface = interface
         self.urc_interface = None
         from .control import URCControl
-        self.urc_control = URCControl(self.send_to_urc, self.on_urc_handover)
+        self.urc_control = URCControl(self.send_to_urc, self.on_urc_handover, open_pages=self.open_web_pages)
+        self.urc_web = None
         self.joints = {name: RobotJoint(name, *definition) for name, definition in self.JOINT_DEFINITIONS.items()}
         self.motion = Motion()
         self.orientation = Orientation()
@@ -479,9 +480,10 @@ class Robot:
         if self.urc_web_port:
             from .urc_web import URCWebServer
             try:
-                links.append(URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
-                                          port=self.urc_web_port, server_name='roz',
-                                          log=lambda message: log(message, 'URC')).start())
+                self.urc_web = URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
+                                            port=self.urc_web_port, server_name='roz',
+                                            log=lambda message: log(message, 'URC')).start()
+                links.append(self.urc_web)
             except OSError as e:
                 log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')
         if links:
@@ -717,6 +719,13 @@ class Robot:
         if self.urc_interface is not None:
             self.urc_interface.send_packet(packet)
 
+    def open_web_pages(self):
+        """The ids of the web URC pages linked now (control.py), or None without a web URC."""
+        if self.urc_web is None:
+            return None
+        with self.urc_web.clients_lock:
+            return {page for page, _ in self.urc_web.clients}
+
     def on_urc_handover(self, old, new):
         """Another URC has control: whatever the last one had open or running stops."""
         if old is None:
@@ -771,10 +780,17 @@ class Robot:
                 self.navigator.finished = True
         elif packet_type == 'MISSION-CATEGORIES':
             from .navigators import categories_packet
-            self.urc_interface.send_packet(categories_packet())
+            self.send_to_asker(packet, categories_packet())
         elif packet_type == 'MISSION-LIST':
             from .navigators import missions_packet
-            self.urc_interface.send_packet(missions_packet(packet.get('cat')))
+            self.send_to_asker(packet, missions_packet(packet.get('cat')))
+
+    def send_to_asker(self, asked, reply):
+        """Answer a URC's question to that URC (it may not be the controller: control.LISTS)."""
+        urc = asked.get('urc')
+        if isinstance(urc, str) and urc:
+            reply = dict({'to': urc}, **reply)
+        self.urc_interface.send_packet(reply)
 
     def set_mission_status(self, paused):
         if paused:

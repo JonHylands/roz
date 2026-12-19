@@ -189,6 +189,19 @@ class URCTests(unittest.TestCase):
         robot.process_urc_packet({'type': 'SENSORS-STOP'})
         self.assertFalse(robot.sensors_streaming)
 
+    def test_a_waiting_page_gets_the_mission_lists(self):
+        # 2026-12-19: a reloaded page asked for the categories while the old page still had control,
+        # got "control" instead, and showed the URC's placeholder "Sample".
+        robot = make_robot()
+        sent = []
+        robot.urc_interface = mock.Mock(send_packet=sent.append)
+        robot.process_urc_packet({'type': 'HELLO', 'urc': 'web-old1'})
+        robot.process_urc_packet({'type': 'MISSION-CATEGORIES', 'urc': 'web-new1'})
+        self.assertEqual(sent[-1]['type'], 'categories')
+        self.assertEqual(sent[-1]['to'], 'web-new1')
+        robot.process_urc_packet({'type': 'MISSION-LIST', 'urc': 'web-new1', 'cat': 'Tests'})
+        self.assertEqual((sent[-1]['type'], sent[-1]['to']), ('missions', 'web-new1'))
+
     def test_mission_catalog_for_the_urc(self):
         from roz.navigators import MISSION_CATEGORIES, MISSIONS
         robot = make_robot()

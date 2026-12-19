@@ -33,6 +33,8 @@ import http.server
 import json
 import os
 import queue
+import select
+import socket
 import socketserver
 import threading
 import time
@@ -123,6 +125,17 @@ class URCWebServer:
     def _unsubscribe(self, q):
         with self.clients_lock:
             self.clients = [c for c in self.clients if c[1] is not q]
+
+
+def peer_closed(sock):
+    """Whether the page at the other end has closed its event stream (reloaded, tab shut). A page
+    sends nothing on it after the request, so readable means closed. Without this a closed page
+    is only noticed when a write fails, up to KEEPALIVE_S later, or more."""
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+        return bool(readable) and not sock.recv(1, socket.MSG_PEEK)
+    except (OSError, ValueError):
+        return True
 
 
 def page_id(handler):
@@ -220,6 +233,8 @@ def make_handler(server):
                         data = q.get(timeout=1.0)
                     except queue.Empty:
                         data = ''
+                        if peer_closed(self.connection):
+                            break
                     if data is None:
                         break
                     chunk = b''

@@ -76,6 +76,37 @@ class TestURCControl(unittest.TestCase):
         self.assertEqual(control.controller, B)
         self.assertEqual(handovers[-1], (A, B))
 
+    def test_a_closed_page_loses_control_at_once(self):
+        # A reload: the old page's link closes, the new page (a new id) asks straight away.
+        pages = {B}
+        control = URCControl(lambda p: None, clock=Clock(), open_pages=lambda: pages)
+        control.admit({'type': 'HELLO', 'urc': B})
+        new = 'web-n3w1'
+        pages = {new}
+        self.assertFalse(control.admit({'type': 'CONTROL-REQUEST', 'urc': new}))
+        self.assertEqual(control.controller, new)
+
+    def test_an_open_page_keeps_control(self):
+        pages = {B, 'web-n3w1'}
+        control = URCControl(lambda p: None, clock=Clock(), open_pages=lambda: pages)
+        control.admit({'type': 'HELLO', 'urc': B})
+        control.admit({'type': 'CONTROL-REQUEST', 'urc': 'web-n3w1'})
+        self.assertEqual(control.controller, B)          # asked, not taken
+        self.assertEqual(control.asking, 'web-n3w1')
+        # A handheld isn't a web page: only its silence counts.
+        control = URCControl(lambda p: None, clock=Clock(), open_pages=lambda: set())
+        control.admit({'type': 'HELLO', 'urc': A})
+        control.admit({'type': 'HELLO', 'urc': B})
+        self.assertEqual(control.controller, A)
+
+    def test_anyone_may_ask_for_the_mission_lists(self):
+        control, sent, _, _ = make()
+        control.admit({'type': 'HELLO', 'urc': A})
+        self.assertTrue(control.admit({'type': 'MISSION-CATEGORIES', 'urc': B}))
+        self.assertTrue(control.admit({'type': 'MISSION-LIST', 'urc': B, 'cat': 'Tests'}))
+        self.assertEqual(control.controller, A)
+        self.assertFalse(control.admit({'type': 'MISSION-STARTED', 'urc': B}))
+
     def test_packets_without_a_sender_pass(self):
         control, sent, _, _ = make()
         self.assertTrue(control.admit({'type': 'MISSION-CATEGORIES'}))
