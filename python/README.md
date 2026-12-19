@@ -158,8 +158,10 @@ at the end), with Jon's agreement.
   after 700 mm open), which puts the body near the middle of a doorway: heads, it turns 90 degrees into the opening
   (state `Explore Opening`, decision `explore`); tails, it walks on. One flip per opening; the
   wall has to come back first. `navigators.OpeningWatch`; the odds are `EXPLORE_CHANCE`.
-- Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place
-  and turning in place that doesn't turn (`stuck.py`) and, when stuck, scan 270 degrees with the
+- Stuck detection (task 8, new behaviour): Wander and Quick Trip watch for walking in place,
+  turning in place that doesn't turn, an avoidance loop that goes nowhere (avoidance turns, front
+  and side, over and over, with the heading and the front holding still) and a veer away from a side
+  obstacle that doesn't turn (`stuck.py`) and, when stuck, scan 270 degrees with the
   head (`scan.py`), back up or sidestep (each watched by the flow), turn to the widest gap the body
   fits through and hand back (Quick Trip walks a 300 mm detour first). See task 8 in the work list.
   Dead reckoning now adds the sideways motion (`side_speed`, positive right: checked on the robot 2026-12-16), and goes back

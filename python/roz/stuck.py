@@ -26,7 +26,11 @@ optical flow together):
   when the net flow is close to zero. Flow is the only vote in open space. SQUAL (task 5) should
   gate it too, once the head publishes it.
 
-Stuck needs a stuck vote and no moving vote.
+Stuck needs a stuck vote and no moving vote. Before the flow's scale is learned, walking, it votes
+moving only at FLOW_WALKING_MOVING_COUNTS: pinned, Roz rocks forwards and back a few inches.
+
+Two more watches catch what the gait-cycle judgement can't, because Roz is turning: `LoopWatch`, an
+avoidance loop on the spot, and `VeerWatch`, a veer away from a side obstacle that doesn't turn.
 
 The escape: stop, back up a step or two (blind: the rear look is still an experiment to do on the
 stand), stand still and scan 270 degrees with the head (`scan.py`, from the old rPi Python's
@@ -54,6 +58,12 @@ class StuckDetector:
     MOVING_PROGRESS = 0.5    # above this: moving
     FLOW_STILL_COUNTS = 15   # before the flow scale is known: net counts over the window this small mean still,
     FLOW_MOVING_COUNTS = 100  # and this many mean moving (guesses: a PMW3901 ~95 mm up gives a few counts per mm)
+    # Walking, before the scale is known, the flow says "moving" (and so overrules the range's "stuck")
+    # only at this many. In the floor run of 2026-12-19 14:57, walking freely gave 2000-2900 net
+    # counts over the window (about 3-4 a mm), but pinned against a wall corner on the dark mat Roz
+    # rocked forwards and back a few inches, and the window's net 160-310 (50-90 mm) vetoed the range's
+    # stuck at 100 for 10 s, until Jon ended it. 600 is about a quarter of the gait's travel.
+    FLOW_WALKING_MOVING_COUNTS = 600
     FLOW_MM_PER_COUNT = None  # set from task 7 to fix the flow scale; None learns it while walking
     LEARN_MIN = 3            # samples before the learned scale is used (their median)
     RANGE_ONLY_RUNS = 3      # judgements in a row (a gait cycle apart) the range alone must say stuck
@@ -227,7 +237,7 @@ class StuckDetector:
         elif flow is None and counts is not None:   # no scale yet: only the clear cases
             if counts <= self.FLOW_STILL_COUNTS:
                 votes.append(('flow', 'stuck'))
-            elif counts >= self.FLOW_MOVING_COUNTS:
+            elif counts >= self.FLOW_WALKING_MOVING_COUNTS:
                 votes.append(('flow', 'moving'))
         ev['votes'] = ['{} {}'.format(*v) for v in votes]
         stuck = any(v == 'stuck' for _, v in votes) and not any(v == 'moving' for _, v in votes)
@@ -251,6 +261,80 @@ class StuckDetector:
             return None
         ordered = sorted(self.flow_samples)
         return ordered[len(ordered) // 2]
+
+
+class LoopWatch:
+    """Stuck in an avoidance loop: Roz keeps starting avoidance turns, front and side, but the heading
+    stays in a narrow band and the front keeps seeing the same thing. StuckDetector misses this: it
+    needs whole gait cycles of walking straight, or a steady turn in place, and the loop gives it
+    neither. (Floor run 2026-12-19: the right front leg hooked round a chair leg; a front turn left,
+    a front-left avoidance turn right, 14 times in 16 s, heading 40-60, the front's nearest reading
+    each second 185-242 mm.)
+
+    Over the last WINDOW_MS: at least MIN_STARTS avoidance starts, MIN_FRONT of them front turns; every
+    heading within MAX_YAW_SPAN degrees; and the front's nearest reading in each second in range and
+    within MAX_FRONT_SPAN mm of the others: the same thing in front all along. (The nearest, not the
+    longest: a thin post drops in and out of the cone as the head rocks.) On the 21 Wander logs so far
+    (sim and robot) this fires only in that loop, 8 s in; a wider front span (300) also fires on
+    busy but moving spells in the sim's kitchen."""
+    WINDOW_MS = 8000
+    MIN_STARTS = 6
+    MIN_FRONT = 2
+    MAX_YAW_SPAN = 45
+    MAX_FRONT_SPAN = 200
+    AVOIDING = ('front', 'side-left', 'side-right')
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.starts = []        # (ms, decision) each avoidance started
+        self.samples = []       # (ms, yaw, raw front) of the cycles judged
+        self.last = None        # the decision last cycle
+        self.evidence = None
+
+    def update(self, decision, yaw, front, now):
+        """Call once per cycle while the navigator wants detection. Returns True when Roz is caught in
+        the loop (once; then it starts afresh)."""
+        if decision in self.AVOIDING and decision != self.last:
+            self.starts.append((now, decision))
+        self.last = decision
+        if yaw is None or front is None:
+            return False
+        self.samples.append((now, yaw, front))
+        since = now - self.WINDOW_MS
+        while self.samples and self.samples[0][0] < since:
+            self.samples.pop(0)
+        while self.starts and self.starts[0][0] < since:
+            self.starts.pop(0)
+        fronts = sum(1 for _, d in self.starts if d == 'front')
+        if len(self.starts) < self.MIN_STARTS or fronts < self.MIN_FRONT or \
+                now - self.samples[0][0] < self.WINDOW_MS - 1000:
+            return False
+        span = self._yaw_span(y for _, y, _ in self.samples)
+        if span > self.MAX_YAW_SPAN:
+            return False
+        envelope = {}
+        for ms, _, f in self.samples:
+            second = (ms - self.samples[0][0]) // 1000
+            envelope[second] = min(envelope.get(second, f), f)
+        lo, hi = min(envelope.values()), max(envelope.values())
+        if hi >= StuckDetector.IN_RANGE or hi - lo > self.MAX_FRONT_SPAN:
+            return False
+        self.evidence = {'kind': 'loop', 'starts': len(self.starts), 'front_turns': fronts,
+                         'seconds': self.WINDOW_MS / 1000, 'yaw_span': span, 'front': [lo, hi]}
+        evidence = self.evidence
+        self.reset()
+        self.evidence = evidence
+        return True
+
+    @staticmethod
+    def _yaw_span(yaws):
+        """Degrees of the smallest arc holding every heading (headings wrap at 0/360)."""
+        ys = sorted(set(round(y) % 360 for y in yaws))
+        if len(ys) < 2:
+            return 0
+        return 360 - max((ys[(i + 1) % len(ys)] - ys[i]) % 360 for i in range(len(ys)))
 
 
 class MoveWatch:
@@ -579,6 +663,53 @@ class Escape:
         log('Escape: done, handing back', 'Stuck')
 
 
+class VeerWatch:
+    """Stuck while veering: walking forward, the navigator turns away from a side obstacle, and the
+    heading doesn't follow. A free veer turns about 20 degrees a second (19-23 in the six veers of the
+    floor run of 2026-12-19 14:22); pinned, it barely turns. (Floor run 2026-12-19 14:57: caught on a
+    chair leg, a right-side veer turned +16 in 5.3 s, the wrong way; wedged in a wall corner, +14 in
+    24 s, until Jon ended the run.) StuckDetector misses it: it ignores turns while walking, and the
+    turn-in-place check needs Roz turning in place. LoopWatch counts avoidance starts, and this is one.
+
+    Stuck once a veer has lasted MIN_MS and turned the way it was told by less than MIN_RATE degrees a
+    second, on average from its start."""
+    MIN_MS = 3000
+    MIN_RATE = 5
+    # The way the heading should go: side-left turns right (yaw up), side-right turns left (yaw down).
+    SIGN = {'side-left': 1, 'side-right': -1}
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.decision = None    # the veer being watched
+        self.start_ms = None
+        self.last_yaw = None
+        self.turned = 0.0       # degrees turned the commanded way since it started
+        self.evidence = None
+
+    def update(self, decision, forward_speed, yaw, now):
+        """Call once per cycle while the navigator wants detection. Returns True when a veer isn't
+        turning (once; then it starts afresh)."""
+        if decision not in self.SIGN or not forward_speed or forward_speed <= 0 or yaw is None:
+            self.reset()
+            return False
+        if decision != self.decision:
+            self.reset()
+            self.decision, self.start_ms, self.last_yaw = decision, now, yaw
+            return False
+        self.turned += self.SIGN[decision] * heading_difference(yaw, self.last_yaw)
+        self.last_yaw = yaw
+        seconds = (now - self.start_ms) / 1000
+        if now - self.start_ms < self.MIN_MS or self.turned >= self.MIN_RATE * seconds:
+            return False
+        evidence = {'kind': 'veer', 'decision': decision, 'seconds': round(seconds, 1),
+                    'turned': round(self.turned)}
+        self.reset()
+        self.evidence = evidence
+        return True
+
+
 class StuckWatch:
     """Detection plus escape, for a navigator: remembers where and when Roz got stuck, to widen the
     escape when the same trap catches it again."""
@@ -586,6 +717,8 @@ class StuckWatch:
     def __init__(self, robot, detour_mm=0):
         self.robot = robot
         self.detector = StuckDetector(robot)
+        self.loop = LoopWatch()
+        self.veer = VeerWatch()
         self.detour_mm = detour_mm
         self.escape = None
         self.spots = []     # dead-reckoned places Roz got stuck
@@ -604,20 +737,30 @@ class StuckWatch:
         if self.escape.finished:
             self.escape = None
             self.detector.reset()
+            self.loop.reset()
+            self.veer.reset()
             self.last_escape_ms = fsm.millis()   # the state machines' clock
             return False
         return True
 
-    def check(self, active):
-        """Call after the navigator's own update. Returns True if Roz is stuck: the escape has
-        started, and has already taken this cycle's speeds over."""
-        if not self.detector.update(active):
+    def check(self, active, decision=None):
+        """Call after the navigator's own update, with its avoidance decision ('front', 'side-left',
+        'side-right' or None). Returns True if Roz is stuck: the escape has started, and has already
+        taken this cycle's speeds over."""
+        if not active:
+            self.veer.reset()
+        if self.detector.update(active):
+            ev = self.detector.evidence
+            # The gait walked in place over the window: dead reckoning counted it, so put Roz back
+            # where the window started.
+            if self.detector.stuck_from is not None:
+                self.robot.sensor_manager.location_manager.position = self.detector.stuck_from
+        elif active and self._loop_update(decision):
+            ev = self.loop.evidence
+        elif active and self._veer_update(decision):
+            ev = self.veer.evidence
+        else:
             return False
-        # The gait walked in place over the window: dead reckoning counted it, so put Roz back where
-        # the window started.
-        location = self.robot.sensor_manager.location_manager
-        if self.detector.stuck_from is not None:
-            location.position = self.detector.stuck_from
         here = self.robot.location
         level = sum(1 for spot in self.spots if here.dist(spot) < Escape.REPEAT_RADIUS)
         if self.last_escape_ms is not None and fsm.millis() - self.last_escape_ms < Escape.REPEAT_SECONDS * 1000:
@@ -626,8 +769,15 @@ class StuckWatch:
         self.escape_level = level
         self.spots.append(here)
         self.episodes += 1
-        ev = self.detector.evidence
-        if ev.get('kind') == 'turning':
+        if ev.get('kind') == 'loop':
+            log('Stuck (episode {}, level {}): avoidance loop, {} avoidance turns ({} at the front) in {:.0f} s, '
+                'heading within {} degrees, the front {}-{} mm'.format(
+                    self.episodes, level, ev['starts'], ev['front_turns'], ev['seconds'], ev['yaw_span'],
+                    ev['front'][0], ev['front'][1]), 'Stuck')
+        elif ev.get('kind') == 'veer':
+            log('Stuck (episode {}, level {}): veering away ({}) for {} s, turned {} degrees'.format(
+                self.episodes, level, ev['decision'], ev['seconds'], ev['turned']), 'Stuck')
+        elif ev.get('kind') == 'turning':
             log('Stuck (episode {}, level {}): turning in place, commanded {} degrees over {} cycles, the IMU '
                 'turned {} (progress {}); flow {} counts; votes {}'.format(
                     self.episodes, level, ev['commanded'], StuckDetector.TURN_WINDOW, ev['measured'],
@@ -641,3 +791,10 @@ class StuckWatch:
         self.escape = Escape(self.robot, level, self.detour_mm, self.detector)
         self.escape.update()
         return True
+
+    def _loop_update(self, decision):
+        sm = self.robot.sensor_manager
+        return self.loop.update(decision, sm.imu.yaw, sm.front_range.raw, fsm.millis())
+
+    def _veer_update(self, decision):
+        return self.veer.update(decision, self.robot.forward_speed, self.robot.sensor_manager.imu.yaw, fsm.millis())

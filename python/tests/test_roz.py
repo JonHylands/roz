@@ -20,7 +20,7 @@ from roz.receiver import LiveHub, RunWriter, serve_live
 from roz.robot import Roz, generate_step_positions
 from roz.scan import Scanner
 from roz.sensors import RangeSensor
-from roz.stuck import Escape, StuckDetector
+from roz.stuck import Escape, LoopWatch, StuckDetector, VeerWatch
 from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit, load_world
 from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
@@ -942,6 +942,13 @@ class StuckTests(unittest.TestCase):
         # Open floor: out of range except the floor at ~520 mm for a quarter of each gait cycle.
         self.assertIsNone(self.feed(600, lambda i: 520 if i % 40 < 10 else 1300, 6))
 
+    def test_weak_flow_doesnt_overrule_a_flat_front_range(self):
+        # Pinned against a wall corner on the mat (2026-12-19 14:57): the front held still, and the flow,
+        # with no scale learned, read 160-310 net counts a window as Roz rocked back and forth.
+        i = self.feed(600, lambda i: 650, 2)                 # 240 counts a window
+        self.assertIsNotNone(i)
+        self.assertEqual(self.det.evidence['votes'], ['range stuck'])
+
     def test_flow_overrules_a_flat_front_range(self):
         # Passing a chair at the cone edge holds the front reading, but the floor goes by.
         self.assertIsNone(self.feed(600, lambda i: 800, 6))
@@ -979,6 +986,140 @@ class StuckTests(unittest.TestCase):
         pinned, navigator, sim = self.kitchen(2, detect=True)
         self.assertLess(pinned, 10)                    # detected in ~3 s, a 4 s scan, and away
         self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
+
+    def loop_feed(self, seconds, decision, yaw, front):
+        """Run a LoopWatch for some 20 ms cycles: decision(i), yaw(i) and front(i) give each cycle's
+        values. Returns the cycle it called the loop at, or None."""
+        watch = LoopWatch()
+        for i in range(int(seconds / 0.02)):
+            if watch.update(decision(i), yaw(i), front(i), i * 20):
+                self.loop = watch
+                return i
+        self.loop = watch
+        return None
+
+    @staticmethod
+    def flipping(i):
+        """A front turn, then a front-left avoidance turn, every 1.2 s (the floor run's hooked leg)."""
+        phase = i % 60
+        return 'front' if phase < 20 else 'side-left' if phase < 40 else None
+
+    def test_an_avoidance_loop_on_the_spot_is_stuck(self):
+        i = self.loop_feed(20, self.flipping, lambda i: 50 + 10 * math.sin(i / 10), lambda i: 220 + (i % 7) * 5)
+        self.assertIsNotNone(i)
+        self.assertLess(i * 0.02, 9)                               # an 8 s window
+        ev = self.loop.evidence
+        self.assertEqual(ev['kind'], 'loop')
+        self.assertLessEqual(ev['yaw_span'], LoopWatch.MAX_YAW_SPAN)
+
+    def test_avoiding_that_gets_somewhere_is_not_a_loop(self):
+        busy = lambda i: 220 + (i % 7) * 5
+        # The heading moves on: turning away for real.
+        self.assertIsNone(self.loop_feed(20, self.flipping, lambda i: (i * 0.2) % 360, busy))
+        # The front changes: walking among things, not caught on one.
+        self.assertIsNone(self.loop_feed(20, self.flipping, lambda i: 50, lambda i: 220 + (i // 50) * 60 % 700))
+        # Nothing in range in front (a side-only shuffle along a wall).
+        self.assertIsNone(self.loop_feed(20, self.flipping, lambda i: 50, lambda i: RangeSensor.OUT_OF_RANGE))
+        # Too few turns: avoiding now and then.
+        self.assertIsNone(self.loop_feed(20, lambda i: 'front' if i % 300 < 20 else None, lambda i: 50, busy))
+        # The headings either side of north count as one band.
+        self.assertIsNotNone(self.loop_feed(20, self.flipping, lambda i: (355 + 10 * math.sin(i / 10)) % 360, busy))
+
+    @staticmethod
+    def veer_feed(seconds, decision, yaw, forward=120):
+        """Feed a VeerWatch 20 ms cycles; returns the first time (s) it fires, or None."""
+        v = VeerWatch()
+        for i in range(int(seconds * 50)):
+            if v.update(decision(i), forward, yaw(i) % 360, i * 20):
+                return i * 20 / 1000
+        return None
+
+    def test_a_veer_that_doesnt_turn_is_stuck(self):
+        # Wedged in a wall corner (2026-12-19 14:57): side-right for 24 s, the heading drifting the wrong way.
+        t = self.veer_feed(10, lambda i: 'side-right', lambda i: 5 + i * 0.01)
+        self.assertAlmostEqual(t, VeerWatch.MIN_MS / 1000, delta=0.05)
+        # Turning, but too slowly to be free (2 degrees a second), across north.
+        self.assertIsNotNone(self.veer_feed(10, lambda i: 'side-left', lambda i: 359 + i * 0.04))
+
+    def test_a_free_veer_is_not_stuck(self):
+        # A free veer turns about 20 degrees a second, the commanded way, for as long as it lasts.
+        self.assertIsNone(self.veer_feed(10, lambda i: 'side-right', lambda i: 30 - i * 0.4))
+        self.assertIsNone(self.veer_feed(10, lambda i: 'side-left', lambda i: 350 + i * 0.4))
+        # Short veers, one after the other, never last long enough.
+        self.assertIsNone(self.veer_feed(10, lambda i: 'side-right' if i % 120 < 100 else None, lambda i: 30))
+        # Not walking forward, or not veering: not this check's business.
+        self.assertIsNone(self.veer_feed(10, lambda i: 'side-right', lambda i: 30, forward=0))
+        self.assertIsNone(self.veer_feed(10, lambda i: 'front', lambda i: 30))
+
+    @staticmethod
+    def hooked_world():
+        """A chair leg inside the right front leg, between it and the head, a post 470 mm straight
+        ahead and one 260 mm out at -70 degrees from the head: the front turn left and the front-left
+        avoidance turn right take turns, and Roz can't walk on (floor run 2026-12-19, in the sim)."""
+        x0, y0 = 2000, 2000
+        b = (270 + 260 * math.cos(math.radians(-70)), 260 * math.sin(math.radians(-70)))
+        posts = [[x0 + 160, y0 + 95, 15], [x0 + 470, y0, 15], [x0 + b[0], y0 + b[1], 15]]
+        walls = [[0, 0, 4000, 0], [4000, 0, 4000, 4000], [4000, 4000, 0, 4000], [0, 4000, 0, 0]]
+        return {'name': 'hooked', 'walls': walls, 'posts': posts, 'start': [x0, y0, 0]}
+
+    def hooked(self, detect, seconds=40, world=None):
+        robot = Roz(urc_port_name=None)
+        robot.stuck_detection = detect
+        robot.interface = WorldSimInterface(robot, world or self.hooked_world(), seed=1, step_seconds=0.02)
+        sim = robot.interface.sim
+        sim.p.stumbles_per_minute = 0
+        navigator = RandomWalkNavigator(robot)
+        clock, starts, prev, logged = [0], 0, None, []
+        quiet = lambda *a, **k: None
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('random.random', lambda: 0.3), \
+                mock.patch('roz.navigators.log', quiet), mock.patch('roz.fsm.log', quiet), \
+                mock.patch('roz.stuck.log', lambda m, *a, **k: logged.append(m)):
+            for _ in range(int(seconds / 0.02)):
+                clock[0] += 20
+                robot.update()
+                navigator.update()
+                d = navigator.decision
+                starts += d in LoopWatch.AVOIDING and d != prev
+                prev = d
+        return math.hypot(sim.x - 2000, sim.y - 2000), starts, navigator, logged
+
+    def test_a_hooked_leg_in_an_avoidance_loop_gets_unstuck(self):
+        """The floor run's second stuck: StuckDetector alone never judged it."""
+        moved, starts, navigator, _ = self.hooked(detect=False)
+        self.assertLess(moved, 20)                     # held by the hooked leg all run
+        self.assertGreater(starts, 100)                # turning one way, then the other
+        self.assertEqual(navigator.stuck_watch, None)
+        with mock.patch.object(LoopWatch, 'update', lambda *a: False):
+            moved, _, navigator, _ = self.hooked(detect=True)
+        self.assertLess(moved, 20)                     # without the loop watch: still held
+        self.assertEqual(navigator.stuck_watch.episodes, 0)
+        moved, _, navigator, logged = self.hooked(detect=True)
+        self.assertGreater(moved, 1000)                # caught, freed, and away
+        self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
+        self.assertIn('avoidance loop', logged[0])
+
+    @staticmethod
+    def veer_world():
+        """The same chair leg hooked inside the right front leg, and a post out at the head's right:
+        the navigator veers left away from it for good, and the hooked leg holds the heading."""
+        x0, y0 = 2000, 2000
+        walls = [[0, 0, 4000, 0], [4000, 0, 4000, 4000], [4000, 4000, 0, 4000], [0, 4000, 0, 0]]
+        return {'name': 'veer', 'walls': walls, 'posts': [[x0 + 160, y0 + 95, 15], [x0 + 300, y0 + 180, 30]],
+                'start': [x0, y0, 0]}
+
+    def test_a_hooked_veer_is_caught_by_the_veer_check(self):
+        """The floor run of 2026-12-19 14:57: veering away from the right, held. In the sim the walking
+        check also catches it, its flow being perfect; on the white tile it didn't, so turn it off."""
+        with mock.patch.object(StuckDetector, 'update', lambda *a: False):
+            with mock.patch.object(VeerWatch, 'update', lambda *a: False):
+                moved, _, navigator, _ = self.hooked(True, 20, self.veer_world())
+            self.assertLess(moved, 20)
+            self.assertEqual(navigator.stuck_watch.episodes, 0)
+            _, _, navigator, logged = self.hooked(True, 10, self.veer_world())
+        self.assertGreaterEqual(navigator.stuck_watch.episodes, 1)
+        self.assertIn('veering away (side-right)', logged[0])
+        # (Getting free is another matter: hooked on one post and touching the other, every move in
+        # the sim pulls against one of them.)
 
     def test_scan_covers_270_degrees_and_finds_the_corridor(self):
         """The 6 m x 1.2 m corridor, facing along it: open ahead, walls 600 mm to each side."""

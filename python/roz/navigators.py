@@ -64,7 +64,7 @@ class Navigator:
             self.resume_after_escape()
         self.state_machine.update()
         if watch is not None:
-            watch.check(self.wants_stuck_detection())
+            watch.check(self.wants_stuck_detection(), self.decision)
 
     def wants_stuck_detection(self):
         """True in the states where Roz walks somewhere and the stuck watch should judge it."""
