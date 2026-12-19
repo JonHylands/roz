@@ -21,8 +21,9 @@ context. The run menu lists every run found: cycle-log runs first, then each run
   events; `◀ suspect ▶` steps through them. "Nose down" is pitch at or beyond the top-bar setting
   (default −7°; enter a positive value if the pitch sign turns out to be the other way).
 - **Run summary** (Summary button, Esc, or nothing selected): cycles, skipped and dropped records,
-  cycle timing and loop time, head read failures, errors, front and side avoidances, suspects,
-  floor readings (raw F under the trigger with the nose down, without a turn), time avoiding,
+  cycle timing (not counting pauses, when the loop logs no cycles) and loop time, head read
+  failures, errors, front and side avoidances, suspects, floor readings (raw F under the trigger
+  with the nose down, without a turn), time avoiding,
   pitch range, dead-reckoned distance, stuck episodes detected (task 8) with the time spent
   escaping, and bus voltage. Blue values jump to the first instance. In the timeline, the escape
   shows as a teal `stuck` decision, its `Stuck: ...` navigator states and `Stuck` events. During

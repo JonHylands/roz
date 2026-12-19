@@ -6,7 +6,8 @@
     python3 -m roz.analyse RUN.jsonl --json                # everything, for scripts
 
 Reads cycle logs (docs/cycle-log-format.md) and prints, per run:
-  - the run: length, cycles, skipped and dropped records, cycle timing, loop time, head read failures;
+  - the run: length, cycles, skipped and dropped records, cycle timing (leaving out pauses, when
+    the loop logs nothing), loop time, head read failures;
   - obstacles: front triggers, suspected phantoms, side avoidances, time avoiding, floor readings;
   - motion: commanded distance, dead-reckoned distance, heading drift per metre on straight
     stretches, and turns in place;
@@ -48,6 +49,7 @@ DROP_LOOKBACK = (15, 3)     # ...from its highest between 15 and 3 cycles before
 NOSE_LOOKBACK = 10          # most nose-down pitch over the 10 cycles up to the trigger
 FLOOR_NOSE_WINDOW = 2       # floor readings: nose down within 2 cycles of the reading
 EVENT_WINDOW_MS = 60        # an event belongs to the first cycle stamped at or after it, within this
+PAUSE_MSG = 'Got URC command - pausing'   # paused, the loop logs no cycles: that gap isn't a stall
 
 # --- other definitions ---------------------------------------------------------------------------
 
@@ -344,9 +346,17 @@ def analyse(run, nose_down=NOSE_DOWN_PITCH):
     m['dropped'] = run.end.get('dropped') if run.end else None
     m['ended_cleanly'] = run.end is not None
     m['bad_lines'] = run.bad_lines
-    dts = [b['ms'] - a['ms'] for a, b in zip(c, c[1:])]
+    pauses = [e['ms'] for e in run.events if e.get('msg') == PAUSE_MSG and e.get('ms') is not None]
+    dts, paused_ms = [], 0
+    for a, b in zip(c, c[1:]):
+        dt = b['ms'] - a['ms']
+        if any(a['ms'] <= p <= b['ms'] for p in pauses):
+            paused_ms += dt       # paused in this interval: the loop logged nothing until resumed or ended
+        else:
+            dts.append(dt)
     m['cycle_ms_mean'] = statistics.fmean(dts) if dts else None
     m['cycle_ms_max'] = max(dts) if dts else None
+    m['paused_seconds'] = paused_ms / 1000
     loops = [x['loop_ms'] for x in c if x.get('loop_ms') is not None]
     m['loop_ms_p95'] = pctl(loops, 0.95)
     m['loop_ms_max'] = max(loops) if loops else None
@@ -505,7 +515,8 @@ ROWS = [
     ('length', lambda m: f1(m['seconds'], ' s')),
     ('cycles (skipped, dropped)', lambda m: '{} ({}, {})'.format(m['cycles'], m['skipped'],
                                                                  m['dropped'] if m['ended_cleanly'] else 'no end record')),
-    ('cycle interval mean / max', lambda m: '{} / {} ms'.format(f1(m['cycle_ms_mean']), f1(m['cycle_ms_max']))),
+    ('cycle interval mean / max', lambda m: '{} / {} ms'.format(f1(m['cycle_ms_mean']), f1(m['cycle_ms_max']))
+        + (' (paused {:.1f} s)'.format(m['paused_seconds']) if m['paused_seconds'] else '')),
     ('loop time p95 / max', lambda m: '{} / {} ms'.format(f1(m['loop_ms_p95']), f1(m['loop_ms_max']))),
     ('loops over budget', lambda m: str(m['loops_over_budget'])),
     ('head read failures', lambda m: str(m['head_read_failures'])),

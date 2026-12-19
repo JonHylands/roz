@@ -576,14 +576,18 @@ function runMetrics(r) {
   m.dropped = r.end ? r.end.dropped : null;
   m.ended_cleanly = !!r.end;
   m.running = !!(r.src && r.src === live.cur && live.es && !r.end);
-  let maxDt = null, maxDtI = -1, sumDt = 0;
+  // Paused, the loop logs no cycles: an interval a pause began in isn't a stall (as roz/analyse.py).
+  const pauses = r.events.filter(e => e.msg === 'Got URC command - pausing').map(e => e.ms);
+  let maxDt = null, maxDtI = -1, sumDt = 0, nDt = 0, pausedMs = 0;
   for (let i = 1; i < c.length; i++) {
     const d = c[i].ms - c[i - 1].ms;
-    sumDt += d;
+    if (pauses.some(p => c[i - 1].ms <= p && p <= c[i].ms)) { pausedMs += d; continue; }
+    sumDt += d; nDt++;
     if (maxDt == null || d > maxDt) { maxDt = d; maxDtI = i; }
   }
-  m.cycle_ms_mean = real && c.length > 1 ? sumDt / (c.length - 1) : null;
+  m.cycle_ms_mean = real && nDt ? sumDt / nDt : null;
   m.cycle_ms_max = real ? maxDt : null;
+  m.paused_seconds = pausedMs / 1000;
   if (real && maxDtI > 0) m.links.cycle_ms = { cyc: maxDtI };
   const loops = c.map(x => x.loop_ms).filter(v => v != null);
   m.loop_ms_p95 = loops.length ? pctl(loops.slice().sort((x, y) => x - y), 0.95) : null;
@@ -792,7 +796,8 @@ const METRIC_ROWS = [
   ['length', m => f1(m.seconds, ' s')],
   ['cycles (skipped, dropped)', m => m.cycles == null ? '— (text log)' :
      m.cycles + ' (' + m.skipped + ', ' + (m.ended_cleanly ? m.dropped : m.running ? 'running' : 'no end record') + ')'],
-  ['cycle interval mean / max', m => m.cycle_ms_mean == null ? '—' : f1(m.cycle_ms_mean) + ' / ' + f1(m.cycle_ms_max) + ' ms', 'cycle_ms'],
+  ['cycle interval mean / max', m => m.cycle_ms_mean == null ? '—' : f1(m.cycle_ms_mean) + ' / ' + f1(m.cycle_ms_max) + ' ms'
+    + (m.paused_seconds ? ' (paused ' + m.paused_seconds.toFixed(1) + ' s)' : ''), 'cycle_ms'],
   ['loop time p95 / max', m => m.loop_ms_p95 == null ? '—' : f1(m.loop_ms_p95) + ' / ' + f1(m.loop_ms_max) + ' ms'],
   ['loops over budget', m => f1(m.loops_over_budget), 'loops'],
   ['head read failures', m => f1(m.head_read_failures), 'head'],

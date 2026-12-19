@@ -607,6 +607,32 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(m['health']['  other sudden drops'][0], analyse.WARN)
         self.assertEqual(analyse.verdict({}), (analyse.OK, 'went well'))
 
+    def test_a_pause_is_not_a_gap(self):
+        """Paused, the loop logs no cycles; that interval isn't a stall, but a stall elsewhere still is."""
+        d = tempfile.mkdtemp(prefix='roz-test-analyse-')
+        path = os.path.join(d, 'run.jsonl')
+
+        def write(stall):
+            ms = [1000 + 20 * i for i in range(50)]
+            ms += [ms[-1] + 2500 + 20 * i for i in range(50)]          # 2.5 s paused, then resumed
+            if stall:
+                ms[10:] = [t + 300 for t in ms[10:]]                     # a 320 ms stall while walking
+            lines = [{'k': 'run', 'ms': 990, 'mission': 'Straight', 'cycle_ms': 20}]
+            lines += [{'k': 'c', 'ms': t, 'n': i} for i, t in enumerate(ms)]
+            lines += [{'k': 'ev', 'ms': ms[49] + 5, 'src': 'Robot', 'msg': analyse.PAUSE_MSG},
+                      {'k': 'ev', 'ms': ms[50] - 5, 'src': 'Robot', 'msg': 'Got URC command - resuming'}]
+            with open(path, 'w') as f:
+                f.write(''.join(json.dumps(r) + '\n' for r in lines))
+            return analyse.analyse(analyse.read_runs(path)[0])
+
+        m = write(stall=False)
+        self.assertEqual((m['cycle_ms_mean'], m['cycle_ms_max'], m['paused_seconds']), (20, 20, 2.5))
+        self.assertNotIn('cycle interval mean / max', m['health'])
+        self.assertIn('(paused 2.5 s)', analyse.text_report(m))
+        m = write(stall=True)
+        self.assertEqual(m['cycle_ms_max'], 320)
+        self.assertEqual(m['health']['cycle interval mean / max'], (analyse.BAD, 'a 320 ms gap'))
+
     def test_notes_and_markdown(self):
         d = tempfile.mkdtemp(prefix='roz-test-analyse-')
         path = os.path.join(d, 'run.jsonl')
