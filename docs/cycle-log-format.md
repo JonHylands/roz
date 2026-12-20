@@ -107,7 +107,7 @@ written to any run file. They are still in the text log.
 | `sv` | [id, volts x 10, temp C] | One servo's supply voltage and temperature, read this cycle under load: the servos take turns (ids 1..16, one a cycle), so each is read every 16 cycles. `[id, null, null]` if it didn't answer. Since 2026-12-17. |
 | `true`, `bump` | float[3], bool | Simulated runs only. `true` is the real pose in the world, `[x, y, yaw]` (mm, degrees), in the same frame as `pos` but from the world's `start` rather than (0, 0). `bump` is present (true) when a step was blocked by a wall or post since the last cycle. The sim also logs `Sim` events: each stumble, and when a blocked spell starts and ends. |
 | `tgt`, `tgt_pos` | string, float[2] | The navigator's target name and position (mm), when it has one (Quick Trip: `End Zone`, `Start Zone`). Replaces the old per-cycle "heading / distance to zone" text log lines. |
-| `squal` | int | *(later, task 5)* PMW3901 surface quality. |
+| `fq` | int[4] | Flow quality, from head firmware version 2 on (2026-12-20, task 5); absent with an older head. `[squal, reads, rejects, shutter]`: the PMW3901's surface quality (SQUAL, 0 to about 170) and shutter (exposure, higher on darker floors) from the head's last flow read, and running counts of the head's flow reads (one every 50 ms) and of those it rejected because SQUAL was 25 or less. Both counts wrap at 256: the difference between two cycles gives the reads and rejects in between. A rejected read's motion is lost, so many rejects make `flow` read short. |
 | `pos_meas` | int[16] | *(later)* Servo present positions, if they are read. |
 | `volts` | float | *(later)* Bus voltage, whenever the watchdog reads it. |
 

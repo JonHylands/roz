@@ -508,6 +508,36 @@ class CycleLogTests(unittest.TestCase):
             kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
+    def test_flow_quality_from_a_version_2_head(self):
+        robot = make_robot()
+        navigator = StraightNavigator(robot)
+        records = self.run_cycles(robot, navigator, 3)
+        squal, reads, rejects, shutter = records[-1]['fq']
+        self.assertEqual((squal, rejects, shutter), (60, 0, 300))
+        self.assertEqual(reads - records[0]['fq'][1], 2)   # a running count
+        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 2)
+        self.assertTrue(records[-1]['head_ok'])
+
+    def test_an_old_head_still_reads_without_flow_quality(self):
+        robot = make_robot()
+        sim_read = robot.interface.read_data
+
+        def old_head(dev_id, address, length, timeout_ms=None):
+            if dev_id == 131:
+                if address + length > 47:   # its table ends at 46, and it refuses a read past that
+                    raise BusError(BusError.TIMEOUT, 'range error')
+                if address == 2:
+                    return bytes([1])
+            return sim_read(dev_id, address, length, timeout_ms)
+
+        robot.interface.read_data = old_head
+        robot.interface.ranges['Front'] = 400
+        records = self.run_cycles(robot, StraightNavigator(robot), 6)
+        self.assertNotIn('fq', records[-1])
+        self.assertTrue(records[-1]['head_ok'])
+        self.assertEqual(records[-1]['rng'][2], 400)
+        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 1)
+
     NO_CORE = 10 ** 6   # pin_to_core leaves the test process alone
 
     def run_logger(self, q, port, ppids):

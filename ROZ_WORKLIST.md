@@ -151,6 +151,8 @@ The head uses the full 16×16 SPAD array (27° cone). Set the front sensor (and 
 Only accumulated flow X/Y is published today. Add the PMW3901 surface quality (SQUAL) as a new control table register.
 **Done when:** the Pi logs SQUAL alongside flow X/Y.
 
+**Status (2026-12-20): built, flashed, not yet seen in a mission log.** Head firmware version 2 publishes the last read's SQUAL and shutter, and running counts of flow reads and of reads rejected for SQUAL 25 or less (registers 47-51). The Python reads them in the same group read when the head reports version 2, and the cycle log has them as `fq`. On the floor at rest: SQUAL 97-111, shutter 5217, 20 reads a second, no rejects. Note: a rejected read's motion is lost, not deferred, and the head rejects on SQUAL alone; the usual PMW3901 rule rejects only when SQUAL is low *and* the shutter is at its maximum. The reject counts on the dark mat will say whether that matters (task 7).
+
 ### 6. Quick power check (no code)
 Run Roz on battery with nothing plugged into the wall input. Watch the power board heartbeat NeoPixel: blue means STAT reads "wall" on battery (confirms the suspected LTC4412 behaviour, see the hardware notes), red means it works as intended.
 **Done when:** result recorded in the hardware notes.

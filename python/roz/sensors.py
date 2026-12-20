@@ -124,6 +124,28 @@ class FlowSensor(RobotSensor):
         self.x, self.y = struct.unpack_from('<hh', data, index)
 
 
+class FlowQualitySensor(RobotSensor):
+    """How far the flow can be trusted (task 5), from head firmware version 2 (2026-12-20): the
+    last read's surface quality (SQUAL), counts of the head's flow reads and of those it rejected
+    for low SQUAL (each wraps at 256: a rejected read's motion is lost, so a high share of
+    rejects makes the flow read short), and the last read's shutter (exposure: higher on darker
+    floors). Register 46 (IMU calibrate) sits between flow and these, so the group skips it."""
+    device_id = HEAD_BOARD_ID
+    control_table_address = 46
+    control_table_size = 6
+    MIN_HEAD_VERSION = 2
+
+    def __init__(self, robot, name):
+        super().__init__(robot, name)
+        self.squal = None
+        self.reads = None
+        self.rejects = None
+        self.shutter = None
+
+    def update_from(self, data, index):
+        self.squal, self.reads, self.rejects, self.shutter = struct.unpack_from('<BBBH', data, index + 1)
+
+
 class ButtonSensor(RobotSensor):
     device_id = POWER_BOARD_ID
     control_table_address = 31
@@ -163,21 +185,42 @@ class SensorGroup(RobotSensor):
     control_table_address = 26
     control_table_size = 20
 
-    def __init__(self, robot, name, sensors=()):
+    VERSION_ADDRESS = 2   # the head's firmware version
+
+    def __init__(self, robot, name, sensors=(), extra=()):
+        """extra: sensors read only from a head with at least their MIN_HEAD_VERSION (an older
+        head refuses a read past the end of its table, which would lose the whole group)."""
         super().__init__(robot, name)
         self.sensors = list(sensors)
+        self.extra = list(extra)
+        self.head_version = None    # read once, on the first update after connecting
+        self.reading = None         # the sensors this group reads: set with head_version
         self.last_ok = None  # did the latest read succeed (for the cycle log)
 
-    def update(self):
+    def _check_version(self):
         try:
-            data = self.robot.interface.read_data(self.id, self.offset, self.control_table_size)
+            self.head_version = self.robot.interface.read_data(self.id, self.VERSION_ADDRESS, 1)[0]
+        except BusError as e:
+            log('ERROR reading the head firmware version - {} (trying again next cycle)'.format(e), 'Sensor')
+            return False
+        self.reading = self.sensors + [s for s in self.extra if self.head_version >= s.MIN_HEAD_VERSION]
+        self.size = sum(s.control_table_size for s in self.reading)
+        log('Head firmware version {}{}'.format(
+            self.head_version, '' if len(self.reading) > len(self.sensors) else ' (no flow quality: needs 2)'), 'Sensor')
+        return True
+
+    def update(self):
+        if self.head_version is None and not self._check_version():
+            self.reading, self.size = self.sensors, self.control_table_size
+        try:
+            data = self.robot.interface.read_data(self.id, self.offset, self.size)
         except BusError as e:
             self.last_ok = False
             log('ERROR reading sensor group data - {}'.format(e), 'Sensor')
             return
         self.last_ok = True
         index = 0
-        for sensor in self.sensors:
+        for sensor in self.reading:
             sensor.update_from(data, index)
             index += sensor.control_table_size
 
@@ -228,12 +271,13 @@ class SensorManager:
         self.right_range = RangeSensor(robot, 'Right')
         self.imu = IMUSensor(robot, 'IMU')
         self.flow = FlowSensor(robot, 'Flow')
+        self.flow_quality = FlowQualitySensor(robot, 'Flow quality')
         self.button = ButtonSensor(robot, 'Button')
         self.power = PowerSensor(robot, 'Power')
         self.location_manager = LocationManager(robot)
         self.sensor_group = SensorGroup(robot, 'Range', [
             self.front_range, self.front_left_range, self.front_right_range,
-            self.left_range, self.right_range, self.imu, self.flow])
+            self.left_range, self.right_range, self.imu, self.flow], extra=[self.flow_quality])
         # The Smalltalk version had button and power polling switched off in the main
         # loop (missions start and stop from the URC instead). Set this True to re-enable.
         self.poll_button_and_power = False
@@ -255,7 +299,11 @@ class SensorManager:
         return '-----'
 
     def sensor_summary(self):
-        return 'F: {} FL: {} FR: {} L: {} R: {} IMU yaw: {} Flow x: {} y: {}'.format(
+        summary = 'F: {} FL: {} FR: {} L: {} R: {} IMU yaw: {} Flow x: {} y: {}'.format(
             self.front_range.range, self.front_left_range.range, self.front_right_range.range,
             self.left_range.range, self.right_range.range, self.imu.average_yaw(),
             self.flow.x, self.flow.y)
+        q = self.flow_quality
+        if q.squal is not None:
+            summary += ' SQUAL: {} shutter: {} reads: {} rejects: {}'.format(q.squal, q.shutter, q.reads, q.rejects)
+        return summary

@@ -206,8 +206,15 @@ CONTROL_FLOW_X_HIGH = 43
 CONTROL_FLOW_Y_LOW = 44
 CONTROL_FLOW_Y_HIGH = 45
 CONTROL_IMU_CALIBRATE = 46
+# Flow quality (firmware version 2, 2026-12-20): the last read's SQUAL, counts of reads and of
+# reads rejected for low SQUAL (each wraps at 256), and the last read's shutter (16 bits).
+CONTROL_FLOW_SQUAL = 47
+CONTROL_FLOW_READS = 48
+CONTROL_FLOW_REJECTS = 49
+CONTROL_FLOW_SHUTTER_LOW = 50
+CONTROL_FLOW_SHUTTER_HIGH = 51
 
-CONTROL_TABLE_SIZE = 47
+CONTROL_TABLE_SIZE = 52
 
 PACKET_ERROR_RESERVED = 0x80         # Reserved - set to zero
 PACKET_ERROR_INSTRUCTION = 0x40      # Undefined instruction
@@ -249,7 +256,7 @@ class BioloidDevice:
     self.controlTable = [0] * CONTROL_TABLE_SIZE
     self.controlTable[CONTROL_MODEL_NUMBER_LOW] = 13
     self.controlTable[CONTROL_MODEL_NUMBER_HIGH] = 67
-    self.controlTable[CONTROL_FIRMWARE_VERSION] = 1
+    self.controlTable[CONTROL_FIRMWARE_VERSION] = 2   # 2: the flow quality registers (47-51)
     self.controlTable[CONTROL_ID] = HEAD_BOARD_ID
     self.controlTable[CONTROL_BAUD_RATE] = 1
     self.controlTable[CONTROL_RETURN_DELAY_TIME] = 0
@@ -366,6 +373,8 @@ class HeadBoard:
     self.flow_y = 0
     self.flow_timeout_count = 0
     self.check_flow = True
+    self.flow_reads = 0     # burst reads, and those rejected for low SQUAL: both wrap at 256
+    self.flow_rejects = 0
     self.initialize_logging()
     self.logger.info('Roz Head - Initializing')
     self.device = BioloidDevice(self)
@@ -442,6 +451,11 @@ class HeadBoard:
     struct.pack_into('h', self.word_buffer, 0, int(self.flow_y))
     self.device.controlTable[CONTROL_FLOW_Y_LOW] = self.word_buffer[0]
     self.device.controlTable[CONTROL_FLOW_Y_HIGH] = self.word_buffer[1]
+    self.device.controlTable[CONTROL_FLOW_SQUAL] = self.flow.squal & 255
+    self.device.controlTable[CONTROL_FLOW_READS] = self.flow_reads
+    self.device.controlTable[CONTROL_FLOW_REJECTS] = self.flow_rejects
+    self.device.controlTable[CONTROL_FLOW_SHUTTER_LOW] = self.flow.shutter & 255
+    self.device.controlTable[CONTROL_FLOW_SHUTTER_HIGH] = (self.flow.shutter >> 8) & 255
 
   def initializeRangeSensors(self):
     shutdown_left_pin = pyb.Pin(HEAD_SHUTDOWN_LEFT, pyb.Pin.OUT_PP)
@@ -532,9 +546,12 @@ class HeadBoard:
       # retry for up to 100 ms, blocking the bus.) Give up on the sensor if it keeps failing.
       try:
         motion = self.flow.get_motion_once()
+        self.flow_reads = (self.flow_reads + 1) & 255
         if motion is not None:
           self.flow_x += motion[0]
           self.flow_y += motion[1]
+        else:
+          self.flow_rejects = (self.flow_rejects + 1) & 255
         self.flow_timeout_count = 0
       except Exception as ex:
         self.flow_timeout_count += 1

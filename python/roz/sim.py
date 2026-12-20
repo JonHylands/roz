@@ -12,6 +12,19 @@ from . import interface as bus
 from .interface import BioloidInterface, BusError
 from .sensors import HEAD_BOARD_ID, POWER_BOARD_ID
 
+
+SIM_HEAD_VERSION = 2   # the head firmware the sims answer as (2: flow quality, head/main.py)
+SIM_FLOW_SQUAL = 60    # a good floor (guess; task 7 measures real ones)
+SIM_FLOW_SHUTTER = 300
+
+
+def pack_head_version_and_flow_quality(table, sim, squal=SIM_FLOW_SQUAL, shutter=SIM_FLOW_SHUTTER):
+    """The head's firmware version and flow quality registers (47-51), as head/main.py keeps them.
+    The head reads the flow every 50 ms: about one read per 20 ms cycle is near enough here."""
+    sim.flow_reads = (getattr(sim, 'flow_reads', 0) + 1) & 255
+    table[2] = SIM_HEAD_VERSION
+    struct.pack_into('<BBBH', table, 47, squal, sim.flow_reads, 0, shutter)
+
 DEGREES_PER_SECOND_PER_ROTATION_UNIT = 60.0  # rough guess for the sim only
 
 
@@ -55,11 +68,12 @@ class SimInterface(BioloidInterface):
             return bytes(table[address:address + length])
         if dev_id == HEAD_BOARD_ID:
             self._advance_yaw()
-            table = bytearray(50)
+            table = bytearray(64)
             r = self.ranges
             struct.pack_into('<HHHHH', table, 26, r['Front'], r['FrontLeft'], r['FrontRight'], r['Left'], r['Right'])
             struct.pack_into('<hhh', table, 36, 0, 0, int(self.yaw) % 360)
             struct.pack_into('<hh', table, 42, 0, 0)
+            pack_head_version_and_flow_quality(table, self)
             return bytes(table[address:address + length])
         if dev_id == POWER_BOARD_ID:
             table = bytearray(50)

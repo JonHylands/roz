@@ -18,6 +18,8 @@ class PMW3901():
   def __init__(self, spi_port=SPI_BUS, spi_cs_gpio=SPI_CS):
     self.spi_cs_pin = spi_cs_gpio
     self.spi_dev = SPI(spi_port)
+    self.squal = 0      # the last burst read's surface quality
+    self.shutter = 0    # and its shutter (exposure): higher on darker surfaces
 
     self.spi_cs_pin.value(0)
     pyb.delay(50)
@@ -73,7 +75,8 @@ class PMW3901():
 
   def get_motion_once(self):
     """One burst read, without waiting. Returns (delta_x, delta_y), or None if the
-    surface quality is too low for the reading to be trusted."""
+    surface quality is too low for the reading to be trusted. Either way, the read's
+    surface quality (SQUAL) and shutter are kept in self.squal and self.shutter."""
     self.spi_cs_pin.value(0)
     data = bytearray(13)
     self.spi_dev.write_readinto(bytearray([REG_MOTION_BURST] + [0 for x in range(12)]), data)
@@ -83,6 +86,8 @@ class PMW3901():
      raw_sum, raw_max, raw_min,
      shutter_upper,
      shutter_lower) = struct.unpack("<BBBhhBBBBBB", bytearray(data))
+    self.squal = quality
+    self.shutter = (shutter_upper << 8) | shutter_lower
     if quality > 0x19:
       return x, y
     return None

@@ -34,7 +34,7 @@ import time
 
 from .log import log
 from .sensors import HEAD_BOARD_ID, RangeSensor
-from .sim import SimInterface
+from .sim import SimInterface, pack_head_version_and_flow_quality
 
 RANGE_NAMES = ['Left', 'FrontLeft', 'Front', 'FrontRight', 'Right']
 RANGE_ANGLES = [-90, -45, 0, 45, 90]   # from the heading; left is -90 (a left turn decreases yaw)
@@ -521,13 +521,14 @@ class WorldSimInterface(SimInterface):
         for event in sim.events:
             log(event, 'Sim')
         sim.events.clear()
-        table = bytearray(50)
+        table = bytearray(64)
         head_yaw = self.head_yaw()
         rng = dict(zip(RANGE_NAMES, sim.ranges(head_yaw)))
         struct.pack_into('<HHHHH', table, 26, rng['Front'], rng['FrontLeft'], rng['FrontRight'], rng['Left'], rng['Right'])
         struct.pack_into('<hhh', table, 36, *sim.imu(head_yaw))
         fx, fy = (((int(v) + 32768) % 65536) - 32768 for v in sim.flow)    # int16 accumulators, as the head board keeps them
         struct.pack_into('<hh', table, 42, fx, fy)
+        pack_head_version_and_flow_quality(table, self)
         return bytes(table[address:address + length])
 
     # -- for the cycle log ---------------------------------------------------------

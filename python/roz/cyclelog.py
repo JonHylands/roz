@@ -221,6 +221,9 @@ def cycle_record(robot, navigator, n, loop_ms):
         'goal': [servo.desired_position for servo in robot.servos],
         'loop_ms': round(loop_ms, 1), 'head_ok': sm.sensor_group.last_ok,
     }
+    fq = sm.flow_quality
+    if fq.squal is not None:     # head firmware 2 on (task 5)
+        record['fq'] = [fq.squal, fq.reads, fq.rejects, fq.shutter]
     health = getattr(robot, 'servo_health', None)
     if health is not None:
         record['sv'] = list(health)
