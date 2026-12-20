@@ -1227,8 +1227,10 @@ class Roz(Robot):
 
 
     # Lying on the belly, legs folded: set by hand on the floor and read back on 2026-12-15. LF and RF
-    # tibia read 235 and 790; they are clamped to the joint limits (237, 785).
-    LYING_POSE = (773, 225, 254, 790, 237, 785, 299, 782, 241, 781, 249, 772, 744, 298, 321, 468)
+    # tibia read 235 and 790; they are clamped to the joint limits (237, 785). The tail (Tail Base 321,
+    # Tail End 991: the end curled about 140 degrees to the right) was set by hand and read back on
+    # 2026-12-20 (it was 298, 321).
+    LYING_POSE = (773, 225, 254, 790, 237, 785, 299, 782, 241, 781, 249, 772, 744, 321, 991, 468)
 
     LEG_DEFINITIONS = {
         # name: (x_sign, y_sign, neutral foot position)
