@@ -20,9 +20,8 @@ def build_parser():
     parser = argparse.ArgumentParser(prog='roz', description='Run the Roz quadruped.')
     parser.add_argument('--port', default=os.getenv('ROZ_BUS_PORT', interface.DEFAULT_PORT),
                         help='servo bus serial port (default: the USB2AX, found by name; see find_bus_port)')
-    # The ESP32 URC bridge is gone (2026-12-19: the web URC only), and its UART, /dev/ttyAMA0, is for
-    # the Nicla Vision: Roz opens a bridge only when asked, or it would send telemetry to the camera
-    # and read the camera's data as URC packets.
+    # The ESP32 URC bridge is gone (2026-12-19: the web URC only): Roz opens one on its UART,
+    # /dev/ttyAMA0, only when asked. (That UART was to be the Nicla Vision's; it is on USB now.)
     parser.add_argument('--urc-port', default=os.getenv('ROZ_URC_PORT') or None,
                         help='the old ESP32 URC bridge, on this serial port (e.g. {}); default none'.format(urc.DEFAULT_PORT))
     parser.add_argument('--web-port', type=int, default=int(os.getenv('ROZ_WEB_PORT', urc.DEFAULT_WEB_PORT)),

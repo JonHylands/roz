@@ -158,8 +158,8 @@ class BusPortTests(unittest.TestCase):
 
 
 class URCBridgeOffTests(unittest.TestCase):
-    """The ESP32 bridge's UART (/dev/ttyAMA0) is for the Nicla Vision now: Roz opens a URC bridge
-    there only when asked."""
+    """The ESP32 bridge is gone (the web URC only): Roz opens one on its UART (/dev/ttyAMA0) only
+    when asked."""
 
     def parse(self, argv, env=None):
         from roz.__main__ import build_parser

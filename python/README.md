@@ -24,7 +24,8 @@ The servo bus is the USB2AX, found by name: `/dev/usb2ax` (from `99-roz-usb.rule
 `/dev/serial/by-id/` entry that names a USB2AX, else `/dev/ttyACM0`. Behind the USB hub, with the
 Nicla Vision plugged in too, `ttyACM0` can be either device. Override it with `--port` or
 `ROZ_BUS_PORT`. The old ESP32 URC bridge is opened only when asked for, with `--urc-port /dev/ttyAMA0`
-or `ROZ_URC_PORT`: that UART is now for the Nicla Vision, and the web URC is the remote. Logs go to
+or `ROZ_URC_PORT`: the web URC is the remote, and the Nicla Vision will be on USB, behind the hub
+(`/dev/nicla`). Logs go to
 `logs/YYYY-MM-DD-roz.log` in the same pipe-separated format as the Smalltalk logs.
 
 With the URC, Roz also serves the web URC (urc-large/web, for a phone or tablet) at
