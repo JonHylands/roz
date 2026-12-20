@@ -12,6 +12,18 @@ the same JSON packets:
                           the robot sends, one JSON object per message
     POST /urc/send        one packet from the URC, as a JSON object
     POST /urc/log         a line of text for the robot's log (the page's errors)
+    GET  /urc/video?name=N            {"size": bytes received so far, "done": bool}
+    POST /urc/video?name=N&offset=O   the next part of a recording (at most
+                          MAX_VIDEO_PART bytes), appended if O is the size so
+                          far; answers {"size": ...} either way, so the page can
+                          carry on from there after a lost connection
+    POST /urc/video?name=N&done=1     the recording is complete: its JSON
+                          details (when each stretch of it was recorded) are
+                          the body, kept beside it as N's name with .json
+
+Recordings (the web URC's camera pane, js/camera.js) go to video_dir; with none
+the video URLs answer 404. Names are letters, digits, "_", "-" and one ".",
+ending .webm or .mp4.
 
 Each page names itself with ?urc=<id> on both URLs (letters and digits, a
 random one per page). Its packets reach on_packet(packet) with "urc":
@@ -43,15 +55,19 @@ DEFAULT_PORT = 8080
 KEEPALIVE_S = 5      # a comment line this often, so dead connections are noticed
 QUEUE_PACKETS = 200  # per page; a page that falls this far behind loses packets
 MAX_PACKET = 16384
+MAX_VIDEO_PART = 4 * 1024 * 1024
+VIDEO_EXTENSIONS = ('.webm', '.mp4')
 
 
 class URCWebServer:
 
     def __init__(self, robot, on_packet, web_dir=None, host='0.0.0.0', port=DEFAULT_PORT,
-                 server_name='urc_web', log=None):
+                 server_name='urc_web', log=None, video_dir=None):
         self.robot = robot
         self.on_packet = on_packet
         self.web_dir = os.path.abspath(os.path.expanduser(web_dir)) if web_dir else None
+        self.video_dir = os.path.abspath(os.path.expanduser(video_dir)) if video_dir else None
+        self.video_lock = threading.Lock()
         self.host = host
         self.port = port
         self.server_name = server_name
@@ -127,6 +143,24 @@ class URCWebServer:
             self.clients = [c for c in self.clients if c[1] is not q]
 
 
+def video_path(server, handler):
+    """The recording ?name= names, in the video dir, or None if there is none or the name isn't one."""
+    from urllib.parse import parse_qs, urlsplit
+    name = (parse_qs(urlsplit(handler.path).query).get('name') or [''])[0]
+    ok = (name and len(name) <= 120 and name.count('.') == 1 and name.endswith(VIDEO_EXTENSIONS)
+          and all(c.isalnum() or c in '_-.' for c in name))
+    if not ok or not server.video_dir:
+        return None
+    return os.path.join(server.video_dir, name)
+
+
+def video_status(path):
+    if os.path.exists(path):
+        return {'size': os.path.getsize(path), 'done': True}
+    part = path + '.part'
+    return {'size': os.path.getsize(part) if os.path.exists(part) else 0, 'done': False}
+
+
 def peer_closed(sock):
     """Whether the page at the other end has closed its event stream (reloaded, tab shut). A page
     sends nothing on it after the request, so readable means closed. Without this a closed page
@@ -175,13 +209,67 @@ def make_handler(server):
             if self.path.split('?')[0] == '/urc/events':
                 self._events()
                 return
+            if self.path.split('?')[0] == '/urc/video':
+                path = video_path(server, self)
+                if path is None:
+                    self.send_error(404, 'no such recording here')
+                    return
+                with server.video_lock:
+                    self._json(video_status(path))
+                return
             if not server.web_dir or not os.path.isdir(server.web_dir):
                 self.send_error(404, 'no web URC here (web dir not set)')
                 return
             super().do_GET()
 
+        def _json(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _video_post(self):
+            from urllib.parse import parse_qs, urlsplit
+            path = video_path(server, self)
+            length = int(self.headers.get('Content-Length') or 0)
+            if path is None:
+                self.send_error(404, 'no such recording here')
+                return
+            if length < 0 or length > MAX_VIDEO_PART:
+                self.send_error(400, 'bad length')
+                return
+            body = self.rfile.read(length) if length else b''
+            query = parse_qs(urlsplit(self.path).query)
+            with server.video_lock:
+                os.makedirs(server.video_dir, exist_ok=True)
+                status = video_status(path)
+                if query.get('done'):
+                    if not status['done']:
+                        if os.path.exists(path + '.part'):
+                            os.replace(path + '.part', path)
+                        if os.path.exists(path):
+                            with open(os.path.splitext(path)[0] + '.json', 'wb') as f:
+                                f.write(body)
+                            server.log('web URC recording saved: {} ({:.1f} MB)'.format(
+                                os.path.basename(path), os.path.getsize(path) / 1e6))
+                    self._json(video_status(path))
+                    return
+                try:
+                    offset = int((query.get('offset') or ['-1'])[0])
+                except ValueError:
+                    offset = -1
+                if not status['done'] and offset == status['size'] and body:
+                    with open(path + '.part', 'ab') as f:
+                        f.write(body)
+                self._json(video_status(path))
+
         def do_POST(self):
             path = self.path.split('?')[0]
+            if path == '/urc/video':
+                self._video_post()
+                return
             if path not in ('/urc/send', '/urc/log'):
                 self.send_error(404)
                 return

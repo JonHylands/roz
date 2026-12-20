@@ -36,6 +36,11 @@ After copying new code, `sudo systemctl restart roz`; to run Roz by hand, `sudo 
 first (both can't hold the bus). `systemctl stop` sends Ctrl-C, so Roz closes the bus and the URC
 as it does when interrupted. `journalctl -u roz` has what it printed.
 
+The web URC's camera pane (`urc-large/web/README.md`) sends its recordings to
+`logs/videos` (beside `logs/runs`), each with a `.json` of when its stretches were recorded.
+`tools/pull_logs.sh` copies the Pi's `logs/runs` and `logs/videos` into `Roz/logs` on the laptop
+(`--move-videos` also deletes each video from the Pi once copied).
+
 ## Cycle log
 
 Each mission run also gets a cycle log: one JSON record per 20 ms cycle (gait step, commanded

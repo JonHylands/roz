@@ -52,7 +52,8 @@ def main():
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port,
-                urc_web_port=None if args.mission else (args.web_port or None), urc_web_dir=args.web_dir)
+                urc_web_port=None if args.mission else (args.web_port or None), urc_web_dir=args.web_dir,
+                urc_video_dir=os.path.join(args.log_dir, 'videos'))
     robot.mission_seconds = args.seconds
     robot.trip_length_mm = args.trip_mm
     robot.stuck_detection = not args.no_stuck

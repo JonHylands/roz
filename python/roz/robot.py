@@ -385,11 +385,12 @@ class Robot:
     JOINT_DEFINITIONS = {}
 
     def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None, urc_web_port=None,
-                 urc_web_dir=None):
+                 urc_web_dir=None, urc_video_dir=None):
         self.port_name = port_name
         self.urc_port_name = urc_port_name
         self.urc_web_port = urc_web_port   # serve the web URC on this port (roz/urc_web.py), or None
         self.urc_web_dir = urc_web_dir
+        self.urc_video_dir = urc_video_dir  # where the web URC's camera pane sends its recordings
         self.interface = interface
         self.urc_interface = None
         from .control import URCControl
@@ -484,7 +485,8 @@ class Robot:
             try:
                 self.urc_web = URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
                                             port=self.urc_web_port, server_name='roz',
-                                            log=lambda message: log(message, 'URC')).start()
+                                            log=lambda message: log(message, 'URC'),
+                                            video_dir=self.urc_video_dir).start()
                 links.append(self.urc_web)
             except OSError as e:
                 log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')
