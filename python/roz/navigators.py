@@ -621,7 +621,7 @@ MISSION_CATEGORIES = [
      'missions': ['Wander', 'Quick Trip']},
     {'name': 'Tests', 'accent': '26A69A',
      'desc': 'Bench tests, for checking the gait, the IMU and the sensors.',
-     'missions': ['Simple', 'Straight', 'Sidestep', 'Lidar Scan']},
+     'missions': ['Straight', 'Simple', 'Sidestep', 'Lidar Scan']},
 ]
 
 MISSION_DESCRIPTIONS = {
