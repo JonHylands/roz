@@ -1783,3 +1783,40 @@ class MissionEndTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LowVoltageWatchdogTests(unittest.TestCase):
+    """Low voltage ends a run after LOW_VOLTAGE_READINGS low readings in a row, not on one (2026-12-15:
+    a single 9.4 V reading on wall power ended two runs). Not in the Smalltalk."""
+
+    def check(self, volts):
+        """Feed readings (volts, or None for a failed read) through check_voltage_and_temperature."""
+        from roz.interface import BusError
+        robot = Roz(urc_port_name=None)
+        readings = iter(volts)
+
+        def read_data(servo_id, address, length):
+            v = next(readings)
+            if v is None:
+                raise BusError(BusError.TIMEOUT, 'no reply')
+            return bytes([round(v * 10), 40])
+
+        robot.interface = mock.Mock(read_data=read_data)
+        return [robot.check_voltage_and_temperature(i % 12 + 1) for i in range(len(volts))]
+
+    def test_one_low_reading_doesnt_end_the_run(self):
+        self.assertEqual(self.check([12.1, 9.4, 12.0, 11.9]), [None] * 4)
+
+    def test_three_in_a_row_do(self):
+        self.assertEqual(self.check([12.1, 9.5, 9.4, 9.3]), [None, None, None, 'lowVoltage'])
+
+    def test_a_good_reading_starts_the_count_again(self):
+        self.assertEqual(self.check([9.5, 9.4, 11.8, 9.5, 9.4]), [None] * 5)
+
+    def test_a_failed_read_changes_nothing(self):
+        self.assertEqual(self.check([9.5, None, 9.4, 9.3]), [None, None, None, 'lowVoltage'])
+
+    def test_high_temperature_still_ends_it_at_once(self):
+        robot = Roz(urc_port_name=None)
+        robot.interface = mock.Mock(read_data=lambda *a: bytes([120, 90]))
+        self.assertEqual(robot.check_voltage_and_temperature(1), 'highTemperature')

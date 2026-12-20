@@ -366,6 +366,12 @@ class Robot:
     FRONT_SENSOR_CLEAR_OBSTACLE = 300
     SIDE_SENSOR_OBSTACLE = 250
     MIN_VOLTAGE = 9.6
+    # Low voltage ends a run only after this many low readings in a row (not in the Smalltalk, which
+    # stopped on the first). The watchdog reads a different servo every 2 s, each at its own connector
+    # under its own load, so one reading can dip alone: one of 9.4 V (from 12.1 V the reading before)
+    # ended two runs on wall power on 2026-12-15. Three in a row is about 6 s across three servos; a
+    # battery really going flat reads low on all of them.
+    LOW_VOLTAGE_READINGS = 3
     MAX_TEMPERATURE = 85
 
     CYCLE_TIME_MS = 20
@@ -402,6 +408,7 @@ class Robot:
         self.run_ik = True
         self.paused = False
         self.voltage = None
+        self.low_voltage_run = 0   # low voltage readings in a row (check_voltage_and_temperature)
         self.loop_ms = None         # the last mission cycle's work, ms (telemetry's lt)
         self.health_servo_id = 1    # the next servo read_next_servo_health reads
         self.servo_health = None    # its last reading: (id, volts x 10, temp C), None if no answer
@@ -645,7 +652,8 @@ class Robot:
         self.servo_health = (servo_id, volts, temperature)
 
     def check_voltage_and_temperature(self, servo_id):
-        """Returns None if all is well, else 'lowVoltage' or 'highTemperature'."""
+        """Returns None if all is well, else 'lowVoltage' (LOW_VOLTAGE_READINGS low readings in a
+        row) or 'highTemperature'. A failed read changes nothing."""
         try:
             data = self.interface.read_data(servo_id, bus.AX_PRESENT_VOLTAGE, 2)
         except BusError as e:
@@ -658,7 +666,13 @@ class Robot:
         temperature = data[1]
         self.servo_with_id(servo_id).temperature = temperature
         if self.voltage < self.MIN_VOLTAGE:
-            return 'lowVoltage'
+            self.low_voltage_run += 1
+            if self.low_voltage_run >= self.LOW_VOLTAGE_READINGS:
+                return 'lowVoltage'
+            log('Low voltage reading {} of {} in a row ({} volts on servo {}, {})'.format(
+                self.low_voltage_run, self.LOW_VOLTAGE_READINGS, self.voltage, servo_id, name), 'Watchdog')
+        else:
+            self.low_voltage_run = 0
         if temperature > self.MAX_TEMPERATURE:
             log('Error - high temperature found on servo {} - {} degrees C'.format(servo_id, temperature))
             return 'highTemperature'

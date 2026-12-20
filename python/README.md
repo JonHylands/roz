@@ -137,6 +137,10 @@ at the end), with Jon's agreement.
   of cycles, which averaged under the 250 mm obstacle threshold. The Smalltalk used the number as
   it came. The sim reports `0xFFFF` for nothing in range too.
 - `MISSION-ENDED` before any mission is ignored.
+- Low voltage ends a run only after `LOW_VOLTAGE_READINGS` (3) low readings in a row, about 6 s
+  across three servos; a good reading starts the count again, a failed read changes nothing. The
+  Smalltalk stopped on the first: a single 9.4 V reading on wall power ended two runs (2026-12-15).
+  High temperature still ends it at once.
 - A failed read of the power board keeps the last power source and button state. The Smalltalk
   took a failed read as "battery" and "not pressed".
 - The servo positions read at the start of each pose transition come from one USB2AX Sync Read

@@ -169,6 +169,7 @@ class RandomWalkNavigator(Navigator):
         self.state_machine = FiniteStateMachine(self.walking_state, 'navigation')
 
         self.watchdog_servo_id = 1
+        robot.low_voltage_run = 0   # each mission's watchdog starts afresh
         self.watchdog_state = State('Watchdog', 'Watchdog', update=self.handle_watchdog)
         self.watchdog_wait_state = State('Watchdog Wait', 'WatchdogWait', update=self.handle_watchdog_wait)
         self.watchdog_state_machine = FiniteStateMachine(self.watchdog_state, 'watchdog', log_changes=False)
