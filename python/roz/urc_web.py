@@ -12,6 +12,8 @@ the same JSON packets:
                           the robot sends, one JSON object per message
     POST /urc/send        one packet from the URC, as a JSON object
     POST /urc/log         a line of text for the robot's log (the page's errors)
+    GET  /urc/time        {"ms": the robot's clock, Unix ms}: the camera pane
+                          measures the phone's clock against it
     GET  /urc/video?name=N            {"size": bytes received so far, "done": bool}
     POST /urc/video?name=N&offset=O   the next part of a recording (at most
                           MAX_VIDEO_PART bytes), appended if O is the size so
@@ -209,6 +211,9 @@ def make_handler(server):
             if self.path.split('?')[0] == '/urc/events':
                 self._events()
                 return
+            if self.path.split('?')[0] == '/urc/time':
+                self._json({'ms': time.time() * 1000.0})
+                return
             if self.path.split('?')[0] == '/urc/video':
                 path = video_path(server, self)
                 if path is None:
@@ -227,6 +232,7 @@ def make_handler(server):
             self.send_response(code)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(body)
 

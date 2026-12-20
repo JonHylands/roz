@@ -59,6 +59,13 @@ class VideoUploadTests(unittest.TestCase):
             self.assertEqual(self.request('name=' + name), 404, name)
         self.assertEqual(self.request('name=../escape.mp4&offset=0', b'x'), 404)
 
+    def test_time_is_the_robots_clock(self):
+        import time
+        before = time.time() * 1000
+        with urllib.request.urlopen('http://127.0.0.1:{}/urc/time'.format(PORT)) as f:
+            ms = json.loads(f.read())['ms']
+        self.assertTrue(before <= ms <= time.time() * 1000)
+
     def test_no_video_dir_no_uploads(self):
         self.server.close()
         self.server = URCWebServer('ROZ', lambda p: None, port=PORT, log=self.logged.append).start()
