@@ -1,0 +1,27 @@
+# Start Roz at boot, waiting for the URC (the web URC on port 8080).
+# Install on the Pi (the code in ~/roz-py):
+#   sudo cp ~/roz-py/roz.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now roz
+# Then: sudo systemctl restart roz (after copying new code), sudo systemctl stop roz,
+# journalctl -u roz (what it printed; its own log is in ~/roz-py/logs).
+[Unit]
+Description=Roz quadruped
+# The USB2AX servo bus adapter: wait for it, but start anyway if it never comes.
+Wants=dev-ttyACM0.device
+After=dev-ttyACM0.device
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/roz-py
+ExecStart=/home/pi/roz-py/run_roz.sh
+Environment=PYTHONUNBUFFERED=1
+# Ctrl-C, not SIGTERM, so Roz closes the bus and the URC as it does when interrupted. Only the
+# main process gets it: it stops the cycle log process itself.
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=15
+# Back again if it stops for any reason, so the URC can always find it.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

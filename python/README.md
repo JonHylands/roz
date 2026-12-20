@@ -29,6 +29,13 @@ With the URC, Roz also serves the web URC (urc-large/web, for a phone or tablet)
 are a copy in `~/urc-web`. Change these with `--web-port` (0 for none) and `--web-dir`, or
 `ROZ_WEB_PORT` and `ROZ_WEB_DIR`.
 
+On the Pi, Roz starts at boot as the systemd service in `roz.service` (code in `~/roz-py`; how to
+install it is at the top of the file). It runs `run_roz.sh`, waits for the URC, and comes back 5 s
+after it stops for any reason, except after the URC's POWER screen, when the Pi is halting anyway.
+After copying new code, `sudo systemctl restart roz`; to run Roz by hand, `sudo systemctl stop roz`
+first (both can't hold the bus). `systemctl stop` sends Ctrl-C, so Roz closes the bus and the URC
+as it does when interrupted. `journalctl -u roz` has what it printed.
+
 ## Cycle log
 
 Each mission run also gets a cycle log: one JSON record per 20 ms cycle (gait step, commanded
