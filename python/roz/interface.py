@@ -14,6 +14,11 @@ PING = 0x01
 READ_DATA = 0x02
 WRITE_DATA = 0x03
 SYNC_WRITE = 0x83
+SYNC_READ = 0x84        # the USB2AX's own instruction (task 15): not in the AX-12 protocol
+
+USB2AX_ID = 0xFD        # the USB2AX answers to this id
+SYNC_READ_MAX_IDS = 32  # the USB2AX's limits
+SYNC_READ_MAX_LENGTH = 6
 
 BROADCAST_ID = 0xFE
 
@@ -133,6 +138,33 @@ class BioloidInterface:
                     servo.id, position))
             params += bytes([servo.id]) + struct.pack('<H', position)
         self.port.write(build_packet(BROADCAST_ID, SYNC_WRITE, params))
+
+    def sync_read(self, ids, address, length, timeout_ms=None):
+        """Read the same registers from several servos in one exchange: the USB2AX reads each in
+        turn and answers with one packet (task 15; firmware/lufa_usb2ax/advanced_commands.txt in
+        Xevel/usb2ax). Returns a list in ids order: each servo's bytes, or None for a servo that
+        didn't answer (the USB2AX fills its bytes with 0xFF and flags nothing; no register Roz
+        reads this way can be all 0xFF). Raises BusError if the reply itself is short or bad."""
+        ids = list(ids)
+        if not 1 <= len(ids) <= SYNC_READ_MAX_IDS or not 1 <= length <= SYNC_READ_MAX_LENGTH:
+            raise BusError(BusError.RANGE, 'SYNC_READ: {} servos of {} bytes (limits {} and {})'.format(
+                len(ids), length, SYNC_READ_MAX_IDS, SYNC_READ_MAX_LENGTH))
+        self._send(build_packet(USB2AX_ID, SYNC_READ, bytes([address, length] + ids)))
+        count = length * len(ids)
+        expected = 6 + count
+        # The adapter reads the servos one after another, and waits out its own timeout on any
+        # that doesn't answer: allow for that on every one.
+        self.port.timeout = (timeout_ms / 1000.0) if timeout_ms is not None else 0.01 + 0.003 * len(ids)
+        data = self.port.read(expected)
+        if len(data) < expected:
+            raise BusError(BusError.TIMEOUT, 'SYNC_READ: got {} of {} bytes'.format(len(data), expected))
+        if data[:3] != b'\xff\xff' + bytes([USB2AX_ID]) or data[3] != count + 2 or checksum(data[2:-1]) != data[-1]:
+            raise BusError(BusError.TIMEOUT, 'SYNC_READ: bad reply {}'.format(bytes(data).hex()))
+        if data[4] != 0:
+            raise BusError(data[4], 'SYNC_READ: the USB2AX reported error 0x{:02x}'.format(data[4]))
+        values = bytes(data[5:-1])
+        blocks = [values[i * length:(i + 1) * length] for i in range(len(ids))]
+        return [None if block == b'\xff' * length else block for block in blocks]
 
     def torque_off_all(self):
         """Turn torque off on every servo with one broadcast write (broadcasts get no reply)."""

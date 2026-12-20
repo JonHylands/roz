@@ -2,6 +2,7 @@
 
 import math
 import random
+import struct
 import subprocess
 import time
 
@@ -665,7 +666,25 @@ class Robot:
         self.interface.send_ping(HEAD_BOARD_ID)
 
     def _update_positions_once(self, servos):
-        for servo in servos:
+        """Read the servos' present positions: one Sync Read through the USB2AX (task 15; about
+        4.6 ms for 16 servos, against about 40 ms one at a time), then a single read, as before,
+        for any servo it missed, or for all of them if the Sync Read itself fails."""
+        missed = servos
+        sync_read = getattr(self.interface, 'sync_read', None)
+        if sync_read is not None and servos:
+            try:
+                blocks = sync_read([servo.id for servo in servos], bus.AX_PRESENT_POSITION, 2)
+            except BusError as e:
+                log('ERROR Sync Read of servo positions - {} (reading them one at a time)'.format(e))
+            else:
+                missed = []
+                for servo, block in zip(servos, blocks):
+                    position = None if block is None else struct.unpack('<H', block)[0]
+                    if position is None or position > 1023:
+                        missed.append(servo)
+                    else:
+                        servo.position = position
+        for servo in missed:
             servo.update_position(self.interface)
             time.sleep(0.002)
 

@@ -129,6 +129,9 @@ at the end), with Jon's agreement.
   of cycles, which averaged under the 250 mm obstacle threshold. The Smalltalk used the number as
   it came. The sim reports `0xFFFF` for nothing in range too.
 - `MISSION-ENDED` before any mission is ignored.
+- The servo positions read at the start of each pose transition come from one USB2AX Sync Read
+  (task 15), about 4.6 ms for 16 servos, with a single read for any servo it misses. The Smalltalk
+  read them one at a time, about 40 ms. The same positions either way.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
   and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose
   (`623 402 447 578 446 567 446 649 456 571 445 566`) and jumped from it into the gait in one

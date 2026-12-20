@@ -82,6 +82,16 @@ class SimInterface(BioloidInterface):
             return bytes(table[address:address + length])
         raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
 
+    def sync_read(self, ids, address, length, timeout_ms=None):
+        """As BioloidInterface.sync_read: each servo's bytes, or None if it didn't answer."""
+        result = []
+        for dev_id in ids:
+            try:
+                result.append(self.read_data(dev_id, address, length))
+            except BusError:
+                result.append(None)
+        return result
+
     @property
     def torque_on(self):
         return bool(self.torque)

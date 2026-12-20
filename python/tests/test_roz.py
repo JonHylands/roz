@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import queue
 import socket
+import struct
 import time
 
 from roz import analyse, cyclelog, log
@@ -87,6 +88,100 @@ class BusTests(unittest.TestCase):
         robot.servos[0].desired_position = 1024
         with self.assertRaises(BusError):
             robot.interface.sync_write_positions(robot.servos)
+
+
+class FakePort:
+    """A serial port that records what was written and answers with a canned reply."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.written = b''
+        self.timeout = None
+
+    def reset_input_buffer(self):
+        pass
+
+    def write(self, data):
+        self.written += data
+
+    def read(self, count):
+        data, self.reply = self.reply[:count], self.reply[count:]
+        return data
+
+
+def fake_bus(reply):
+    from roz.interface import BioloidInterface
+    bus = BioloidInterface.__new__(BioloidInterface)
+    bus.port = FakePort(reply)
+    bus.default_timeout = 0.01
+    return bus
+
+
+def usb2ax_reply(data):
+    body = bytes([0xFD, len(data) + 2, 0]) + bytes(data)
+    return b'\xff\xff' + body + bytes([(~sum(body)) & 0xFF])
+
+
+class SyncReadTests(unittest.TestCase):
+    """The USB2AX's Sync Read (task 15), against the example in its firmware's
+    advanced_commands.txt."""
+
+    def test_the_documented_example(self):
+        reply = bytes.fromhex('fffffd120050' '01ff01' '20000002' '10001002' '0000fe01' '5c')
+        bus = fake_bus(reply)
+        blocks = bus.sync_read([0, 1, 2, 7], 0x24, 4)
+        self.assertEqual(bus.port.written.hex(), 'fffffd0884240400010207' '44')
+        self.assertEqual([b.hex() for b in blocks], ['5001ff01', '20000002', '10001002', '0000fe01'])
+
+    def test_a_missing_servo_reads_none(self):
+        bus = fake_bus(usb2ax_reply(bytes([0x10, 0x02]) + b'\xff\xff' + bytes([0x00, 0x01])))
+        self.assertEqual(bus.sync_read([1, 20, 3], 36, 2), [bytes([0x10, 0x02]), None, bytes([0x00, 0x01])])
+
+    def test_a_short_or_corrupt_reply_raises(self):
+        good = usb2ax_reply(bytes([1, 2, 3, 4]))
+        for reply in (good[:-2], good[:-1] + bytes([good[-1] ^ 1])):
+            with self.assertRaises(BusError):
+                fake_bus(reply).sync_read([1, 2], 36, 2)
+
+    def test_limits(self):
+        with self.assertRaises(BusError):
+            fake_bus(b'').sync_read(range(1, 34), 36, 2)
+        with self.assertRaises(BusError):
+            fake_bus(b'').sync_read([1], 36, 7)
+
+    def test_positions_come_from_one_sync_read(self):
+        robot = make_robot()
+        robot.interface.positions[3] = 640
+        calls = []
+        with mock.patch('roz.robot.Servo.update_position', lambda servo, interface: calls.append(servo.id)):
+            robot.update_servo_positions()
+        self.assertEqual(robot.servos[2].position, 640)
+        self.assertEqual(calls, [])   # no servo needed a read of its own
+
+    def test_a_servo_the_sync_read_missed_is_read_alone(self):
+        robot = make_robot()
+        sync_read = robot.interface.sync_read
+        robot.interface.sync_read = lambda ids, *a, **k: [None if i == 8 else b for i, b in zip(ids, sync_read(ids, *a, **k))]
+        robot.interface.positions[8] = 598
+        robot.update_servo_positions()
+        self.assertEqual(robot.servos[7].position, 598)
+
+    def test_a_failed_sync_read_reads_one_at_a_time(self):
+        robot = make_robot()
+
+        def broken(*a, **k):
+            raise BusError(BusError.TIMEOUT, 'SYNC_READ: got 0 of 38 bytes')
+
+        robot.interface.sync_read = broken
+        robot.update_servo_positions()
+        self.assertTrue(all(servo.position is not None for servo in robot.servos))
+
+    def test_the_sim_answers_like_the_usb2ax(self):
+        robot = make_robot()
+        robot.interface.positions[5] = 700
+        blocks = robot.interface.sync_read([5, 99], 36, 2)
+        self.assertEqual(struct.unpack('<H', blocks[0])[0], 700)
+        self.assertIsNone(blocks[1])
 
 
 class GaitAndIKTests(unittest.TestCase):
