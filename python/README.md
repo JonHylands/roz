@@ -22,8 +22,9 @@ is no longer needed, and `simple_pid` went with the old dead-reckoning navigator
 
 The servo bus is the USB2AX, found by name: `/dev/usb2ax` (from `99-roz-usb.rules`), else the
 `/dev/serial/by-id/` entry that names a USB2AX, else `/dev/ttyACM0`. Behind the USB hub, with the
-Nicla Vision plugged in too, `ttyACM0` can be either device. The URC bridge is `/dev/ttyAMA0`. Override them with
-`--port` and `--urc-port`, or with `ROZ_BUS_PORT` and `ROZ_URC_PORT`. Logs go to
+Nicla Vision plugged in too, `ttyACM0` can be either device. Override it with `--port` or
+`ROZ_BUS_PORT`. The old ESP32 URC bridge is opened only when asked for, with `--urc-port /dev/ttyAMA0`
+or `ROZ_URC_PORT`: that UART is now for the Nicla Vision, and the web URC is the remote. Logs go to
 `logs/YYYY-MM-DD-roz.log` in the same pipe-separated format as the Smalltalk logs.
 
 With the URC, Roz also serves the web URC (urc-large/web, for a phone or tablet) at

@@ -155,3 +155,28 @@ class BusPortTests(unittest.TestCase):
         self.touch(os.path.join(self.by_id, 'usb-Xevelabs_USB2AX_7531-if00'))
         self.touch(self.fixed)
         self.assertEqual(self.find(), self.fixed)
+
+
+class URCBridgeOffTests(unittest.TestCase):
+    """The ESP32 bridge's UART (/dev/ttyAMA0) is for the Nicla Vision now: Roz opens a URC bridge
+    there only when asked."""
+
+    def parse(self, argv, env=None):
+        from roz.__main__ import build_parser
+        with mock.patch.dict(os.environ, env or {}):   # restores the environment afterwards
+            if not env:
+                os.environ.pop('ROZ_URC_PORT', None)
+            return build_parser().parse_args(argv)
+
+    def test_no_bridge_by_default(self):
+        self.assertIsNone(self.parse([]).urc_port)
+
+    def test_asked_for(self):
+        self.assertEqual(self.parse(['--urc-port', '/dev/ttyAMA0']).urc_port, '/dev/ttyAMA0')
+        self.assertEqual(self.parse([], {'ROZ_URC_PORT': '/dev/ttyAMA0'}).urc_port, '/dev/ttyAMA0')
+
+    def test_no_bridge_no_uart_opened(self):
+        robot = Roz(urc_port_name=None, urc_web_port=None)
+        with mock.patch('roz.urc.URCInterface.open') as opened:
+            robot.setup_urc_interface()
+        opened.assert_not_called()

@@ -16,12 +16,15 @@ from .navigators import MISSIONS
 from .robot import Roz
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(prog='roz', description='Run the Roz quadruped.')
     parser.add_argument('--port', default=os.getenv('ROZ_BUS_PORT', interface.DEFAULT_PORT),
                         help='servo bus serial port (default: the USB2AX, found by name; see find_bus_port)')
-    parser.add_argument('--urc-port', default=os.getenv('ROZ_URC_PORT', urc.DEFAULT_PORT),
-                        help='URC bridge serial port (default %(default)s)')
+    # The ESP32 URC bridge is gone (2026-12-19: the web URC only), and its UART, /dev/ttyAMA0, is for
+    # the Nicla Vision: Roz opens a bridge only when asked, or it would send telemetry to the camera
+    # and read the camera's data as URC packets.
+    parser.add_argument('--urc-port', default=os.getenv('ROZ_URC_PORT') or None,
+                        help='the old ESP32 URC bridge, on this serial port (e.g. {}); default none'.format(urc.DEFAULT_PORT))
     parser.add_argument('--web-port', type=int, default=int(os.getenv('ROZ_WEB_PORT', urc.DEFAULT_WEB_PORT)),
                         help='serve the web URC (a phone or tablet) on this port, 0 for none (default %(default)s)')
     parser.add_argument('--web-dir', default=os.getenv('ROZ_WEB_DIR', urc.DEFAULT_WEB_DIR),
@@ -48,7 +51,11 @@ def main():
     parser.add_argument('--seconds', type=float, help='end the mission after this many seconds of running')
     parser.add_argument('--no-stuck', action='store_true',
                         help='turn off stuck detection and the escape (task 8), as the Smalltalk ran')
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
 
     log.configure(log_dir=args.log_dir, echo=args.echo)
     robot = Roz(port_name=args.port, urc_port_name=None if args.mission else args.urc_port,
