@@ -34,6 +34,8 @@ FLUSH_INTERVAL_S = 5.0          # write run files at most this often...
 FLUSH_BYTES = 256 * 1024        # ...or when this much is waiting
 CLIENT_BUFFER_LINES = 5000      # per client; the oldest lines drop if a client falls behind
 QUEUE_SIZE = 2000               # per subscriber (40 s of cycles)
+LISTEN_RETRY_S = 2.0            # how often the logger tries again for its port, if another holds it
+PARENT_CHECK_S = 0.5            # how often the logger checks the control process is still there
 
 # Where processes run on the Pi Zero 2 W's four cores (see ROZ_WORKLIST.md task 16a).
 CORE_LOGGER = 0       # logging and comms, with Linux, WiFi and SSH
@@ -281,12 +283,17 @@ class LoggerServer:
         self.last_flush = time.monotonic()
 
     def open(self):
-        self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server.bind(('', self.port))
-        self.server.listen(4)
-        self.server.setblocking(False)
-        self.selector.register(self.server, selectors.EVENT_READ)
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(('', self.port))
+            server.listen(4)
+            server.setblocking(False)
+        except OSError:
+            server.close()
+            raise
+        self.server = server
+        self.selector.register(server, selectors.EVENT_READ)
 
     def close(self):
         self.flush()
@@ -364,16 +371,37 @@ def logger_main(q, runs_dir, port, core):
     # Ctrl-C goes to the whole process group. Ignore it here: the control process sends its last
     # records (the run's `end`) and then the None that stops this loop. If it dies instead, the
     # queue raises EOFError or OSError, which also ends the loop.
+    # Killed outright (SIGTERM, SIGKILL), the control process can't send that None, and the queue
+    # never reports it gone (this process holds the queue's write end too). So also stop when this
+    # process is orphaned: left running, it held the port, and the next Roz's logger couldn't serve
+    # the stream (2026-12-19).
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     pin_to_core(core)
+    parent = os.getppid()
     server = LoggerServer(runs_dir, port)
+    last_listen = time.monotonic()
     try:
         server.open()
     except OSError as e:
-        print('roz-logger: cannot listen on port {}: {} (logging to files only)'.format(port, e))
+        # Another process has the port, maybe an old logger on its way out: keep trying.
+        print('roz-logger: cannot listen on port {}: {} (logging to files only; trying again every {:g} s)'.format(
+            port, e, LISTEN_RETRY_S), flush=True)
         server.server = None
+    last_parent_check = time.monotonic()
     try:
         while True:
+            now = time.monotonic()
+            if now - last_parent_check >= PARENT_CHECK_S:
+                last_parent_check = now
+                if os.getppid() != parent:
+                    break  # the control process has gone without saying so
+            if server.server is None and now - last_listen >= LISTEN_RETRY_S:
+                last_listen = now
+                try:
+                    server.open()
+                    print('roz-logger: listening on port {}'.format(port), flush=True)
+                except OSError:
+                    server.server = None
             try:
                 record = q.get(timeout=0.02)
             except queue.Empty:

@@ -239,6 +239,20 @@ class RunWriter:
             self.file = None
 
 
+def keep_alive(sock, idle_s=5, interval_s=2, count=3):
+    """Have the OS probe a quiet connection, so a robot that vanished (power cut, crash, out of WiFi
+    range) ends it in about idle + interval x count seconds. Without this, recv waits for ever on a
+    connection whose other end has gone without closing it."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (('TCP_KEEPIDLE', idle_s), ('TCP_KEEPALIVE', idle_s),   # Linux; macOS
+                        ('TCP_KEEPINTVL', interval_s), ('TCP_KEEPCNT', count)):
+        if hasattr(socket, name):
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+            except OSError:
+                pass
+
+
 def receive(host, port, writer, retry_s=2.0, once=False, warn=True):
     """Connect, save runs, and reconnect after any drop. Returns when once is set and the link ends.
     warn: say (once) when the robot can't be reached."""
@@ -248,6 +262,7 @@ def receive(host, port, writer, retry_s=2.0, once=False, warn=True):
         try:
             with socket.create_connection((host, port), timeout=5) as sock:
                 sock.settimeout(None)
+                keep_alive(sock)
                 writer.say('connected to {}:{}'.format(host, port))
                 connected_before = True
                 warned = False

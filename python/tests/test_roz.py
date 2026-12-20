@@ -508,6 +508,52 @@ class CycleLogTests(unittest.TestCase):
             kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
+    NO_CORE = 10 ** 6   # pin_to_core leaves the test process alone
+
+    def run_logger(self, q, port, ppids):
+        """Run logger_main here (it ignores Ctrl-C: not for the test process), with os.getppid
+        answering from ppids, and the checks due every pass. Returns how long it ran."""
+        runs = tempfile.mkdtemp(prefix='roz-test-runs-')
+        started = time.monotonic()
+        with mock.patch.object(cyclelog.signal, 'signal'), \
+                mock.patch.object(cyclelog.os, 'getppid', side_effect=ppids), \
+                mock.patch.object(cyclelog, 'PARENT_CHECK_S', 0), \
+                mock.patch.object(cyclelog, 'LISTEN_RETRY_S', 0), \
+                mock.patch('builtins.print'):
+            cyclelog.logger_main(q, runs, port, self.NO_CORE)
+        return time.monotonic() - started
+
+    def test_logger_stops_when_orphaned(self):
+        # Killed outright, the control process never sends the None that stops the logger; left
+        # running, the logger held port 5555 and the next Roz's couldn't serve the stream.
+        ppids = iter([100] * 5 + [1] * 100)   # reparented to init after a few passes
+        self.assertLess(self.run_logger(queue.Queue(), 0, ppids), 2)
+
+    def test_logger_takes_its_port_when_it_comes_free(self):
+        holder = socket.socket()
+        holder.bind(('', 0))
+        holder.listen(1)
+        port = holder.getsockname()[1]
+        listening = []
+
+        def ppids():
+            for n in range(1000):
+                if n == 5:
+                    holder.close()   # the old logger goes
+                if n > 5:
+                    try:
+                        socket.create_connection(('127.0.0.1', port), timeout=0.2).close()
+                        listening.append(n)
+                        break
+                    except OSError:
+                        pass
+                yield 100
+            while True:
+                yield 1
+
+        self.run_logger(queue.Queue(), port, ppids())
+        self.assertTrue(listening, 'the logger never took its port')
+
 
 class LiveViewerTests(unittest.TestCase):
     """The receiver's live side (--live): the hub and its web server for viewer/timeline.html."""
