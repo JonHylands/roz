@@ -1,11 +1,55 @@
 # Roz work list (for Claude Code sessions)
 
-Updated 2026-12-14 (evening), checked against the repo at commit 5825c18. Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
+Updated 2026-12-20 (afternoon): see "Where we left off" just below. (The plan below was written 2026-12-14, at commit 5825c18.) Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
 
 Background and reasoning live in the planning docs:
 - Roz walking reliability (test runs, metrics, failure modes)
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
+
+## Where we left off (2026-12-20, afternoon): waiting for the robot
+
+Everything is committed and pushed. The Pi was last updated at about 12:20 (the camera pane and
+`/urc/time`); everything below is newer. Done today: head firmware 4 (no failed head reads since),
+stuck detection fixes from the 09:15 floor run, the web URC camera pane (recordings to
+`~/roz-py/logs/videos`, timed by the Pi's clock; `tools/pull_logs.sh` fetches them), the lying
+pose's tail, power board firmware 2 (task 0), the flow gate for floors the flow can't see (task 8),
+the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless asked.
+
+**On the robot, in this order:**
+1. **Copy the code** and restart (Roz lying, torque off, so nothing moves):
+   `rsync -a --exclude=__pycache__ python/roz python/tools python/99-roz-usb.rules python/roz.service pi@192.168.68.78:roz-py/`
+   then `sudo systemctl restart roz`. New since 12:20: `roz/` `__main__.py`, `interface.py`,
+   `scan.py`, `sensors.py`, `stuck.py`; `tools/power_traffic.py`. (No `--delete`: the Pi's
+   `roz-py` has bench scripts of its own.)
+2. **The USB2AX's fixed name** (`99-roz-usb.rules`): read its ids with
+   `udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct|product|serial' | head` and fix
+   the rule if they aren't 16d0:06a7. Install the rule (the command is in its comments), check
+   `ls -l /dev/usb2ax`, and only then install the new `roz.service` (its comments) and restart.
+   Roz's log should say `Servo bus on /dev/usb2ax`. (With the old service the rule isn't needed;
+   with the new one and no `/dev/usb2ax`, Roz still finds the adapter by its by-id name, but only
+   after the service has waited about 90 s for the device.)
+3. **Power board firmware 2** (task 0): copy `powerBoard/main.py` and `Packet.py` to the board,
+   reset it, then with `sudo systemctl stop roz`:
+   `cd ~/roz-py && python3 tools/power_traffic.py --seconds 600`. Want: 0 failures; the board's
+   bad-checksum count says whether the status LED's writes lose bytes. Then start Roz again.
+4. **The user button:** with the web URC's SENSORS screen open, press it: `btn` should go to 1. If
+   it doesn't, it's in another GPIO header than A4 (registers 32-34 are A5-A7: `ButtonSensor`).
+5. **First run with the camera pane:** Roz's log should have
+   `camera: robot clock ... ms from the phone's` (the phone's clock was about 2.7 s fast).
+6. **A filmed Wander across the black rug** (task 8): no stuck call for walking on it; escape moves
+   there say "the flow could not see the floor" rather than "blocked after 0 mm". Watch the tail
+   too: `CURL_UNITS` 240, turning in place, against the inside rear leg.
+7. **When the hardware changes:**
+   - The Waveshare hub HAT: `python3 -m roz.tools syncread --soak 60` before and after; the Sync
+     Read of 16 servos took about 4.6 ms on the Pi's own port.
+   - The Nicla Vision on `/dev/ttyAMA0` (the old ESP32 bridge's UART): step 1's `__main__.py` must
+     be on the Pi first (it no longer opens a URC bridge there). Check the Pi's UART set-up (the
+     PL011 on the header, not Bluetooth; no serial console on it) and that nothing else opens it.
+     Its process goes on core 2 (`cyclelog.CORE_PERCEPTION`).
+
+**Next without the robot:** the low-voltage watchdog needing two or three low readings in a row
+(task 8 notes), then task 3 (pitch-aware obstacle filtering), with a faster-than-real-time sim.
 
 ## The URC protocol is defined once (2026-12-17, task 18)
 
@@ -74,7 +118,7 @@ Everything is committed and pushed. Done today, without the robot: the run timel
 - Task 8: which way Head Yaw turns the head (the first scan's summary says if `YAW_SIGN` looks reversed); which way a positive `side_speed` moves the body; which way a higher Tail End bends the tail, then set `RobotTail.CURL_UNITS`; the blocked-walk run on the floor; whether legs in the air on the stand count as stuck (use `--no-stuck` on the stand until then).
 - Task 2's floor runs for the baseline; tasks 6, 6c and 7.
 
-**Mapping waits for the OAK-D Lite** (decided 2026-12-15). Doorway-crossing detection from the side ToF "squeeze" only works crossing square on; at 45° it largely vanishes, so exits, crossings and room bookkeeping wait for depth. Jon may fit the OAK-D Lite to the current robot, in place of 3 of the 5 laser range sensors. To check then: a powered hub or a USB Y-cable with separate 5 V for the OAK (the Pi Zero 2 W has one USB port and the USB2AX is on it; watch for back-feeding, and keep the grounds common); USB 2 bandwidth (fine for depth reduced on the camera). In code, synthesise virtual F/FL/FR ranges from the depth image so the navigators, stuck detection and the viewer keep working. The short-term "trap memory" idea was set aside: the design says obstacles aren't mapped.
+**Mapping waits for the OAK-D Lite** (decided 2026-12-15; update 2026-12-19/20: the OAK stays on Crawler, and Roz may later get a Nicla Vision camera on the Pi's UART, not yet planned work). Doorway-crossing detection from the side ToF "squeeze" only works crossing square on; at 45° it largely vanishes, so exits, crossings and room bookkeeping wait for depth. Jon may fit the OAK-D Lite to the current robot, in place of 3 of the 5 laser range sensors. To check then: a powered hub or a USB Y-cable with separate 5 V for the OAK (the Pi Zero 2 W has one USB port and the USB2AX is on it; watch for back-feeding, and keep the grounds common); USB 2 bandwidth (fine for depth reduced on the camera). In code, synthesise virtual F/FL/FR ranges from the depth image so the navigators, stuck detection and the viewer keep working. The short-term "trap memory" idea was set aside: the design says obstacles aren't mapped.
 
 **Next without the robot:** task 3 (pitch-aware obstacle filtering: the sim's stumbles already cause phantom front turns, and the viewer flags them), a faster-than-real-time sim mode, or task 0. To score stuck detection and the escape in the sim: `cd python && python3 tools/evalstuck.py chairs Wander 300 4` (see its docstring).
 
