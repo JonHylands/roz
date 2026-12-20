@@ -224,6 +224,12 @@ def cycle_record(robot, navigator, n, loop_ms):
     fq = sm.flow_quality
     if fq.squal is not None:     # head firmware 2 on (task 5)
         record['fq'] = [fq.squal, fq.reads, fq.rejects, fq.shutter]
+    ht = sm.head_timing
+    if ht.max_gap_ms is not None:  # head firmware 3 on
+        record['ht'] = [ht.max_gap_ms, ht.step, ht.long_gaps]
+    hb = sm.head_bus_counts
+    if hb.reads_answered is not None:  # head firmware 4 on
+        record['hb'] = [hb.reads_answered, hb.bad_checksums]
     health = getattr(robot, 'servo_health', None)
     if health is not None:
         record['sv'] = list(health)

@@ -518,6 +518,7 @@ class VL53L1X(object):
         return
     else:
       self._i2c = i2c_driver
+    self._read_buffers = {1: bytearray(1), 2: bytearray(2), 4: bytearray(4)}
 
 
     # Do you want debug statements?
@@ -1051,43 +1052,6 @@ class VL53L1X(object):
     return ambRate
 
 
-  def get_range_status(self):
-    """
-    This function returns the ranging status error
-
-    :return:  Ranging status error
-
-            * 0- no error
-            * 1- sigma failed
-            * 2- signal failed
-            * 7- wrap-around
-    """
-    self.status = 0
-    RgSt = self.__i2cRead(self.address, VL53L1_RESULT__RANGE_STATUS, 1)
-    RgSt = RgSt&0x1F
-
-    def get_range_status_switch(var):
-      switcher = {
-        9:0,
-        6:1,
-        4:2,
-        8:3,
-        5:4,
-        3:5,
-        19:6,
-        7:7,
-        12:9,
-        18:10,
-        22:11,
-        23:12,
-        13:13}
-      return switcher.get(var,255)
-    
-    rangeStatus = get_range_status_switch(RgSt)
-
-    return rangeStatus
-
-
   def set_offset(self, OffsetValue):
     """
     This function programs the offset correction in mm
@@ -1603,7 +1567,7 @@ class VL53L1X(object):
     
     data = 0
 
-    if nbytes not in [1, 2, 4]:
+    if nbytes not in (1, 2, 4):
       if self.debug == 1:
         print("in __i2cWriteBlock, nbytes entered invalid")
       return
@@ -1613,8 +1577,11 @@ class VL53L1X(object):
     # read = self.i2c_custom.read(address, nbytes)            # Read part of transaction
 
     # self._i2c.i2c_rdwr(write, read)
-    read_data = self._i2c.readfrom_mem(address, register, nbytes, addrsize=16)
-    buffer = list(read_data)
+    # Into a buffer kept for each size, so a read allocates nothing (2026-12-20: each read made a
+    # bytes and a list, about 2 KB a sensor update in all, and the head's heap filled in under a
+    # second, so MicroPython collected garbage, 5 ms, at any moment, holding up the bus).
+    buffer = self._read_buffers[nbytes]
+    self._i2c.readfrom_mem_into(address, register, buffer, addrsize=16)
 
     for i in range(0, nbytes):
       data = ( buffer[ (nbytes - 1) - i ] << (i*8) ) + data

@@ -603,14 +603,55 @@ class CycleLogTests(unittest.TestCase):
             kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
-    def test_flow_quality_from_a_version_2_head(self):
+    def test_flow_quality_timing_and_bus_counts_from_a_version_4_head(self):
         robot = make_robot()
         navigator = StraightNavigator(robot)
         records = self.run_cycles(robot, navigator, 3)
         squal, reads, rejects, shutter = records[-1]['fq']
         self.assertEqual((squal, rejects, shutter), (60, 0, 300))
         self.assertEqual(reads - records[0]['fq'][1], 2)   # a running count
-        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 2)
+        self.assertEqual(records[-1]['ht'], [3.0, 9, 0])  # 3 ms, in bus handling
+        self.assertEqual(robot.sensor_manager.head_timing.step_name, 'bus')
+        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 4)
+        answered, bad = records[-1]['hb']
+        self.assertEqual((answered - records[0]['hb'][0], bad), (2, 0))   # one answered read a cycle
+        self.assertTrue(records[-1]['head_ok'])
+
+    def test_a_version_2_head_gives_flow_quality_but_no_timing(self):
+        robot = make_robot()
+        sim_read = robot.interface.read_data
+
+        def version_2(dev_id, address, length, timeout_ms=None):
+            if dev_id == 131:
+                if address + length > 52:
+                    raise BusError(BusError.TIMEOUT, 'range error')
+                if address == 2:
+                    return bytes([2])
+            return sim_read(dev_id, address, length, timeout_ms)
+
+        robot.interface.read_data = version_2
+        records = self.run_cycles(robot, StraightNavigator(robot), 3)
+        self.assertIn('fq', records[-1])
+        self.assertNotIn('ht', records[-1])
+        self.assertNotIn('hb', records[-1])
+        self.assertTrue(records[-1]['head_ok'])
+
+    def test_a_version_3_head_gives_timing_but_no_bus_counts(self):
+        robot = make_robot()
+        sim_read = robot.interface.read_data
+
+        def version_3(dev_id, address, length, timeout_ms=None):
+            if dev_id == 131:
+                if address + length > 56:
+                    raise BusError(BusError.TIMEOUT, 'range error')
+                if address == 2:
+                    return bytes([3])
+            return sim_read(dev_id, address, length, timeout_ms)
+
+        robot.interface.read_data = version_3
+        records = self.run_cycles(robot, StraightNavigator(robot), 3)
+        self.assertIn('ht', records[-1])
+        self.assertNotIn('hb', records[-1])
         self.assertTrue(records[-1]['head_ok'])
 
     def test_an_old_head_still_reads_without_flow_quality(self):

@@ -146,6 +146,51 @@ class FlowQualitySensor(RobotSensor):
         self.squal, self.reads, self.rejects, self.shutter = struct.unpack_from('<BBBH', data, index + 1)
 
 
+class HeadTimingSensor(RobotSensor):
+    """The head's own timing, from head firmware version 3 (2026-12-20): the longest it went
+    without servicing the bus since the last read (ms), what it was doing then (STEPS), and a
+    running count of gaps over 10 ms (wraps at 256). Each read resets the longest, so with the
+    group read every cycle this is the worst gap within the cycle."""
+    device_id = HEAD_BOARD_ID
+    control_table_address = 52
+    control_table_size = 4
+    MIN_HEAD_VERSION = 3
+    STEPS = ('loop', 'front', 'front-left', 'front-right', 'left', 'right', 'flow', 'imu', 'table', 'bus', 'gc')
+
+    def __init__(self, robot, name):
+        super().__init__(robot, name)
+        self.max_gap_ms = None
+        self.step = None
+        self.long_gaps = None
+
+    def update_from(self, data, index):
+        tenths, self.step, self.long_gaps = struct.unpack_from('<HBB', data, index)
+        self.max_gap_ms = tenths / 10
+
+    @property
+    def step_name(self):
+        return self.STEPS[self.step] if self.step is not None and self.step < len(self.STEPS) else self.step
+
+
+class HeadBusCountsSensor(RobotSensor):
+    """The head's bus counts, from head firmware version 4 (2026-12-20): reads it has answered and
+    packets it dropped for a bad checksum (any device's), each a running count wrapping at 256.
+    Between two good reads the answered count rises by 1, or by 2 if the head answered a read the
+    Pi then lost (so a lost read the head never heard leaves it rising by 1)."""
+    device_id = HEAD_BOARD_ID
+    control_table_address = 56
+    control_table_size = 2
+    MIN_HEAD_VERSION = 4
+
+    def __init__(self, robot, name):
+        super().__init__(robot, name)
+        self.reads_answered = None
+        self.bad_checksums = None
+
+    def update_from(self, data, index):
+        self.reads_answered, self.bad_checksums = data[index], data[index + 1]
+
+
 class ButtonSensor(RobotSensor):
     device_id = POWER_BOARD_ID
     control_table_address = 31
@@ -186,6 +231,10 @@ class SensorGroup(RobotSensor):
     control_table_size = 20
 
     VERSION_ADDRESS = 2   # the head's firmware version
+    # The head answers in about 2.3 ms, but once a second or so in up to about 8 ms (2026-12-20,
+    # on the bench), close to the bus's default 10 ms timeout. A cycle's work takes about 7 ms of
+    # its 20, so wait longer here rather than lose the cycle's sensors.
+    READ_TIMEOUT_MS = 15
 
     def __init__(self, robot, name, sensors=(), extra=()):
         """extra: sensors read only from a head with at least their MIN_HEAD_VERSION (an older
@@ -203,17 +252,23 @@ class SensorGroup(RobotSensor):
         except BusError as e:
             log('ERROR reading the head firmware version - {} (trying again next cycle)'.format(e), 'Sensor')
             return False
-        self.reading = self.sensors + [s for s in self.extra if self.head_version >= s.MIN_HEAD_VERSION]
+        # Only a run of them from the start: they must be consecutive in the control table.
+        self.reading = list(self.sensors)
+        for sensor in self.extra:
+            if self.head_version < sensor.MIN_HEAD_VERSION:
+                break
+            self.reading.append(sensor)
         self.size = sum(s.control_table_size for s in self.reading)
         log('Head firmware version {}{}'.format(
-            self.head_version, '' if len(self.reading) > len(self.sensors) else ' (no flow quality: needs 2)'), 'Sensor')
+            self.head_version, ''.join(' (no {}: needs {})'.format(s.name.lower(), s.MIN_HEAD_VERSION)
+                                       for s in self.extra if s not in self.reading)), 'Sensor')
         return True
 
     def update(self):
         if self.head_version is None and not self._check_version():
             self.reading, self.size = self.sensors, self.control_table_size
         try:
-            data = self.robot.interface.read_data(self.id, self.offset, self.size)
+            data = self.robot.interface.read_data(self.id, self.offset, self.size, timeout_ms=self.READ_TIMEOUT_MS)
         except BusError as e:
             self.last_ok = False
             log('ERROR reading sensor group data - {}'.format(e), 'Sensor')
@@ -272,12 +327,14 @@ class SensorManager:
         self.imu = IMUSensor(robot, 'IMU')
         self.flow = FlowSensor(robot, 'Flow')
         self.flow_quality = FlowQualitySensor(robot, 'Flow quality')
+        self.head_timing = HeadTimingSensor(robot, 'Head timing')
+        self.head_bus_counts = HeadBusCountsSensor(robot, 'Head bus counts')
         self.button = ButtonSensor(robot, 'Button')
         self.power = PowerSensor(robot, 'Power')
         self.location_manager = LocationManager(robot)
         self.sensor_group = SensorGroup(robot, 'Range', [
             self.front_range, self.front_left_range, self.front_right_range,
-            self.left_range, self.right_range, self.imu, self.flow], extra=[self.flow_quality])
+            self.left_range, self.right_range, self.imu, self.flow], extra=[self.flow_quality, self.head_timing, self.head_bus_counts])
         # The Smalltalk version had button and power polling switched off in the main
         # loop (missions start and stop from the URC instead). Set this True to re-enable.
         self.poll_button_and_power = False
@@ -306,4 +363,7 @@ class SensorManager:
         q = self.flow_quality
         if q.squal is not None:
             summary += ' SQUAL: {} shutter: {} reads: {} rejects: {}'.format(q.squal, q.shutter, q.reads, q.rejects)
+        t = self.head_timing
+        if t.max_gap_ms is not None:
+            summary += ' head gap: {} ms ({}), over 10 ms: {}'.format(t.max_gap_ms, t.step_name, t.long_gaps)
         return summary

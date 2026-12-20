@@ -13,17 +13,21 @@ from .interface import BioloidInterface, BusError
 from .sensors import HEAD_BOARD_ID, POWER_BOARD_ID
 
 
-SIM_HEAD_VERSION = 2   # the head firmware the sims answer as (2: flow quality, head/main.py)
+SIM_HEAD_VERSION = 4   # the head firmware the sims answer as (2: flow quality; 3: timing; 4: bus counts; head/main.py)
 SIM_FLOW_SQUAL = 60    # a good floor (guess; task 7 measures real ones)
 SIM_FLOW_SHUTTER = 300
 
 
 def pack_head_version_and_flow_quality(table, sim, squal=SIM_FLOW_SQUAL, shutter=SIM_FLOW_SHUTTER):
-    """The head's firmware version and flow quality registers (47-51), as head/main.py keeps them.
+    """The head's firmware version, flow quality (47-51), timing (52-55) and bus count (56-57) registers, as
+    head/main.py keeps them.
     The head reads the flow every 50 ms: about one read per 20 ms cycle is near enough here."""
     sim.flow_reads = (getattr(sim, 'flow_reads', 0) + 1) & 255
     table[2] = SIM_HEAD_VERSION
     struct.pack_into('<BBBH', table, 47, squal, sim.flow_reads, 0, shutter)
+    struct.pack_into('<HBB', table, 52, 30, 9, 0)   # timing: a 3 ms longest gap, in bus handling
+    sim.head_reads_answered = (getattr(sim, 'head_reads_answered', 0) + 1) & 255
+    struct.pack_into('<BB', table, 56, sim.head_reads_answered, 0)
 
 DEGREES_PER_SECOND_PER_ROTATION_UNIT = 60.0  # rough guess for the sim only
 

@@ -213,8 +213,34 @@ CONTROL_FLOW_READS = 48
 CONTROL_FLOW_REJECTS = 49
 CONTROL_FLOW_SHUTTER_LOW = 50
 CONTROL_FLOW_SHUTTER_HIGH = 51
+# Timing (firmware version 3, 2026-12-20): the longest the head went without servicing the bus
+# since the Pi last read these, in 0.1 ms (16 bits), what it was doing (a TIMING_ step below), and
+# a count of gaps over 10 ms, the Pi's old timeout (wraps at 256). Reading 52 resets the longest.
+CONTROL_TIMING_MAX_GAP_LOW = 52
+CONTROL_TIMING_MAX_GAP_HIGH = 53
+CONTROL_TIMING_MAX_STEP = 54
+CONTROL_TIMING_LONG_GAPS = 55
+# Bus counts (firmware version 4): reads the head has answered, and packets it dropped for a bad
+# checksum, each wrapping at 256. Across a lost reply, the answered count tells the Pi whether the
+# head heard the request (it rose by 2) or not (by 1).
+CONTROL_READS_ANSWERED = 56
+CONTROL_BAD_CHECKSUMS = 57
 
-CONTROL_TABLE_SIZE = 52
+CONTROL_TABLE_SIZE = 58
+
+# What the head was doing during a gap in servicing the bus.
+TIMING_LOOP = 0          # the main loop's own work (the heartbeat LED)
+TIMING_FRONT = 1         # the range sensors, one at a time
+TIMING_FRONT_LEFT = 2
+TIMING_FRONT_RIGHT = 3
+TIMING_LEFT = 4
+TIMING_RIGHT = 5
+TIMING_FLOW = 6
+TIMING_IMU = 7
+TIMING_TABLE = 8         # filling the control table
+TIMING_BUS = 9           # handling the bus itself: parsing packets and answering
+TIMING_GC = 10           # garbage collection
+TIMING_LONG_GAP_US = 10000
 
 PACKET_ERROR_RESERVED = 0x80         # Reserved - set to zero
 PACKET_ERROR_INSTRUCTION = 0x40      # Undefined instruction
@@ -237,11 +263,27 @@ class BioloidDevice:
     self.uart = self.port.uart
     self.uart_first_buffer = bytearray(4)
     self.uart_last_buffer = bytearray(251)
+    self.rx_buffer = bytearray(1000)
     self.initControlTable()
     self.packet = Packet()
     self.packet.register_callback(self.packetReceived)
     self.head_board = head_board
-    self.gc_timer = Metro(1000)
+    # Collect garbage every 200 ms, right after answering a read: a collection takes about 5 ms,
+    # and the Pi's next read is about 18 ms away. Collected at any moment, it delays a reply by as
+    # much. Once a second was not enough (2026-12-20): with 67 KB of the heap live and about 1 KB
+    # allocated a cycle, the heap filled first and MicroPython collected at a moment of its own,
+    # mid-sensor-read. With no reads for 300 ms after one is due, collect anyway.
+    self.gc_timer = Metro(200)
+    self.gc_due = False
+    self.gc_overdue_timer = Metro(300)
+    # Timing: how long since the bus was last serviced, and what the head was doing meanwhile.
+    self.step = TIMING_LOOP
+    self.last_service = pyb.micros()
+    self.max_gap_us = 0
+    self.max_gap_step = TIMING_LOOP
+    self.long_gaps = 0
+    self.reads_answered = 0
+    self.gc_us = 0
     # flush the UART
     while self.port.any():
       self.port.read_byte()
@@ -256,7 +298,7 @@ class BioloidDevice:
     self.controlTable = [0] * CONTROL_TABLE_SIZE
     self.controlTable[CONTROL_MODEL_NUMBER_LOW] = 13
     self.controlTable[CONTROL_MODEL_NUMBER_HIGH] = 67
-    self.controlTable[CONTROL_FIRMWARE_VERSION] = 2   # 2: the flow quality registers (47-51)
+    self.controlTable[CONTROL_FIRMWARE_VERSION] = 4   # 2: flow quality (47-51); 3: timing (52-55); 4: fast parser
     self.controlTable[CONTROL_ID] = HEAD_BOARD_ID
     self.controlTable[CONTROL_BAUD_RATE] = 1
     self.controlTable[CONTROL_RETURN_DELAY_TIME] = 0
@@ -290,6 +332,8 @@ class BioloidDevice:
       self.head_board.logger.error('handleRead out of range: {}: {}'.format(start, length))
       return self.sendErrorResponse(packet, PACKET_ERROR_RANGE)
     # pyb.udelay(self.controlTable[CONTROL_RETURN_DELAY_TIME] * 2)
+    self.reads_answered = (self.reads_answered + 1) & 255
+    self.controlTable[CONTROL_READS_ANSWERED] = self.reads_answered
     response_buffer = bytearray([0xFF, 0xFF, HEAD_BOARD_ID, length + 2, 0])
     crc = HEAD_BOARD_ID + length + 2
     for index in range(start, start + length):
@@ -299,6 +343,38 @@ class BioloidDevice:
     response_buffer.append((crc & 255) ^ 255)
     self.port.write_packet(response_buffer)
     # print('{} handleRead {} bytes at {}'.format(HEAD_BOARD_ID, length, start))
+    if start <= CONTROL_TIMING_MAX_GAP_LOW < start + length:
+      self.max_gap_us = 0
+      self.store_timing()
+    if self.gc_due:
+      self.collect_garbage()
+
+  def collect_garbage(self):
+    start = pyb.micros()
+    gc.collect()
+    self.gc_due = False
+    spent = pyb.elapsed_micros(start)
+    self.gc_us += spent  # not counted as bus handling
+    self.note_gap(spent, TIMING_GC)
+
+  def note_gap(self, gap_us, step):
+    if gap_us > TIMING_LONG_GAP_US:
+      self.long_gaps = (self.long_gaps + 1) & 255
+    if gap_us > self.max_gap_us:
+      self.max_gap_us = gap_us
+      self.max_gap_step = step
+      self.store_timing()
+
+  def store_timing(self):
+    tenths = min(self.max_gap_us // 100, 65535)
+    self.controlTable[CONTROL_TIMING_MAX_GAP_LOW] = tenths & 255
+    self.controlTable[CONTROL_TIMING_MAX_GAP_HIGH] = tenths >> 8
+    self.controlTable[CONTROL_TIMING_MAX_STEP] = self.max_gap_step
+    self.controlTable[CONTROL_TIMING_LONG_GAPS] = self.long_gaps
+
+  def begin(self, step):
+    """What the head does next, until it services the bus again (for the timing registers)."""
+    self.step = step
 
   def sendErrorResponse(self, packet, error):
     response_buffer = bytearray([0xFF, 0xFF, HEAD_BOARD_ID, 2, error])
@@ -324,14 +400,30 @@ class BioloidDevice:
     # print('{} handleWrite {} bytes at {}'.format(HEAD_BOARD_ID, length, start))
 
   def update(self):
+    start = pyb.micros()
+    self.gc_us = 0
+    self.note_gap(pyb.elapsed_micros(self.last_service), self.step)
     try:
-      while self.port.any():
-        self.packet.process_byte(self.port.read_byte())
+      # Everything waiting at once (the buffer is the UART's own size), so no byte waits on a call.
+      uart, rx = self.uart, self.rx_buffer
+      waiting = uart.any()
+      while waiting:
+        count = uart.readinto(rx, min(waiting, len(rx)))
+        if count:
+          self.packet.feed(rx, count)
+          self.controlTable[CONTROL_BAD_CHECKSUMS] = self.packet.bad_checksums & 255
+        waiting = uart.any()
     except Exception as ex:
       self.head_board.logger.warning('Exception on packet read: {} (resetting packet state)'.format(ex))
       self.packet.reset_state()
-    if self.gc_timer.check():
-      gc.collect()
+    if self.gc_timer.check() and not self.gc_due:
+      self.gc_due = True
+      self.gc_overdue_timer.reset()
+    if self.gc_due and self.gc_overdue_timer.check():
+      self.collect_garbage()
+    self.note_gap(pyb.elapsed_micros(start) - self.gc_us, TIMING_BUS)
+    self.step = TIMING_LOOP
+    self.last_service = pyb.micros()
 
 
 HEAD_SHUTDOWN_LEFT = pyb.Pin.cpu.C3
@@ -407,6 +499,7 @@ class HeadBoard:
       self.heartbeat.update()
     if self.range_timer.check():
       self.updateSensors()
+      self.device.begin(TIMING_TABLE)
       self.updateControlTable()
     #if self.mem_timer.check():
       #print('Free memory: {}'.format(gc.mem_free()))
@@ -531,16 +624,23 @@ class HeadBoard:
   def updateSensors(self):
     # self.logger.debug('#updateSensors')
     # Service the bus between each sensor read, so a request never waits for the whole update.
+    device = self.device
+    device.begin(TIMING_FRONT)
     self.frontRange = self.readRange(self.front_lidar)
-    self.device.update()
+    device.update()
+    device.begin(TIMING_FRONT_LEFT)
     self.frontLeftRange = self.readRange(self.front_left_lidar)
-    self.device.update()
+    device.update()
+    device.begin(TIMING_FRONT_RIGHT)
     self.frontRightRange = self.readRange(self.front_right_lidar)
-    self.device.update()
+    device.update()
+    device.begin(TIMING_LEFT)
     self.leftRange = self.readRange(self.left_lidar)
-    self.device.update()
+    device.update()
+    device.begin(TIMING_RIGHT)
     self.rightRange = self.readRange(self.right_lidar)
-    self.device.update()
+    device.update()
+    device.begin(TIMING_FLOW)
     if self.check_flow:
       # One read, no waiting: a low-quality reading is just skipped. (get_motion(100) used to
       # retry for up to 100 ms, blocking the bus.) Give up on the sensor if it keeps failing.
@@ -559,6 +659,7 @@ class HeadBoard:
           self.check_flow = False
         self.logger.error('Flow sensor error: {}'.format(ex))
       self.device.update()
+    device.begin(TIMING_IMU)
     if self.em7180 is not None:
       self.em7180.checkEventStatus()
       if self.em7180.gotError():
@@ -579,6 +680,7 @@ class HeadBoard:
           self.logger.error('IMU - no quaternion')
     else:
       self.logger.error('IMU not initialized')
+    device.update()
 
 
 #=============================================
