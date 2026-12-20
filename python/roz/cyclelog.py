@@ -142,6 +142,10 @@ class CycleLog:
             'servos': _servo_names(robot),
             'ranges': ['L', 'FL', 'F', 'FR', 'R'],
         }
+        sm = getattr(robot, 'sensor_manager', None)
+        roi_set = getattr(getattr(sm, 'sensor_group', None), 'roi', None)
+        if roi_set:   # only the sensors given a region of interest (task 4): the rest see the whole array
+            record['range_roi'] = {name: list(value) for name, value in roi_set.items()}
         if gait is not None:
             record['gait'] = {'name': gait.name, 'step_count': gait.step_count,
                               'lift_height': gait.lift_height}

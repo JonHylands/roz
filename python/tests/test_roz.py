@@ -508,6 +508,26 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(robot.rotation_speed, robot.FRONT_OBSTACLE_TURN_RIGHT_SPEED)
 
 
+    def test_front_obstacle_turn_lasts_until_the_front_is_clear(self):
+        """Hysteresis (task 3): a turn starts under FRONT_SENSOR_OBSTACLE (250) and lasts until the
+        front reads FRONT_SENSOR_CLEAR_OBSTACLE (300), so a reading hovering near 250 doesn't flip
+        between walking and a new turn."""
+        robot = make_robot()
+        navigator = RandomWalkNavigator(robot)
+
+        def run(front, cycles=8):    # let the 5-sample range average settle
+            robot.interface.ranges['Front'] = front
+            for _ in range(cycles):
+                robot.update()
+                navigator.update()
+            return navigator.state_machine.current_state
+
+        self.assertIs(run(200), navigator.obstacle_avoidance_state)
+        self.assertIs(run(270), navigator.obstacle_avoidance_state)    # past 250, not yet clear
+        self.assertIs(run(320), navigator.walking_state)
+        self.assertIs(run(270), navigator.walking_state)               # walking on: not an obstacle
+
+
 class CycleLogTests(unittest.TestCase):
     """The cycle log record format (docs/cycle-log-format.md), the logger and the receiver."""
 
@@ -603,7 +623,7 @@ class CycleLogTests(unittest.TestCase):
             kinds = [json.loads(line)['k'] for line in f.read().splitlines()]
         self.assertEqual(kinds, ['run', 'ev', 'c', 'end', 'ev', 'c', 'end'])
 
-    def test_flow_quality_timing_and_bus_counts_from_a_version_4_head(self):
+    def test_flow_quality_timing_and_bus_counts_from_a_version_5_head(self):
         robot = make_robot()
         navigator = StraightNavigator(robot)
         records = self.run_cycles(robot, navigator, 3)
@@ -612,7 +632,7 @@ class CycleLogTests(unittest.TestCase):
         self.assertEqual(reads - records[0]['fq'][1], 2)   # a running count
         self.assertEqual(records[-1]['ht'], [3.0, 9, 0])  # 3 ms, in bus handling
         self.assertEqual(robot.sensor_manager.head_timing.step_name, 'bus')
-        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 4)
+        self.assertEqual(robot.sensor_manager.sensor_group.head_version, 5)
         answered, bad = records[-1]['hb']
         self.assertEqual((answered - records[0]['hb'][0], bad), (2, 0))   # one answered read a cycle
         self.assertTrue(records[-1]['head_ok'])
@@ -1471,8 +1491,10 @@ class HouseWorldTests(unittest.TestCase):
         clock = [0]
         left = False
         random.seed(3)
+        # 90 s: this seed leaves at 37 s with the Smalltalk's turn exit, 62.5 s with the hysteresis
+        # (task 3). Over 12 seeds, 2 minutes each, the median is the same (65 s, 64 s).
         with mock.patch('roz.fsm.millis', lambda: clock[0]):
-            for i in range(50 * 45):
+            for i in range(50 * 90):
                 clock[0] += 20
                 robot.update()
                 navigator.update()

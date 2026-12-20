@@ -363,8 +363,14 @@ class Robot:
     SIDE_OBSTACLE_TURN_LEFT_SPEED = 0.15
     SIDE_OBSTACLE_TURN_RIGHT_SPEED = -SIDE_OBSTACLE_TURN_LEFT_SPEED
     FRONT_SENSOR_OBSTACLE = 250
-    FRONT_SENSOR_CLEAR_OBSTACLE = 300
+    FRONT_SENSOR_CLEAR_OBSTACLE = 300   # avoidance ends once the front reads this (hysteresis; the
+                                        # Smalltalk defined it but ended at FRONT_SENSOR_OBSTACLE)
     SIDE_SENSOR_OBSTACLE = 250
+    # The range sensors' regions of interest, set on the head when Roz connects (head firmware 5):
+    # sensor name ('Front', 'FrontLeft', ...) to a preset in roz/roi.py or WIDTHxHEIGHT@CENTRE.
+    # Empty: every sensor keeps the whole array, as before. Task 4: the card test
+    # (tools/range_roi.py) says which half looks at the floor; then e.g. {'Front': 'top'}.
+    RANGE_ROI = {}
     MIN_VOLTAGE = 9.6
     # Low voltage ends a run only after this many low readings in a row (not in the Smalltalk, which
     # stopped on the first). The watchdog reads a different servo every 2 s, each at its own connector

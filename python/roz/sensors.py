@@ -3,6 +3,7 @@
 import struct
 
 from .interface import BusError
+from . import roi
 from .log import log
 from .support import Point, RingBuffer, mean_heading, st_round
 
@@ -155,7 +156,7 @@ class HeadTimingSensor(RobotSensor):
     control_table_address = 52
     control_table_size = 4
     MIN_HEAD_VERSION = 3
-    STEPS = ('loop', 'front', 'front-left', 'front-right', 'left', 'right', 'flow', 'imu', 'table', 'bus', 'gc')
+    STEPS = ('loop', 'front', 'front-left', 'front-right', 'left', 'right', 'flow', 'imu', 'table', 'bus', 'gc', 'roi')
 
     def __init__(self, robot, name):
         super().__init__(robot, name)
@@ -254,6 +255,7 @@ class SensorGroup(RobotSensor):
         self.head_version = None    # read once, on the first update after connecting
         self.reading = None         # the sensors this group reads: set with head_version
         self.last_ok = None  # did the latest read succeed (for the cycle log)
+        self.roi = {}               # {sensor: (centre, size)} set on the head from Roz.RANGE_ROI
 
     def _check_version(self):
         try:
@@ -271,7 +273,34 @@ class SensorGroup(RobotSensor):
         log('Head firmware version {}{}'.format(
             self.head_version, ''.join(' (no {}: needs {})'.format(s.name.lower(), s.MIN_HEAD_VERSION)
                                        for s in self.extra if s not in self.reading)), 'Sensor')
+        self._set_roi()
         return True
+
+    def _set_roi(self):
+        """Give the range sensors the regions of interest in Roz.RANGE_ROI (task 4), then read back
+        what the head has: one not from RANGE_ROI (left by tools/range_roi.py) is logged too. The
+        head starts with the whole array, so with an empty RANGE_ROI nothing is written."""
+        wanted = getattr(self.robot, 'RANGE_ROI', None) or {}
+        if self.head_version < roi.MIN_HEAD_VERSION:
+            if wanted:
+                log('WARNING: head firmware {} has no range ROI (needs {}): the sensors see the whole array'.format(
+                    self.head_version, roi.MIN_HEAD_VERSION), 'Sensor')
+            return
+        interface = self.robot.interface
+        for sensor, text in wanted.items():
+            try:
+                roi.write(interface, self.id, sensor, roi.parse(text))
+            except (ValueError, BusError) as e:
+                log('ERROR setting the {} range ROI to {} - {}'.format(sensor, text, e), 'Sensor')
+        try:
+            actual = roi.read_all(interface, self.id)
+        except BusError as e:
+            log('ERROR reading the range ROI - {}'.format(e), 'Sensor')
+            return
+        self.roi = {name: value for name, value in actual.items() if value != roi.DEFAULT}
+        for name, value in self.roi.items():
+            log('{} range ROI: {}{}'.format(name, roi.describe(*value), '' if name in wanted else
+                                            ' (not from RANGE_ROI: left by tools/range_roi.py --keep?)'), 'Sensor')
 
     def update(self):
         if self.head_version is None and not self._check_version():

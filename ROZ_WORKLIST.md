@@ -19,8 +19,9 @@ the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless
 **On the robot, in this order:**
 1. **Copy the code** and restart (Roz lying, torque off, so nothing moves):
    `rsync -a --exclude=__pycache__ python/roz python/tools python/99-roz-usb.rules python/roz.service pi@192.168.68.78:roz-py/`
-   then `sudo systemctl restart roz`. New since 12:20: `roz/` `__main__.py`, `interface.py`,
-   `navigators.py`, `robot.py`, `scan.py`, `sensors.py`, `stuck.py`; `tools/power_traffic.py`. (No `--delete`: the Pi's
+   then `sudo systemctl restart roz`. New since 12:20: `roz/` `__main__.py`, `cyclelog.py`,
+   `interface.py`, `navigators.py`, `robot.py`, `roi.py` (new), `scan.py`, `sensors.py`, `sim.py`,
+   `stuck.py`, `world.py`; `tools/power_traffic.py`, `tools/range_roi.py`. (No `--delete`: the Pi's
    `roz-py` has bench scripts of its own.)
 2. **The USB2AX's fixed name** (`99-roz-usb.rules`): read its ids with
    `udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct|product|serial' | head` and fix
@@ -37,10 +38,22 @@ the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless
    it doesn't, it's in another GPIO header than A4 (registers 32-34 are A5-A7: `ButtonSensor`).
 5. **First run with the camera pane:** Roz's log should have
    `camera: robot clock ... ms from the phone's` (the phone's clock was about 2.7 s fast).
-6. **A filmed Wander across the black rug** (task 8): no stuck call for walking on it; escape moves
+6. **Head firmware 5 and the card test** (task 4): copy `head/main.py` and `head/vl53l1x.py` to
+   the head and reset it; Roz's log should say `Head firmware version 5`. With
+   `sudo systemctl stop roz`, aim the front sensor at a wall about 1 m away, hold a card about
+   200 mm out below the beam, run `cd ~/roz-py && python3 tools/range_roi.py --compare top bottom`
+   and slide the card slowly up. The half whose reading drops to the card first looks down: set
+   `Roz.RANGE_ROI = {'Front': '<the other half>'}` (`robot.py`). If both drop together the sensor
+   is on its side: `--compare left right`. Then `--watch <half>` and `--watch full` against a
+   fixed target: is the reading as steady with the 15 ms timing budget? Probably the 45-degree
+   sensors too, once the front is right. Start Roz again: its log should say
+   `Front range ROI: 16x8@...`.
+7. **A filmed Wander across the black rug** (task 8): no stuck call for walking on it; escape moves
    there say "the flow could not see the floor" rather than "blocked after 0 mm". Watch the tail
-   too: `CURL_UNITS` 240, turning in place, against the inside rear leg.
-7. **When the hardware changes:**
+   too: `CURL_UNITS` 240, turning in place, against the inside rear leg. With step 6 done, include
+   open tile (the 09:15 run's false front turns, at 231 s, were on open tile): then re-run the
+   front-trigger count below (task 3) against the 09:15 run.
+8. **When the hardware changes:**
    - The Waveshare hub HAT: `python3 -m roz.tools syncread --soak 60` before and after; the Sync
      Read of 16 servos took about 4.6 ms on the Pi's own port.
    - The Nicla Vision on `/dev/ttyAMA0` (the old ESP32 bridge's UART): step 1's `__main__.py` must
@@ -48,8 +61,10 @@ the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless
      PL011 on the header, not Bluetooth; no serial console on it) and that nothing else opens it.
      Its process goes on core 2 (`cyclelog.CORE_PERCEPTION`).
 
-**Next without the robot:** task 3 (pitch-aware obstacle filtering), with a faster-than-real-time
-sim. (The low-voltage watchdog now needs three low readings in a row: done 2026-12-20.)
+**Next without the robot:** label the 09:15 run's front triggers from its video (task 3), so the
+"both halves of the gait cycle" rule gets a real score. (Done 2026-12-20: the low-voltage
+watchdog needs three low readings in a row; the turn hysteresis; head firmware 5's ROI registers
+and the card-test tool, task 4.)
 
 ## The URC protocol is defined once (2026-12-17, task 18)
 
@@ -193,11 +208,17 @@ The trot rocks the head down, the forward ToF sees the floor, and Roz turns away
 - Add hysteresis: `FRONT_SENSOR_CLEAR_OBSTACLE` (300) is defined but unused. Obstacle avoidance exits as soon as the range is back above 250, so a reading hovering near 250 flips between avoiding and walking. Use 300 to clear.
 **Done when:** false forward detections and heading drift per metre drop clearly against the baseline.
 
+**Status (2026-12-20): the hysteresis is done; the floor model doesn't match the real runs, so task 4 first.** Avoidance now turns until the front reads 300 (`handle_obstacle_avoidance`). In the house sim, 12 seeds of 2 minutes: 30% fewer front-obstacle turns (247 to 173), about half the bumps, every seed through a doorway (11 of 12 before), the same median time. The other two ideas, checked against the four floor runs (16,000 walking cycles, 85 front triggers):
+- *The floor at the distance pitch predicts:* not what happens. Close front readings (under 300) come at about the same rate at every pitch from -23 to +19 degrees, and the sim's stumble model (the floor at `head_height / sin(down)`) doesn't show in them. The clearest false turns (09:15 run, 230.8-232.5 s: five triggers in 2 s on open tile, frame checked on the video) read 44-296 mm, too near for the floor, and only on the front sensor (the 45-degree ones mostly read 900-1300), flipping between nothing and near twice a gait cycle at the nose-down point. Something the full 27-degree cone sees as the head dips: the robot's own legs or the floor right under the nose. The ROI (task 4) may take them away at the source.
+- *Both halves of the gait cycle:* a rule of "the front's highest raw reading over the last 20 cycles is under 350" kept 56 of the 76 triggers that stayed and none of the 9 that vanished within 0.3 s, with a median delay of 2 cycles. Of the 20 it would drop, some were false too (two in the open-tile cluster), but a real obstacle that sometimes reads "nothing" would be walked into. Label the triggers from the video before it goes in, and only if the ROI leaves false triggers.
+
 ### 4. Head firmware: restrict forward ToF region of interest
 The head uses the full 16×16 SPAD array (27° cone). Set the front sensor (and probably front-left/front-right) to the upper half: 16 wide × 8 tall.
 - The lens inverts the array, so "upper" rows may look down. Verify: aim at a wall, slide a card up from below; if it registers early, flip the ROI centre.
 - Check the 15 ms timing budget still gives stable readings with the smaller ROI; increase if not.
 **Done when:** the card test confirms direction and the forward sensor no longer sees the floor at normal head pitch.
+
+**Status (2026-12-20): head firmware 5 built and tested on the desktop, not yet flashed.** Registers 58-67 hold each range sensor's ROI (centre SPAD and size, as the VL53L1X keeps them); the head sets a changed one before the sensor's next read and refuses one that doesn't fit on the array (`roi_fits`). It starts with the whole array, as before. The driver's `set_roi` (from ST's ULD) moves the centre back to 199 whenever a side is over 10 SPADs, so a 16 x 8 half was impossible through it; `set_roi_centre_and_size` keeps it. The SPAD numbering checks against ST's people-counting halves (167, 231); the 16 x 8 halves are `top` 195 and `bottom` 60 (`roz/roi.py`), named for the SPAD table, not where they look. `Roz.RANGE_ROI` sets them at start-up (empty for now), the run header records any ROI that isn't the whole array as `range_roi`, and `tools/range_roi.py` is the card test (robot checklist step 6). `tests/test_head_roi.py` runs the head's ROI handling with stand-ins for its hardware.
 
 ### 5. Head firmware: publish optical flow surface quality
 Only accumulated flow X/Y is published today. Add the PMW3901 surface quality (SQUAL) as a new control table register.

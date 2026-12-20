@@ -87,6 +87,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `stuck.py` | (new) stuck detection from the IMU, front range and optical flow, and the escape (task 8) |
 | `scan.py` | (new) the 270 degree head-sweep range scan the escape uses, from the old rPi Python's LIDAR scan |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
+| `roi.py` | (new) the range sensors' regions of interest (head firmware 5, task 4): presets and the head's registers; `Roz.RANGE_ROI` sets them at start-up, `tools/range_roi.py` is the card test |
 
 ## Run flow
 
@@ -179,6 +180,10 @@ at the end), with Jon's agreement.
   within 3 s of it ending, and otherwise, with neither side under the threshold, toward the side
   with at least 150 mm more room (side plus 45-degree readings, capped at 1300). Random only when
   the room is about even. Each turn logs why (`Front obstacle: turning left, more room ...`).
+- Wander's front-obstacle turn lasts until the front reads `FRONT_SENSOR_CLEAR_OBSTACLE` (300 mm),
+  not just past the 250 mm trigger (hysteresis, task 3). The Smalltalk defined the constant but
+  ended the turn at 250, so a front reading hovering near it flipped between walking and a new
+  turn. The 45-degree sensors keep the 250 mm threshold (walking veers away from them).
 - Exploring openings (new behaviour, Jon): while Wander walks along a wall (a side reading under
   600 mm for 500 mm of walking) and the wall opens up (over 1000 mm, or out of range, for at least
   300 mm of walking, so the gap fits Roz), it flips a coin when the far edge comes into view (or

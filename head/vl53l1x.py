@@ -1252,6 +1252,19 @@ class VL53L1X(object):
     return self.status
 
 
+  def set_roi_centre_and_size(self, centre, size):
+    """
+    Set the ROI as the sensor keeps it: the centre SPAD (numbered as in set_roi's table) and the size
+    byte, (height - 1) << 4 | (width - 1). Unlike set_roi, which follows ST's ULD driver, the centre
+    is kept for any size: the ULD puts it back to 199 if either side is over 10, so a 16 x 8 half of
+    the array cannot be had there. ST's full API takes any region that fits on the array
+    (VL53L1_SetUserROI); the caller checks that it does (head/main.py roi_fits). Roz, 2026-12-20.
+    """
+    self.status = self.__i2cWrite(self.address, ROI_CONFIG__USER_ROI_CENTRE_SPAD, centre, 1)
+    self.status = self.__i2cWrite(self.address, ROI_CONFIG__USER_ROI_REQUESTED_GLOBAL_XY_SIZE, size, 1)
+    return self.status
+
+
   def get_roi_xy(self):
     """
     This function returns width X and height Y

@@ -53,6 +53,9 @@ not zero, and must skip record kinds they don't know.
   "degrees_per_unit", "sign"}`. The viewer draws each as a sideways bend of `sign` x
   (`goal[servo]` - `centre`) x `degrees_per_unit` degrees; positive (right) and the axis are
   assumptions, not checked on the robot.
+- `range_roi` is there only if some range sensors were given a region of interest (head firmware
+  5, `Roz.RANGE_ROI`, task 4): `{"Front": [centre, size], ...}`, as the VL53L1X keeps them (`size`
+  is (height - 1) x 16 + (width - 1); `roz/roi.py`). The sensors not named see the whole array.
 - `sim` is there only for runs on the simulated world (`python3 -m roz --sim`, `roz/world.py`):
   `{"world": {...}, "params": {...}, "range_angles": [-90, -45, 0, 45, 90]}`. `world` is the world
   file (walls as `[x1, y1, x2, y2]`, posts as `[x, y, radius]`, `start` as `[x, y, yaw]`, in mm),

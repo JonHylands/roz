@@ -225,8 +225,18 @@ CONTROL_TIMING_LONG_GAPS = 55
 # head heard the request (it rose by 2) or not (by 1).
 CONTROL_READS_ANSWERED = 56
 CONTROL_BAD_CHECKSUMS = 57
+# Range sensor regions of interest (firmware version 5, 2026-12-20, task 4): two bytes per sensor,
+# in the range registers' order (front, front left, front right, left, right): the centre SPAD,
+# then the size as the VL53L1X keeps it, (height - 1) << 4 | (width - 1). The Pi writes them; the
+# head sets a changed one on its sensor before the sensor's next read, or puts the old one back in
+# the table if the new one would not fit on the 16 x 16 SPAD array. At start-up every sensor has
+# the whole array, 16 x 16 at 199, as before.
+CONTROL_ROI = 58
+ROI_SENSOR_COUNT = 5
+ROI_DEFAULT_CENTRE = 199
+ROI_DEFAULT_SIZE = 0xFF
 
-CONTROL_TABLE_SIZE = 58
+CONTROL_TABLE_SIZE = 68
 
 # What the head was doing during a gap in servicing the bus.
 TIMING_LOOP = 0          # the main loop's own work (the heartbeat LED)
@@ -240,7 +250,25 @@ TIMING_IMU = 7
 TIMING_TABLE = 8         # filling the control table
 TIMING_BUS = 9           # handling the bus itself: parsing packets and answering
 TIMING_GC = 10           # garbage collection
+TIMING_ROI = 11          # setting a range sensor's region of interest
 TIMING_LONG_GAP_US = 10000
+
+
+def roi_fits(centre, size):
+  """Does a region of interest fit on the VL53L1X's 16 x 16 SPAD array, at least 4 x 4? centre is
+  the SPAD up and right of the region's middle, numbered as in vl53l1x.py set_roi's table (128-255
+  the upper 8 rows, 0-127 the lower 8); size is (height - 1) << 4 | (width - 1)."""
+  width = (size & 15) + 1
+  height = (size >> 4) + 1
+  if width < 4 or height < 4 or not 0 <= centre <= 255:
+    return False
+  if centre >= 128:
+    column, row = (centre - 128) // 8, (centre - 128) % 8          # row 0 is the table's top row
+  else:
+    column, row = (127 - centre) // 8, 8 + (127 - centre) % 8
+  left = column - width // 2
+  top = row - (height - 1) // 2
+  return left >= 0 and left + width <= 16 and top >= 0 and top + height <= 16
 
 PACKET_ERROR_RESERVED = 0x80         # Reserved - set to zero
 PACKET_ERROR_INSTRUCTION = 0x40      # Undefined instruction
@@ -298,12 +326,15 @@ class BioloidDevice:
     self.controlTable = [0] * CONTROL_TABLE_SIZE
     self.controlTable[CONTROL_MODEL_NUMBER_LOW] = 13
     self.controlTable[CONTROL_MODEL_NUMBER_HIGH] = 67
-    self.controlTable[CONTROL_FIRMWARE_VERSION] = 4   # 2: flow quality (47-51); 3: timing (52-55); 4: fast parser
+    self.controlTable[CONTROL_FIRMWARE_VERSION] = 5   # 2: flow quality (47-51); 3: timing (52-55); 4: fast parser; 5: ROI (58-67)
     self.controlTable[CONTROL_ID] = HEAD_BOARD_ID
     self.controlTable[CONTROL_BAUD_RATE] = 1
     self.controlTable[CONTROL_RETURN_DELAY_TIME] = 0
     self.controlTable[CONTROL_STATUS_RETURN_LEVEL] = 2
     self.controlTable[CONTROL_IMU_CALIBRATE] = 0
+    for index in range(ROI_SENSOR_COUNT):
+      self.controlTable[CONTROL_ROI + 2 * index] = ROI_DEFAULT_CENTRE
+      self.controlTable[CONTROL_ROI + 2 * index + 1] = ROI_DEFAULT_SIZE
 
   def packetReceived(self, receivedPacket):
     # print('got packet for {}'.format(receivedPacket.id))
@@ -498,6 +529,7 @@ class HeadBoard:
     if not self.led_override:
       self.heartbeat.update()
     if self.range_timer.check():
+      self.applyRoi()
       self.updateSensors()
       self.device.begin(TIMING_TABLE)
       self.updateControlTable()
@@ -550,6 +582,31 @@ class HeadBoard:
     self.device.controlTable[CONTROL_FLOW_SHUTTER_LOW] = self.flow.shutter & 255
     self.device.controlTable[CONTROL_FLOW_SHUTTER_HIGH] = (self.flow.shutter >> 8) & 255
 
+  def applyRoi(self):
+    """Set any region of interest the Pi has changed (registers 58-67) on its sensor. One that would
+    not fit on the array, or that the sensor did not take, goes back to the old one in the table."""
+    table = self.device.controlTable
+    for index in range(ROI_SENSOR_COUNT):
+      address = CONTROL_ROI + 2 * index
+      centre, size = table[address], table[address + 1]
+      wanted = (centre << 8) | size
+      if wanted == self.applied_roi[index]:
+        continue
+      ok = roi_fits(centre, size)
+      if ok:
+        self.device.begin(TIMING_ROI)
+        try:
+          self.range_sensors[index].set_roi_centre_and_size(centre, size)
+        except Exception as ex:
+          self.logger.error('Setting ROI {} on range sensor {}: {}'.format(wanted, index, ex))
+          ok = False
+        self.device.update()
+      if ok:
+        self.applied_roi[index] = wanted
+      else:
+        table[address] = self.applied_roi[index] >> 8
+        table[address + 1] = self.applied_roi[index] & 255
+
   def initializeRangeSensors(self):
     shutdown_left_pin = pyb.Pin(HEAD_SHUTDOWN_LEFT, pyb.Pin.OUT_PP)
     shutdown_front_left_pin = pyb.Pin(HEAD_SHUTDOWN_FRONT_LEFT, pyb.Pin.OUT_PP)
@@ -599,7 +656,10 @@ class HeadBoard:
     pyb.delay(10)
     self.right_lidar.set_i2c_address(HEAD_RANGE_RIGHT_ADDRESS)
     pyb.delay(10)
-    for lidar in [self.front_lidar, self.front_left_lidar, self.front_right_lidar, self.left_lidar, self.right_lidar]:
+    # In the range registers' order, for the ROI registers.
+    self.range_sensors = [self.front_lidar, self.front_left_lidar, self.front_right_lidar, self.left_lidar, self.right_lidar]
+    self.applied_roi = [(ROI_DEFAULT_CENTRE << 8) | ROI_DEFAULT_SIZE] * ROI_SENSOR_COUNT
+    for lidar in self.range_sensors:
       lidar.set_distance_mode(1)
       lidar.set_inter_measurement_in_ms(20)
       lidar.set_timing_budget_in_ms(15)

@@ -33,6 +33,7 @@ import struct
 import time
 
 from .log import log
+from . import roi
 from .sensors import HEAD_BOARD_ID, RangeSensor
 from .sim import SimInterface, pack_head_version_and_flow_quality
 
@@ -516,12 +517,16 @@ class WorldSimInterface(SimInterface):
     def read_data(self, dev_id, address, length, timeout_ms=None):
         if dev_id != HEAD_BOARD_ID:
             return super().read_data(dev_id, address, length, timeout_ms)
+        if address >= roi.ADDRESS:     # only the ROI registers (read once at start-up): no sim step
+            table = bytearray(68)
+            table[roi.ADDRESS:] = self.head_roi
+            return bytes(table[address:address + length])
         self._advance()
         sim = self.sim
         for event in sim.events:
             log(event, 'Sim')
         sim.events.clear()
-        table = bytearray(64)
+        table = bytearray(68)
         head_yaw = self.head_yaw()
         rng = dict(zip(RANGE_NAMES, sim.ranges(head_yaw)))
         struct.pack_into('<HHHHH', table, 26, rng['Front'], rng['FrontLeft'], rng['FrontRight'], rng['Left'], rng['Right'])

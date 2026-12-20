@@ -343,7 +343,12 @@ class RandomWalkNavigator(Navigator):
 
     def handle_obstacle_avoidance(self):
         robot = self.robot
-        if not (robot.obstacle_front() or robot.obstacle_left_front() or robot.obstacle_right_front()):
+        # Turn until the front reads FRONT_SENSOR_CLEAR_OBSTACLE, not just past FRONT_SENSOR_OBSTACLE
+        # (hysteresis, task 3; the Smalltalk ended at the trigger, so a front reading hovering near
+        # it flipped between walking and a new turn). The 45-degree sensors keep their threshold:
+        # walking veers away from them rather than turning again.
+        if not (robot.front_range < robot.FRONT_SENSOR_CLEAR_OBSTACLE or robot.obstacle_left_front()
+                or robot.obstacle_right_front()):
             self.state_machine.transition_to(self.walking_state)
         if robot.button_pressed():
             self.state_machine.transition_to(self.shutdown_state)

@@ -10,17 +10,19 @@ import time
 
 from . import interface as bus
 from .interface import BioloidInterface, BusError
+from . import roi
 from .sensors import HEAD_BOARD_ID, POWER_BOARD_ID
 
 
-SIM_HEAD_VERSION = 4   # the head firmware the sims answer as (2: flow quality; 3: timing; 4: bus counts; head/main.py)
+SIM_HEAD_VERSION = 5   # the head firmware the sims answer as (2: flow quality; 3: timing; 4: bus counts; 5: ROI; head/main.py)
 SIM_FLOW_SQUAL = 60    # a good floor (guess; task 7 measures real ones)
 SIM_FLOW_SHUTTER = 300
 
 
 def pack_head_version_and_flow_quality(table, sim, squal=SIM_FLOW_SQUAL, shutter=SIM_FLOW_SHUTTER):
-    """The head's firmware version, flow quality (47-51), timing (52-55) and bus count (56-57) registers, as
-    head/main.py keeps them.
+    """The head's firmware version, flow quality (47-51), timing (52-55), bus count (56-57) and ROI (58-67)
+    registers, as head/main.py keeps them. The ROI only echoes what was written: the sims model the
+    cone without it (world.py SimParams.cone_below).
     The head reads the flow every 50 ms: about one read per 20 ms cycle is near enough here."""
     sim.flow_reads = (getattr(sim, 'flow_reads', 0) + 1) & 255
     table[2] = SIM_HEAD_VERSION
@@ -28,6 +30,7 @@ def pack_head_version_and_flow_quality(table, sim, squal=SIM_FLOW_SQUAL, shutter
     struct.pack_into('<HBB', table, 52, 30, 9, 0)   # timing: a 3 ms longest gap, in bus handling
     sim.head_reads_answered = (getattr(sim, 'head_reads_answered', 0) + 1) & 255
     struct.pack_into('<BB', table, 56, sim.head_reads_answered, 0)
+    table[roi.ADDRESS:roi.ADDRESS + len(sim.head_roi)] = sim.head_roi
 
 DEGREES_PER_SECOND_PER_ROTATION_UNIT = 60.0  # rough guess for the sim only
 
@@ -43,6 +46,7 @@ class SimInterface(BioloidInterface):
         self.last_time = time.monotonic()
         self.sync_write_count = 0
         self.torque = set()  # servo ids with torque on; an AX-12 turns it on when it gets a goal position
+        self.head_roi = bytearray(bytes(roi.DEFAULT) * len(roi.SENSORS))   # the head's ROI registers
 
     def close(self):
         pass
@@ -72,7 +76,7 @@ class SimInterface(BioloidInterface):
             return bytes(table[address:address + length])
         if dev_id == HEAD_BOARD_ID:
             self._advance_yaw()
-            table = bytearray(64)
+            table = bytearray(68)
             r = self.ranges
             struct.pack_into('<HHHHH', table, 26, r['Front'], r['FrontLeft'], r['FrontRight'], r['Left'], r['Right'])
             struct.pack_into('<hhh', table, 36, 0, 0, int(self.yaw) % 360)
@@ -104,6 +108,10 @@ class SimInterface(BioloidInterface):
     def write_data(self, dev_id, address, data):
         if dev_id not in self.positions and dev_id not in (HEAD_BOARD_ID, POWER_BOARD_ID):
             raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
+        if dev_id == HEAD_BOARD_ID:
+            start = address - roi.ADDRESS
+            if 0 <= start and start + len(data) <= len(self.head_roi):
+                self.head_roi[start:start + len(data)] = bytes(data)
         if dev_id in self.positions:
             if address == bus.AX_TORQUE_ENABLE:
                 (self.torque.add if data[0] else self.torque.discard)(dev_id)
