@@ -1,0 +1,15 @@
+# Fixed names for Roz's USB serial devices. Behind the USB hub HAT both the USB2AX and the Nicla
+# Vision are /dev/ttyACM*, numbered in the order they enumerate, so open them by these names.
+# Install on the Pi:
+#   sudo cp ~/roz-py/99-roz-usb.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+# Check: ls -l /dev/usb2ax (and /dev/nicla).
+#
+# To see a device's ids, with it plugged in:
+#   udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct|product|serial' | head
+# TO CHECK on the Pi (2026-12-20): the USB2AX's ids below are believed, not yet read off Roz's.
+
+# The USB2AX servo bus adapter (Xevelabs).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="16d0", ATTRS{idProduct}=="06a7", SYMLINK+="usb2ax"
+
+# The Nicla Vision (OpenMV firmware): fill in its ids once it is plugged in, then uncomment.
+#SUBSYSTEM=="tty", ATTRS{idVendor}=="xxxx", ATTRS{idProduct}=="xxxx", SYMLINK+="nicla"

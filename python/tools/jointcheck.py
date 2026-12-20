@@ -22,7 +22,7 @@ def main():
     p.add_argument('joint', help='joint name, e.g. "Head Yaw"')
     p.add_argument('offset', type=int, help='servo units to add to the standing position')
     p.add_argument('--hold', type=float, default=3.0, help='seconds to hold (default 3)')
-    p.add_argument('--port', default='/dev/ttyACM0')
+    p.add_argument('--port', default=None, help='servo bus port (default: the USB2AX, found by name)')
     p.add_argument('--sim', action='store_true', help='a fake bus, to try the tool')
     a = p.parse_args()
 

@@ -19,7 +19,7 @@ from .robot import Roz
 def main():
     parser = argparse.ArgumentParser(prog='roz', description='Run the Roz quadruped.')
     parser.add_argument('--port', default=os.getenv('ROZ_BUS_PORT', interface.DEFAULT_PORT),
-                        help='servo bus serial port (default %(default)s)')
+                        help='servo bus serial port (default: the USB2AX, found by name; see find_bus_port)')
     parser.add_argument('--urc-port', default=os.getenv('ROZ_URC_PORT', urc.DEFAULT_PORT),
                         help='URC bridge serial port (default %(default)s)')
     parser.add_argument('--web-port', type=int, default=int(os.getenv('ROZ_WEB_PORT', urc.DEFAULT_WEB_PORT)),

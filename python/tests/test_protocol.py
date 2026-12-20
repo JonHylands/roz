@@ -118,3 +118,40 @@ class TestCopy(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BusPortTests(unittest.TestCase):
+    """The USB2AX found by name (interface.find_bus_port): behind the USB hub with the Nicla Vision,
+    ttyACM0 can be either device."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.fixed = os.path.join(self.dir, 'usb2ax')
+        self.by_id = os.path.join(self.dir, 'by-id')
+        os.mkdir(self.by_id)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir)
+
+    def find(self):
+        from roz.interface import find_bus_port
+        return find_bus_port(self.fixed, self.by_id, '/dev/ttyACM0')
+
+    def touch(self, path):
+        open(path, 'w').close()
+
+    def test_nothing_known_falls_back_to_ttyacm0(self):
+        self.assertEqual(self.find(), '/dev/ttyACM0')
+
+    def test_by_id_finds_the_usb2ax_not_the_camera(self):
+        self.touch(os.path.join(self.by_id, 'usb-Arduino_Nicla_Vision_1234-if00'))
+        usb2ax = os.path.join(self.by_id, 'usb-Xevelabs_USB2AX_7531-if00')
+        self.touch(usb2ax)
+        self.assertEqual(self.find(), usb2ax)
+
+    def test_the_fixed_name_comes_first(self):
+        self.touch(os.path.join(self.by_id, 'usb-Xevelabs_USB2AX_7531-if00'))
+        self.touch(self.fixed)
+        self.assertEqual(self.find(), self.fixed)

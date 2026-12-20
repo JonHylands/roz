@@ -63,7 +63,7 @@ def report(robot, nav):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--seconds', type=float, default=30)
-    p.add_argument('--port', default='/dev/ttyACM0')
+    p.add_argument('--port', default=None, help='servo bus port (default: the USB2AX, found by name)')
     p.add_argument('--sim', action='store_true', help='a fake bus, to try the tool')
     a = p.parse_args()
 

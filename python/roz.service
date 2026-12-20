@@ -1,13 +1,15 @@
 # Start Roz at boot, waiting for the URC (the web URC on port 8080).
-# Install on the Pi (the code in ~/roz-py):
+# Install on the Pi (the code in ~/roz-py), with the udev rule that names the USB2AX /dev/usb2ax:
+#   sudo cp ~/roz-py/99-roz-usb.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
 #   sudo cp ~/roz-py/roz.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now roz
 # Then: sudo systemctl restart roz (after copying new code), sudo systemctl stop roz,
 # journalctl -u roz (what it printed; its own log is in ~/roz-py/logs).
 [Unit]
 Description=Roz quadruped
-# The USB2AX servo bus adapter: wait for it, but start anyway if it never comes.
-Wants=dev-ttyACM0.device
-After=dev-ttyACM0.device
+# The USB2AX servo bus adapter, by its fixed name (99-roz-usb.rules): wait for it, but start anyway
+# if it never comes. (Not ttyACM0: behind the hub, that can be the Nicla Vision.)
+Wants=dev-usb2ax.device
+After=dev-usb2ax.device
 
 [Service]
 User=pi

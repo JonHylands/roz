@@ -4,6 +4,8 @@ Talks to the AX-12 servos plus the head board (id 131) and power board (id 132)
 over the USB serial interface board.
 """
 
+import glob
+import os
 import struct
 import time
 
@@ -32,7 +34,23 @@ AX_PRESENT_POSITION = 36
 AX_PRESENT_VOLTAGE = 42
 AX_PRESENT_TEMPERATURE = 43
 
-DEFAULT_PORT = '/dev/ttyACM0'
+# The USB2AX's port. Behind the USB hub, with the Nicla Vision (also a USB serial device, so also a
+# /dev/ttyACM*), ttyACM0 can be either, depending on which enumerates first: find it by name.
+DEFAULT_PORT = None          # find_bus_port()
+FIXED_NAME = '/dev/usb2ax'   # from 99-roz-usb.rules
+BY_ID = '/dev/serial/by-id'
+FALLBACK_PORT = '/dev/ttyACM0'
+
+
+def find_bus_port(fixed=FIXED_NAME, by_id=BY_ID, fallback=FALLBACK_PORT):
+    """The USB2AX's port: the udev rule's fixed name, else the one /dev/serial/by-id names as a
+    USB2AX (udev makes those names from the device's own strings, no rule needed), else ttyACM0."""
+    if os.path.exists(fixed):
+        return fixed
+    named = sorted(p for p in glob.glob(os.path.join(by_id, '*')) if 'usb2ax' in os.path.basename(p).lower())
+    if named:
+        return named[0]
+    return fallback
 
 
 class BusError(Exception):
@@ -64,6 +82,9 @@ class BioloidInterface:
 
     def __init__(self, port_name=DEFAULT_PORT, baud=1_000_000, timeout_ms=10):
         import serial
+        if not port_name:
+            port_name = find_bus_port()
+            robot_log.log('Servo bus on {}'.format(port_name), 'Bus')
         self.port_name = port_name
         self.default_timeout = timeout_ms / 1000.0
         self.port = serial.Serial(port=port_name, baudrate=baud, timeout=self.default_timeout)
