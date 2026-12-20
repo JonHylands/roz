@@ -932,7 +932,7 @@ class StuckTests(unittest.TestCase):
         for _ in range(50):
             robot.update()
         self.assertEqual(robot.tail.curl, 1.0)
-        self.assertEqual(robot.joints['Tail End'].servo.desired_position, 811)   # 300 units right, checked on the robot
+        self.assertEqual(robot.joints['Tail End'].servo.desired_position, 511 + robot.tail.CURL_UNITS)   # fully right
         robot.motion.side_speed = 0
         robot.motion.rotation_speed, robot.motion.forward_speed = 0.5, 120    # turning while walking: straight
         for _ in range(30):

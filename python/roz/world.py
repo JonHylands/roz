@@ -73,7 +73,7 @@ class SimParams:
     tail = ((-83, 0), (-188, 0), (-322, 0))    # mounting plate, the Tail End pivot, tip (Jon; Tail Base
                                                # pivots at -123, and stays centred)
     tail_radius = 15
-    tail_curl_units = 300     # the sim curls the tail's last segment sideways while turning in place
+    tail_curl_units = 240     # the sim curls the tail's last segment sideways while turning in place
                               # (RobotTail.CURL_UNITS, the same on the robot): a full curl lifts it
                               # clear of the floor plan
     legs = (((84, -49), (124, -149)), ((84, 49), (124, 149)),

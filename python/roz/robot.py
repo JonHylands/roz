@@ -141,9 +141,10 @@ class RobotTail(RobotAppendage):
     # and while stepping sideways, toward the trailing side (Jon), keeps its tip (322 mm behind the centre) from sweeping into chair legs. CURL_UNITS is how
     # far Tail End moves from 511 when fully curled to the right (a higher position bends it right:
     # checked on the robot 2026-12-16); curling left is the same the other way. 300 units (about
-    # 88 degrees) each way clears the rear legs (checked on the stand 2026-12-16), and is what the
-    # sim uses.
-    CURL_UNITS = 300
+    # 88 degrees) cleared the rear legs on the stand (2026-12-16), but turning in place on the floor
+    # (2026-12-19) the inside rear leg touched the tail at the end of its back swing: 240 (about 70
+    # degrees), to be checked on the robot.
+    CURL_UNITS = 240
     CURL_STEP = 0.05        # fraction of the full curl per cycle (0.4 s to curl or straighten)
 
     def __init__(self, name, joints, robot=None):
