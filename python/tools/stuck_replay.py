@@ -33,7 +33,8 @@ def replay(path, pkg):
     m, f = load(pkg)
     clock = [0]; f.millis = lambda: clock[0]
     imu = NS(yaw=None, pitch=None, roll=None); fr = NS(raw=None); flow = NS(x=0, y=0)
-    sm = NS(imu=imu, front_range=fr, flow=flow)
+    fq = NS(squal=None, reads=None, rejects=None, shutter=None)
+    sm = NS(imu=imu, front_range=fr, flow=flow, flow_quality=fq)
     motion = NS(forward_speed=0, side_speed=0, rotation_speed=0)
     robot = NS(gait=NS(step_count=40, push_step_count=20), run_ik=True, motion=motion, sensor_manager=sm, location=Point(0, 0))
     det = m.StuckDetector(robot); loop = m.LoopWatch(); veer = m.VeerWatch()
@@ -51,6 +52,7 @@ def replay(path, pkg):
         clock[0] = c['ms']
         imu.yaw, imu.pitch, imu.roll = c['yaw'], c['pitch'], c['roll']
         fr.raw = c['rng'][2]; flow.x, flow.y = c['flow']
+        fq.squal, fq.reads, fq.rejects, fq.shutter = c.get('fq', (None,) * 4)
         motion.forward_speed, motion.side_speed, motion.rotation_speed = c['fwd'], c['side'], c['rot']
         robot.forward_speed = c['fwd']; robot.location = Point(*c['pos'])
         active = c['nav'] in ('Walking', 'Obstacle Avoidance', 'Explore')

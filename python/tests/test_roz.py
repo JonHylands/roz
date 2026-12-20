@@ -1052,6 +1052,20 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(len(log_fields[0]['true']), 3)
 
 
+def count_flow_reads(sm, i, dropped):
+    """The head's flow read counts (firmware 2): a read every 50 ms, two in each five 20 ms
+    cycles, and dropped (a share, 0..1) of them rejected for low SQUAL. Counts wrap at 256."""
+    if dropped is None:
+        return
+    fq = sm.flow_quality
+    if i % 5 in (0, 2):
+        fq.reads = (fq.reads + 1) % 256
+        fq.made += 1
+        if fq.rejected < dropped * fq.made:
+            fq.rejected += 1
+            fq.rejects = (fq.rejects + 1) % 256
+
+
 class StuckTests(unittest.TestCase):
     """Task 8: stuck detection (IMU, front range and flow together) and the escape."""
 
@@ -1073,14 +1087,19 @@ class StuckTests(unittest.TestCase):
         def location(self):
             return Point(0, 0)
 
-    def feed(self, cycles, front, flow_per_cycle, yaw_per_cycle=0.0, rock=True, flow_scale=1.0):
+    def feed(self, cycles, front, flow_per_cycle, yaw_per_cycle=0.0, rock=True, flow_scale=1.0, dropped=None):
         """Run the detector for some 20 ms cycles; front(i) gives the front reading. Returns the cycle
-        it called stuck at, or None."""
+        it called stuck at, or None. dropped: the share of the head's flow reads rejected for low
+        SQUAL (None: an older head that doesn't say)."""
+        from types import SimpleNamespace as NS
         robot = self.FakeRobot()
         det = StuckDetector(robot)
         sm = robot.sensor_manager
+        if dropped is not None:
+            sm.flow_quality = NS(squal=10, reads=250, rejects=250, shutter=8191, made=0, rejected=0)  # wraps soon
         flow, yaw = 0.0, 90.0
         for i in range(cycles):
+            count_flow_reads(sm, i, dropped)
             sm.front_range.raw = front(i)
             sm.imu.pitch = round(-2 + (6 * math.sin(2 * math.pi * i / 40) if rock else 0))
             yaw += yaw_per_cycle
@@ -1110,6 +1129,37 @@ class StuckTests(unittest.TestCase):
                 return i
         self.det = det
         return None
+
+    def test_flow_trust(self):
+        from roz.stuck import flow_trust
+        self.assertEqual(flow_trust(None, (10, 0)), 1.0)            # an older head: as before
+        self.assertEqual(flow_trust((10, 5), (50, 5)), 1.0)        # none dropped
+        self.assertAlmostEqual(flow_trust((10, 5), (50, 15)), 40 / 30)   # a quarter dropped: scaled up
+        self.assertIsNone(flow_trust((10, 5), (50, 30)))           # more than half: blind
+        self.assertIsNone(flow_trust((10, 5), (10, 5)))            # no reads at all
+        self.assertAlmostEqual(flow_trust((250, 250), (34, 254)), 40 / 36)   # across the wrap at 256
+
+    def test_flow_that_cant_see_the_floor_doesnt_vote(self):
+        # The black rug, 2026-12-20 08:42: SQUAL 9-25, every flow read dropped, 0 counts while Roz
+        # walked; front out of range. The flow voted stuck and the escape began.
+        open_space = lambda i: 1300
+        self.assertIsNotNone(self.feed(600, open_space, 0))             # an older head: flow stuck
+        self.assertIsNone(self.feed(600, open_space, 0, dropped=1.0))  # now: no votes, not stuck
+        self.assertEqual(self.det.evidence['votes'], [])
+        rejects, reads = self.det.evidence['flow_dropped']
+        self.assertEqual(rejects, reads)
+        # Pinned at something in front, the range still calls it, as when the flow is out of service.
+        self.assertIsNotNone(self.feed(900, lambda i: 400, 0, dropped=1.0))
+        self.assertEqual(self.det.evidence['votes'], ['range stuck'])
+
+    def test_some_dropped_flow_reads_are_made_up_for(self):
+        # A third of the reads dropped (their motion is lost): the window's counts (here 120, a count
+        # a cycle over 3 gait cycles) are scaled up by the reads over the reads kept.
+        self.feed(600, lambda i: 1300, 1.0, dropped=1 / 3)
+        ev = self.det.evidence
+        rejects, reads = ev['flow_dropped']
+        self.assertGreater(rejects, 0)
+        self.assertAlmostEqual(ev['flow_counts'], 120 * reads / (reads - rejects), delta=3)
 
     def test_a_blocked_turn_in_place_is_stuck(self):
         self.assertLess(self.feed_turn(300, 0), 90)                 # judged after 2 gait cycles
@@ -1550,15 +1600,18 @@ class LegTrapTests(unittest.TestCase):
         self.assertLess(math.dist((sim.x, sim.y), (1000, 2000)), 150)
         self.assertEqual(sim.blocked_by[0], 'rear right leg')
 
-    def watch_move(self, counts_per_gait_cycle, gait_cycles, scale=None):
+    def watch_move(self, counts_per_gait_cycle, gait_cycles, scale=None, dropped=None):
         """A back-up at the escape's speed (120 mm of gait travel a gait cycle), watched by MoveWatch."""
         from types import SimpleNamespace as NS
         from roz.stuck import MoveWatch
         robot = NS(gait=NS(step_count=40, push_step_count=20), forward_speed=-60, side_speed=0,
                    sensor_manager=NS(flow=NS(x=0, y=0)))
+        if dropped is not None:
+            robot.sensor_manager.flow_quality = NS(reads=0, rejects=0, made=0, rejected=0)
         watch = MoveWatch(robot, NS(flow_counts_per_mm=scale))
         flow = 0.0
-        for _ in range(40 * gait_cycles):
+        for i in range(40 * gait_cycles):
+            count_flow_reads(robot.sensor_manager, i, dropped)
             self.assertFalse(watch.blocked())
             flow -= counts_per_gait_cycle / 40
             robot.sensor_manager.flow.y = round(flow)
@@ -1584,6 +1637,26 @@ class LegTrapTests(unittest.TestCase):
     def test_move_with_faint_flow_and_no_scale_gets_no_distance(self):
         watch = self.watch_move(20, 3)            # more than still, less than clearly moving
         self.assertEqual(watch.moved_mm, 0)
+
+    def test_move_on_a_floor_the_flow_cant_see_goes_by_the_gait(self):
+        # The black rug, 2026-12-20: every escape move was "blocked after 0 mm", in all directions,
+        # for as long as the escape ran. Blind, the flow can't say blocked; the gait's travel counts.
+        watch = self.watch_move(0, 2, scale=4.0, dropped=1.0)
+        self.assertEqual(watch.blind, 2)
+        self.assertTrue(watch.by_gait)
+        self.assertAlmostEqual(watch.moved_mm, 240, delta=5)
+        self.assertTrue(watch.trusted())
+        # Seeing the floor, no flow is still blocked.
+        from types import SimpleNamespace as NS
+        from roz.stuck import MoveWatch
+        robot = NS(gait=NS(step_count=40, push_step_count=20), forward_speed=-60, side_speed=0,
+                   sensor_manager=NS(flow=NS(x=0, y=0), flow_quality=NS(reads=0, rejects=0, made=0, rejected=0)))
+        watch = MoveWatch(robot, NS(flow_counts_per_mm=4.0))
+        blocked = False
+        for i in range(40):
+            count_flow_reads(robot.sensor_manager, i, 0.0)
+            blocked = watch.blocked()
+        self.assertTrue(blocked)
 
     def test_escape_sidesteps_away_from_the_post(self):
         navigator, sim, moves = self.run_for(self.trap_robot(), 70)

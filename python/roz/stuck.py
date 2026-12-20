@@ -23,8 +23,12 @@ optical flow together):
   learned as counts per mm of the gait's travel while the range shows Roz moving, so walking as
   usual reads 1 whatever the floor's slip, and walking in place reads 0. (Or set
   FLOW_MM_PER_COUNT once task 7 has measured the real scale; then it reads real / gait distance.) Before it is known, flow can still vote stuck
-  when the net flow is close to zero. Flow is the only vote in open space. SQUAL (task 5) should
-  gate it too, once the head publishes it.
+  when the net flow is close to zero. Flow is the only vote in open space. The head drops a flow
+  read whose surface quality (SQUAL) is 25 or less, and its motion is lost: over a stretch with
+  more than MAX_FLOW_REJECTS of its reads dropped the flow can't see the floor (the black rug of
+  2026-12-20: SQUAL 9-25, every read dropped, 0 counts while Roz walked), so it doesn't vote, the
+  scale isn't learned from it, and the escape's moves trust the gait. Fewer dropped, the counts are
+  scaled up by the reads over those kept (`flow_trust`).
 
 Stuck needs a stuck vote and no moving vote. Before the flow's scale is learned, walking, it votes
 moving only at FLOW_WALKING_MOVING_COUNTS: pinned, Roz rocks forwards and back a few inches.
@@ -46,6 +50,42 @@ from .log import log
 from .scan import Scanner
 from . import fsm
 from .support import heading_difference
+
+
+def flow_counts(sm):
+    """The head's running counts of flow reads and of those dropped for low SQUAL, as (reads,
+    rejects), or None from a head older than firmware 2."""
+    fq = getattr(sm, 'flow_quality', None)
+    if fq is None or fq.reads is None:
+        return None
+    return fq.reads, fq.rejects
+
+
+def flow_trust(start, end, max_rejects=None):
+    """How far to trust the flow between two flow_counts(): the factor to scale its counts by for
+    the reads dropped (reads over reads kept; 1 when nothing is known), or None when more than
+    MAX_FLOW_REJECTS were dropped, or none were made: then it can't see the floor. The counts wrap
+    at 256, about 12 s of reads."""
+    if start is None or end is None:
+        return 1.0
+    reads = (end[0] - start[0]) % 256
+    rejects = (end[1] - start[1]) % 256
+    limit = StuckDetector.MAX_FLOW_REJECTS if max_rejects is None else max_rejects
+    if reads == 0 or rejects > limit * reads:
+        return None
+    return reads / (reads - rejects)
+
+
+def trusted_flow(first, last):
+    """The net flow from first's start to last's end, scaled for dropped reads, and the dropped
+    share as [rejects, reads] (None if unknown). The flow is None if it couldn't see the floor."""
+    counts = StuckDetector._net_flow(first['flow'], last['end_flow'])
+    start, end = first.get('fq'), last.get('end_fq')
+    dropped = None if start is None or end is None else [(end[1] - start[1]) % 256, (end[0] - start[0]) % 256]
+    if counts is None:
+        return None, dropped
+    factor = flow_trust(start, end)
+    return (None if factor is None else counts * factor), dropped
 
 
 class StuckDetector:
@@ -73,6 +113,10 @@ class StuckDetector:
     # stuck at 100 for 10 s, until Jon ended it. 600 is about a quarter of the gait's travel.
     FLOW_WALKING_MOVING_COUNTS = 600
     FLOW_MM_PER_COUNT = None  # set from task 7 to fix the flow scale; None learns it while walking
+    # Over a stretch with more than this share of the head's flow reads dropped for low SQUAL, the
+    # flow can't see the floor and doesn't vote. On the black rug (2026-12-20 08:42 and 09:15)
+    # 46-48 of 47-48 reads a stretch were dropped; walking on the kitchen floor, none or a few.
+    MAX_FLOW_REJECTS = 0.5
     LEARN_MIN = 3            # samples before the learned scale is used (their median)
     RANGE_ONLY_RUNS = 3      # judgements in a row (a gait cycle apart) the range alone must say stuck
     TURN_WINDOW = 2          # gait cycles of turning in place judged together (1.6 s)
@@ -117,7 +161,7 @@ class StuckDetector:
         b = self.bin
         if b is None:
             b = self.bin = {'steps': 0, 'travel': 0.0, 'front': None, 'heading': imu.yaw, 'pos': robot.location,
-                            'flow': (sm.flow.x, sm.flow.y), 'pitch': [imu.pitch, imu.pitch],
+                            'flow': (sm.flow.x, sm.flow.y), 'fq': flow_counts(sm), 'pitch': [imu.pitch, imu.pitch],
                             'roll': [imu.roll, imu.roll]}
         b['steps'] += 1
         b['travel'] += robot.forward_speed / gait.push_step_count
@@ -129,7 +173,7 @@ class StuckDetector:
                 b[key] = [min(b[key][0], value), max(b[key][1], value)]
         if b['steps'] < gait.step_count:
             return False
-        b['end_heading'], b['end_flow'] = imu.yaw, (sm.flow.x, sm.flow.y)
+        b['end_heading'], b['end_flow'], b['end_fq'] = imu.yaw, (sm.flow.x, sm.flow.y), flow_counts(sm)
         self.cycles.append(b)
         self._start_bin()
         if len(self.cycles) > self.WINDOW:
@@ -155,14 +199,14 @@ class StuckDetector:
         b = self.turn_bin
         if b is None:
             b = self.turn_bin = {'steps': 0, 'commanded': 0.0, 'measured': 0.0, 'yaw': sm.imu.yaw,
-                                 'flow': (sm.flow.x, sm.flow.y)}
+                                 'flow': (sm.flow.x, sm.flow.y), 'fq': flow_counts(sm)}
         b['steps'] += 1
         b['commanded'] += -math.degrees(robot.motion.rotation_speed) / gait.push_step_count   # positive rotation: yaw decreases
         b['measured'] += heading_difference(sm.imu.yaw, b['yaw'])
         b['yaw'] = sm.imu.yaw
         if b['steps'] < gait.step_count:
             return False
-        b['end_flow'] = (sm.flow.x, sm.flow.y)
+        b['end_flow'], b['end_fq'] = (sm.flow.x, sm.flow.y), flow_counts(sm)
         self.turn_bins.append(b)
         self.turn_bin = None
         del self.turn_bins[:-self.TURN_WINDOW]
@@ -170,11 +214,11 @@ class StuckDetector:
             return False
         commanded = sum(c['commanded'] for c in self.turn_bins)
         measured = sum(c['measured'] for c in self.turn_bins)
-        counts = self._net_flow(self.turn_bins[0]['flow'], self.turn_bins[-1]['end_flow'])
+        counts, dropped = trusted_flow(self.turn_bins[0], self.turn_bins[-1])
         progress = measured / commanded if commanded else None
         ev = {'kind': 'turning', 'commanded': round(commanded), 'measured': round(measured),
               'progress': None if progress is None else round(progress, 2),
-              'flow_counts': None if counts is None else round(counts), 'votes': []}
+              'flow_counts': None if counts is None else round(counts), 'flow_dropped': dropped, 'votes': []}
         self.evidence = ev
         if abs(commanded) < self.MIN_TURN:
             return False
@@ -221,8 +265,8 @@ class StuckDetector:
                 first['front'] < self.IN_RANGE and last['front'] < self.IN_RANGE:
             ev['range'] = round((first['front'] - last['front']) / between, 2)
             ev['front'] = [first['front'], last['front']]
-        # Flow: net counts over the window, against the gait's travel.
-        counts = self._net_flow(first['flow'], last['end_flow'])
+        # Flow: net counts over the window, against the gait's travel (none if it couldn't see the floor).
+        counts, ev['flow_dropped'] = trusted_flow(first, last)
         scale = (1 / self.FLOW_MM_PER_COUNT) if self.FLOW_MM_PER_COUNT else self.flow_counts_per_mm
         ev['flow_scale'] = None if scale is None else round(scale, 3)
         if counts is not None:
@@ -266,6 +310,12 @@ class StuckDetector:
             return None
         ordered = sorted(self.flow_samples)
         return ordered[len(ordered) // 2]
+
+
+def dropped_text(ev):
+    """' (5 of 47 reads dropped)' for a judgement's log line, or '' if the head doesn't say."""
+    dropped = ev.get('flow_dropped')
+    return '' if not dropped else ' ({} of {} reads dropped)'.format(*dropped)
 
 
 class LoopWatch:
@@ -351,6 +401,8 @@ class MoveWatch:
         self.steps = 0
         self.travel = 0.0
         self.start_flow = None
+        self.start_fq = None
+        self.blind = 0           # whole gait cycles the flow couldn't see the floor (low SQUAL)
         self.judgements = 0      # whole gait cycles judged so far
         self.moving = 0          # of those, judged moving
         self.moved_mm = 0.0      # how far the flow says Roz really went, over the cycles judged moving
@@ -361,15 +413,29 @@ class MoveWatch:
         not moving under the flow sensor (or less than a quarter of the usual flow for the travel)."""
         robot, gait, sm = self.robot, self.robot.gait, self.robot.sensor_manager
         if self.start_flow is None:
-            self.start_flow = (sm.flow.x, sm.flow.y)
+            self.start_flow, self.start_fq = (sm.flow.x, sm.flow.y), flow_counts(sm)
         self.steps += 1
         self.travel += math.hypot(robot.forward_speed, robot.side_speed) / gait.push_step_count
         if self.steps < gait.step_count:
             return False
-        counts = StuckDetector._net_flow(self.start_flow, (sm.flow.x, sm.flow.y))
+        end_flow, end_fq = (sm.flow.x, sm.flow.y), flow_counts(sm)
+        counts = StuckDetector._net_flow(self.start_flow, end_flow)
+        factor = flow_trust(self.start_fq, end_fq)
         scale = self.detector.flow_counts_per_mm
-        self.steps, self.travel, start_travel, self.start_flow = 0, 0.0, self.travel, (sm.flow.x, sm.flow.y)
+        self.steps, self.travel, start_travel = 0, 0.0, self.travel
+        self.start_flow, self.start_fq = end_flow, end_fq
         self.judgements += 1
+        if counts is not None and factor is None:
+            # The flow can't see this floor (low SQUAL: the black rug, 2026-12-20, where every move
+            # was "blocked after 0 mm"). Trust the gait, as before the scale is learned: a move that
+            # is really blocked gets caught again by the detector, on the range.
+            self.blind += 1
+            self.moving += 1
+            self.moved_mm += start_travel
+            self.by_gait = True
+            return False
+        if counts is not None:
+            counts *= factor
         if counts is None:
             stuck = False
         elif scale:
@@ -589,7 +655,9 @@ class Escape:
             return self._next_attempt()
 
     def _freed(self, how):
-        if self.watch is not None and self.watch.by_gait:
+        if self.watch is not None and self.watch.blind:
+            how += ' (by the gait: the flow could not see the floor)'
+        elif self.watch is not None and self.watch.by_gait:
             how += ' (by the gait: the flow scale is not learned yet)'
         log('Escape: {} {}: free'.format(self.move, how), 'Stuck')
         self.freed = True
@@ -805,15 +873,15 @@ class StuckWatch:
                 self.episodes, level, ev['decision'], ev['seconds'], ev['turned']), 'Stuck')
         elif ev.get('kind') == 'turning':
             log('Stuck (episode {}, level {}): turning in place, commanded {} degrees over {} cycles, the IMU '
-                'turned {} (progress {}); flow {} counts; votes {}'.format(
+                'turned {} (progress {}); flow {} counts{}; votes {}'.format(
                     self.episodes, level, ev['commanded'], StuckDetector.TURN_WINDOW, ev['measured'],
-                    ev['progress'], ev['flow_counts'], ', '.join(ev['votes'])), 'Stuck')
+                    ev['progress'], ev['flow_counts'], dropped_text(ev), ', '.join(ev['votes'])), 'Stuck')
         else:
             log('Stuck (episode {}, level {}): gait walked {} mm over {} cycles, turn {}, pitch swing {}, roll swing {}; '
-                'front {}, range progress {}; flow {} counts, scale {} per mm, progress {}; votes {}'.format(
+                'front {}, range progress {}; flow {} counts{}, scale {} per mm, progress {}; votes {}'.format(
                     self.episodes, level, ev['travel'], StuckDetector.WINDOW, ev['turn'], ev['rock'], ev['roll'],
-                    ev.get('front', 'out of range'), ev['range'], ev.get('flow_counts'), ev.get('flow_scale'), ev['flow'],
-                    ', '.join(ev['votes'])), 'Stuck')
+                    ev.get('front', 'out of range'), ev['range'], ev.get('flow_counts'), dropped_text(ev),
+                    ev.get('flow_scale'), ev['flow'], ', '.join(ev['votes'])), 'Stuck')
         self.escape = Escape(self.robot, level, self.detour_mm, self.detector)
         self.escape.update()
         return True
