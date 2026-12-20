@@ -97,6 +97,14 @@ Same once-over the head code got (the two share the Bioloid bus device code, so 
 - Minor: the power-down fade sets brightness to 1 instead of decrementing; `cycleCount = True` should be an increment.
 **Done when:** the issues above are fixed or consciously left, bus reads and writes to the power board work reliably at the control loop rate (`CYCLE_TIME_MS` = 20, i.e. 50 Hz), and any other bugs found are fixed.
 
+**Status (2026-12-20): firmware 2 built and tested on the desktop, not yet flashed.** The list above was fixed on 2026-12-15 (commit 7677707, uploaded then; button and Pi bus tests not done), except the cell voltage registers, which stay unused. Firmware 2 brings the head's firmware 4 bus fixes across (the same failures were waiting here, unseen only because the Pi reads this board just for the URC's SENSORS screen, never in the control loop):
+- `Packet.py` is now a copy of the head's: about 15 us a byte in native code instead of about 70 (every board parses all the bus traffic), and FF FF restarts a packet, so a damaged byte no longer swallows up to 250 bytes (the head lost 1-3 cycles of reads that way).
+- `update()` reads everything waiting in one `readinto`, and the UART buffer is 1000 bytes (was 256).
+- Garbage is collected right after a reply every 200 ms (or 300 ms overdue), not on a free-running 1 s timer.
+- Registers 35-36: reads answered and bad checksums seen (as the head's 56-57).
+- The Pi keeps the last power source and button state on a failed read (it read as battery, not pressed).
+`python/tests/test_power_board.py` runs `main.py`'s bus device with stubbed hardware (the old firmware fails five of its seven tests). To do on the robot: flash (`main.py`, `Packet.py`), then `python3 tools/power_traffic.py --seconds 600` on the Pi with Roz stopped: 0 failures, and the board's bad-checksum count says whether the status LED's writes lose bytes (a suspicion: NeoPixel writes may block interrupts for about 30 us, against a byte every 10 us).
+
 ---
 
 ## Phase 1: Measure first

@@ -134,6 +134,8 @@ at the end), with Jon's agreement.
   of cycles, which averaged under the 250 mm obstacle threshold. The Smalltalk used the number as
   it came. The sim reports `0xFFFF` for nothing in range too.
 - `MISSION-ENDED` before any mission is ignored.
+- A failed read of the power board keeps the last power source and button state. The Smalltalk
+  took a failed read as "battery" and "not pressed".
 - The servo positions read at the start of each pose transition come from one USB2AX Sync Read
   (task 15), about 4.6 ms for 16 servos, with a single read for any servo it misses. The Smalltalk
   read them one at a time, about 40 ms. The same positions either way.

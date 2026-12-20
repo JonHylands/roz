@@ -81,6 +81,7 @@ class SimInterface(BioloidInterface):
             return bytes(table[address:address + length])
         if dev_id == POWER_BOARD_ID:
             table = bytearray(50)
+            table[2] = 2    # firmware version (2: bus counts at 35-36)
             table[29] = 0   # on battery
             table[31] = 1   # button not pressed
             return bytes(table[address:address + length])

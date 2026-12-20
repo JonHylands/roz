@@ -192,6 +192,10 @@ class HeadBusCountsSensor(RobotSensor):
 
 
 class ButtonSensor(RobotSensor):
+    # Roz's user button (Jon used it to launch missions before the URC), on the power board's
+    # GPIO_A4 3-pin header (Feather A0, pulled up, so pressed reads 0): register 31, as in the
+    # Smalltalk. Not the power button, which the board keeps in register 30 (pressed reads 1).
+    # The other GPIO headers are A5-A7, registers 32-34.
     device_id = POWER_BOARD_ID
     control_table_address = 31
 
@@ -200,8 +204,10 @@ class ButtonSensor(RobotSensor):
         self.pressed = False
 
     def update(self):
+        # A failed read keeps the last state (it used to read as not pressed).
         data = self.read(1)
-        self.pressed = data is not None and data[0] == 0
+        if data is not None:
+            self.pressed = data[0] == 0
 
 
 class PowerSensor(RobotSensor):
@@ -213,8 +219,11 @@ class PowerSensor(RobotSensor):
         self.wall = True
 
     def update(self):
+        # A failed read keeps the last state: it used to read as "battery", so the URC's SENSORS
+        # screen flickered to battery on a missed reply.
         data = self.read(1)
-        self.wall = data is not None and data[0] == 1
+        if data is not None:
+            self.wall = data[0] == 1
 
     @property
     def status(self):

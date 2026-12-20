@@ -160,8 +160,13 @@ CONTROL_GPIO_A4 = 31
 CONTROL_GPIO_A5 = 32
 CONTROL_GPIO_A6 = 33
 CONTROL_GPIO_A7 = 34
+# Bus health (firmware 2), as on the head (its registers 56-57): each counts up and wraps at 256.
+CONTROL_READS_ANSWERED = 35     # READs answered
+CONTROL_BAD_CHECKSUMS = 36      # packets on the bus (any device's) dropped for a bad checksum
 
-CONTROL_TABLE_SIZE = 35
+CONTROL_TABLE_SIZE = 37
+
+FIRMWARE_VERSION = 2   # 2: the head's fast parser, reads in blocks, garbage collected after a reply
 
 PACKET_ERROR_RESERVED = 0x80         # Reserved - set to zero
 PACKET_ERROR_INSTRUCTION = 0x40      # Undefined instruction
@@ -183,15 +188,20 @@ POWER_SWITCH_PIN = 'D9'
 class BioloidDevice:
   def __init__(self, power_board):
     self.control_pin = pyb.Pin(POWER_BOARD_CONTROL_PIN, pyb.Pin.OUT_PP)
-    self.port = UART_GPIO_Port(POWER_BOARD_UART, 1000000, self.control_pin, 256)
+    self.port = UART_GPIO_Port(POWER_BOARD_UART, 1000000, self.control_pin, 1000)
     self.uart = self.port.uart
-    self.uart_first_buffer = bytearray(4)
-    self.uart_last_buffer = bytearray(251)
+    self.rx_buffer = bytearray(1000)   # the UART's own buffer size: everything waiting at once
     self.initControlTable()
     self.packet = Packet()
     self.packet.register_callback(self.packetReceived)
     self.powerBoard = power_board
-    self.gc_timer = Metro(1000)
+    self.reads_answered = 0
+    # As on the head (2026-12-20): collect garbage every 200 ms right after answering a read, when
+    # the Pi's next request is furthest off, instead of at a moment that delays a reply. With no
+    # reads for 300 ms after one is due (between missions the Pi doesn't read this board), anyway.
+    self.gc_timer = Metro(200)
+    self.gc_due = False
+    self.gc_overdue_timer = Metro(300)
     # flush the UART
     while self.port.any():
       self.port.read_byte()
@@ -200,7 +210,7 @@ class BioloidDevice:
     self.controlTable = [0] * CONTROL_TABLE_SIZE
     self.controlTable[CONTROL_MODEL_NUMBER_LOW] = 12
     self.controlTable[CONTROL_MODEL_NUMBER_HIGH] = 67
-    self.controlTable[CONTROL_FIRMWARE_VERSION] = 1
+    self.controlTable[CONTROL_FIRMWARE_VERSION] = FIRMWARE_VERSION
     self.controlTable[CONTROL_ID] = POWER_BOARD_ID
     self.controlTable[CONTROL_BAUD_RATE] = 1
     self.controlTable[CONTROL_RETURN_DELAY_TIME] = 0
@@ -233,6 +243,8 @@ class BioloidDevice:
       print('handleRead out of range: {}: {}'.format(start, length))
       return self.sendErrorResponse(packet, PACKET_ERROR_RANGE)
     # pyb.udelay(self.controlTable[CONTROL_RETURN_DELAY_TIME] * 2)
+    self.reads_answered = (self.reads_answered + 1) & 255
+    self.controlTable[CONTROL_READS_ANSWERED] = self.reads_answered
     response_buffer = bytearray([0xFF, 0xFF, POWER_BOARD_ID, length + 2, 0])
     crc = POWER_BOARD_ID + length + 2
     for index in range(start, start + length):
@@ -241,6 +253,8 @@ class BioloidDevice:
       crc += byte
     response_buffer.append((crc & 255) ^ 255)
     self.port.write_packet(response_buffer)
+    if self.gc_due:
+      self.collect_garbage()
     #print('Sent {} over serial port'.format(response_buffer))
     #print('{} handleRead {} bytes at {}'.format(POWER_BOARD_ID, length, start))
 
@@ -269,17 +283,30 @@ class BioloidDevice:
     # There is no factory reset; say so rather than crash (this method used to be missing).
     self.sendErrorResponse(packet, PACKET_ERROR_INSTRUCTION)
 
+  def collect_garbage(self):
+    gc.collect()
+    self.gc_due = False
+
   def update(self):
-    # Process bytes as they arrive (the old code blocked in readinto loops waiting for
-    # the rest of a packet). gc runs on a timer instead of after every read.
+    # Everything waiting, at once, through the head's parser (one call a block, not a byte: the
+    # head's byte at a time took about 70 us a byte, while the bus carries a byte every 10 us).
     try:
-      while self.port.any():
-        self.packet.process_byte(self.port.read_byte())
+      uart, rx = self.uart, self.rx_buffer
+      waiting = uart.any()
+      while waiting:
+        count = uart.readinto(rx, min(waiting, len(rx)))
+        if count:
+          self.packet.feed(rx, count)
+          self.controlTable[CONTROL_BAD_CHECKSUMS] = self.packet.bad_checksums & 255
+        waiting = uart.any()
     except Exception as ex:
       print('Exception on packet read: {} (resetting packet state)'.format(ex))
       self.packet.reset_state()
-    if self.gc_timer.check():
-      gc.collect()
+    if self.gc_timer.check() and not self.gc_due:
+      self.gc_due = True
+      self.gc_overdue_timer.reset()
+    if self.gc_due and self.gc_overdue_timer.check():
+      self.collect_garbage()
 
 
 class PowerBoard:
