@@ -258,7 +258,13 @@ Still to do:
 - ~~Check which way `side_speed` moves the body and the real distance sideways.~~ Done 2026-12-16 on the floor (`--mission Sidestep --seconds 1`): positive steps right, as assumed; about 6" (150 mm) for 1 s at side_speed 60 plus the finishing step, roughly the assumed 150 mm/s.
 - ~~Choose the tail curl's direction and size on the stand, then set `RobotTail.CURL_UNITS`.~~ Done 2026-12-16: a higher Tail End bends the tail right, as assumed (Tail Base is mounted the same way, so a higher Tail Base swings it right too: Jon, 2026-12-17); 300 units each way clears the rear legs, so `CURL_UNITS = 300` (as in the sim).
 - Task 10's servo load would say which leg is caught, so the sidestep wouldn't have to guess.
-- SQUAL as a gate on the flow, after task 5.
+- SQUAL as a gate on the flow, after task 5. Needed: on the black rug (2026-12-20 08:42 and 09:15) SQUAL fell to 11-19, the head rejected every flow read, and the flow read 0 while Roz walked. In the 09:15 run that gave a false stuck call (episode 2, walking across the rug, seen on video), and in the 08:42 run the escape judged every move "blocked after 0 mm".
+
+**Floor run 2026-12-20 09:15 (filmed, video in Jon's Downloads):** six stuck calls, all got free, but pinned at a table leg and twice at the same chair leg Roz walked in place for 13-29 s before the call. Three causes, fixed (replayed against the logs and checked on the video; four 5-minute kitchen sims, no false alarms):
+- The learned flow scale came out 0.2-0.3 counts per mm, a tenth of the 12-19 floor's, from windows where something slid into the front cone. At that scale 50-150 counts of rocking while pinned read as moving, and the flow's moving vote vetoed the range's stuck. The flow now votes moving only at `FLOW_WALKING_MOVING_COUNTS` (600 over the window), learned scale or not.
+- `VeerWatch` restarted every time the navigator flipped between veering and walking straight (every half second at the chair leg). A break of up to 1 s no longer ends the veer; only the time spent veering, and the turning in it, counts.
+- `IN_RANGE` was 1150: at the chair leg the front read a steady 1140-1195. Now 1250 (an invalid reading comes as no target since the range-status firmware).
+Replayed, the new detector calls the three pinned spells at 87.2, 140.6 and 166.2 s, against 106.2, 153.4 and 196.3. Flow walking freely on this floor: 25-677 counts per gait cycle (10th to 75th percentile); pinned: 16-88, so the flow alone can't separate them here (task 7).
 
 ### 9. Head stabilisation
 Drive the neck pitch servo from head IMU pitch so the head stays level while the body rocks.

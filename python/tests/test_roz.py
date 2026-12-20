@@ -1270,8 +1270,25 @@ class StuckTests(unittest.TestCase):
         # A free veer turns about 20 degrees a second, the commanded way, for as long as it lasts.
         self.assertIsNone(self.veer_feed(10, lambda i: 'side-right', lambda i: 30 - i * 0.4))
         self.assertIsNone(self.veer_feed(10, lambda i: 'side-left', lambda i: 350 + i * 0.4))
-        # Short veers, one after the other, never last long enough.
-        self.assertIsNone(self.veer_feed(10, lambda i: 'side-right' if i % 120 < 100 else None, lambda i: 30))
+        # Short veers with longer breaks between them never last long enough.
+        self.assertIsNone(self.veer_feed(10, lambda i: 'side-right' if i % 160 < 100 else None, lambda i: 30))
+        # Veering half the time, but turning about 20 degrees a second while it does: free.
+        flips = lambda i: 'side-left' if i % 25 < 15 else None
+        self.assertIsNone(self.veer_feed(30, flips, lambda i: 100 + 0.4 * (i // 25 * 15 + min(i % 25, 15))))
+
+    def test_a_veer_with_short_breaks_that_doesnt_turn_is_stuck(self):
+        # At a chair leg (2026-12-20 09:15), the navigator flipped between veering and walking straight
+        # every half second for 29 s, the heading steady: the breaks don't start the watch afresh.
+        flips = lambda i: 'side-left' if i % 25 < 15 else None
+        t = self.veer_feed(30, flips, lambda i: 110 + (i % 7) * 0.3)
+        self.assertIsNotNone(t)
+        self.assertLess(t, 6)   # 3 s of veering, at 60% of the time
+
+    def test_a_free_veer_in_short_bursts_is_not_stuck(self):
+        # Veering a third of the time, at about 20 degrees a second, walking straight between (the
+        # sim kitchen, seed 3): counting the breaks as veering made it too slow a turn.
+        bursts = lambda i: 'side-right' if i % 45 < 15 else None
+        self.assertIsNone(self.veer_feed(30, bursts, lambda i: 200 - 0.4 * (i // 45 * 15 + min(i % 45, 15))))
         # Not walking forward, or not veering: not this check's business.
         self.assertIsNone(self.veer_feed(10, lambda i: 'side-right', lambda i: 30, forward=0))
         self.assertIsNone(self.veer_feed(10, lambda i: 'front', lambda i: 30))

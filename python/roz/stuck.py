@@ -53,13 +53,21 @@ class StuckDetector:
     MIN_TRAVEL = 200         # mm the gait must have walked over the window to judge at all
     MAX_TURN = 10            # degrees of heading change over the window, beyond which nothing compares
     MIN_ROCK = 2             # degrees of pitch swing per gait cycle: below this the gait isn't really stepping
-    IN_RANGE = 1150          # mm: readings beyond this are "nothing there" (short mode tops out at ~1300)
+    # mm: readings beyond this are "nothing there". Since the head's range-status firmware (2026-12-19)
+    # an invalid reading comes as no target (1300), so a reading up to here is real. (It was 1150: in
+    # the floor run of 2026-12-20 09:15 Roz walked in place at a chair leg for 29 s with the front
+    # steady at 1140-1195, and the range never voted.)
+    IN_RANGE = 1250
     STUCK_PROGRESS = 0.25    # progress (range or flow travel / gait travel) below this: stuck
     MOVING_PROGRESS = 0.5    # above this: moving
     FLOW_STILL_COUNTS = 15   # before the flow scale is known: net counts over the window this small mean still,
     FLOW_MOVING_COUNTS = 100  # and this many mean moving (guesses: a PMW3901 ~95 mm up gives a few counts per mm)
-    # Walking, before the scale is known, the flow says "moving" (and so overrules the range's "stuck")
-    # only at this many. In the floor run of 2026-12-19 14:57, walking freely gave 2000-2900 net
+    # Walking, the flow says "moving" (and so overrules the range's "stuck") only at this many, learned
+    # scale or not: a scale learned wrong must not veto. (Floor run 2026-12-20 09:15: the scale learned
+    # 0.2-0.3 counts per mm, a tenth of the 12-19 floor's, from windows where something slid into the
+    # front cone; pinned at a table leg and a chair leg, 50-150 counts a window then read as moving,
+    # and vetoed the range's stuck for 13-29 s.) Before that, the scale applied to both votes.
+    # Before the scale is known, too, it says "moving" only at this many. In the floor run of 2026-12-19 14:57, walking freely gave 2000-2900 net
     # counts over the window (about 3-4 a mm), but pinned against a wall corner on the dark mat Roz
     # rocked forwards and back a few inches, and the window's net 160-310 (50-90 mm) vetoed the range's
     # stuck at 100 for 10 s, until Jon ended it. 600 is about a quarter of the gait's travel.
@@ -230,15 +238,12 @@ class StuckDetector:
             votes.append(('range', 'stuck'))
         elif rng is not None and rng > self.MOVING_PROGRESS:
             votes.append(('range', 'moving'))
-        if flow is not None and flow < self.STUCK_PROGRESS:
-            votes.append(('flow', 'stuck'))
-        elif flow is not None and flow > self.MOVING_PROGRESS:
+        if counts is not None and counts >= self.FLOW_WALKING_MOVING_COUNTS and (flow is None or flow > self.MOVING_PROGRESS):
             votes.append(('flow', 'moving'))
-        elif flow is None and counts is not None:   # no scale yet: only the clear cases
-            if counts <= self.FLOW_STILL_COUNTS:
-                votes.append(('flow', 'stuck'))
-            elif counts >= self.FLOW_WALKING_MOVING_COUNTS:
-                votes.append(('flow', 'moving'))
+        elif flow is not None and flow < self.STUCK_PROGRESS:
+            votes.append(('flow', 'stuck'))
+        elif flow is None and counts is not None and counts <= self.FLOW_STILL_COUNTS:   # no scale yet
+            votes.append(('flow', 'stuck'))
         ev['votes'] = ['{} {}'.format(*v) for v in votes]
         stuck = any(v == 'stuck' for _, v in votes) and not any(v == 'moving' for _, v in votes)
         # The range alone (no flow vote, e.g. flow out of service) is easier to fool, by something sliding
@@ -672,9 +677,14 @@ class VeerWatch:
     turn-in-place check needs Roz turning in place. LoopWatch counts avoidance starts, and this is one.
 
     Stuck once a veer has lasted MIN_MS and turned the way it was told by less than MIN_RATE degrees a
-    second, on average from its start."""
+    second, on average from its start. A break in the veer of up to MAX_GAP_MS (the navigator done
+    with the obstacle, then seeing it again) doesn't end it: at a chair leg on 2026-12-20 the
+    navigator flipped between veering and walking straight every half second for 29 s, and each
+    flip started the watch afresh. Only the time spent veering counts, and the turning in it: in a
+    break a free Roz walks straight too (counting the breaks gave false alarms in the sim)."""
     MIN_MS = 3000
     MIN_RATE = 5
+    MAX_GAP_MS = 1000
     # The way the heading should go: side-left turns right (yaw up), side-right turns left (yaw down).
     SIGN = {'side-left': 1, 'side-right': -1}
 
@@ -683,25 +693,41 @@ class VeerWatch:
 
     def reset(self):
         self.decision = None    # the veer being watched
-        self.start_ms = None
+        self.last_ms = None
         self.last_yaw = None
-        self.turned = 0.0       # degrees turned the commanded way since it started
+        self.veering = False    # was the last cycle part of the veer (not a break)
+        self.veer_ms = 0        # time spent veering since it started, breaks left out
+        self.turned = 0.0       # degrees turned the commanded way while veering
+        self.gap_ms = None      # when the current break in the veer started
         self.evidence = None
 
     def update(self, decision, forward_speed, yaw, now):
         """Call once per cycle while the navigator wants detection. Returns True when a veer isn't
         turning (once; then it starts afresh)."""
-        if decision not in self.SIGN or not forward_speed or forward_speed <= 0 or yaw is None:
+        if not forward_speed or forward_speed <= 0 or yaw is None:
             self.reset()
             return False
+        if decision not in self.SIGN:
+            if self.decision is not None:   # a break in the veer: keep it, for a while
+                if self.gap_ms is None:
+                    self.gap_ms = now
+                if now - self.gap_ms > self.MAX_GAP_MS:
+                    self.reset()
+                else:
+                    # Only the veering counts: walking straight in a break, a free Roz doesn't turn either.
+                    self.veering, self.last_ms, self.last_yaw = False, now, yaw
+            return False
+        self.gap_ms = None
         if decision != self.decision:
             self.reset()
-            self.decision, self.start_ms, self.last_yaw = decision, now, yaw
+            self.decision, self.last_ms, self.last_yaw, self.veering = decision, now, yaw, True
             return False
-        self.turned += self.SIGN[decision] * heading_difference(yaw, self.last_yaw)
-        self.last_yaw = yaw
-        seconds = (now - self.start_ms) / 1000
-        if now - self.start_ms < self.MIN_MS or self.turned >= self.MIN_RATE * seconds:
+        if self.veering:
+            self.turned += self.SIGN[decision] * heading_difference(yaw, self.last_yaw)
+            self.veer_ms += now - self.last_ms
+        self.veering, self.last_ms, self.last_yaw = True, now, yaw
+        seconds = self.veer_ms / 1000
+        if self.veer_ms < self.MIN_MS or self.turned >= self.MIN_RATE * seconds:
             return False
         evidence = {'kind': 'veer', 'decision': decision, 'seconds': round(seconds, 1),
                     'turned': round(self.turned)}
