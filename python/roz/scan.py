@@ -149,12 +149,23 @@ class Scanner:
             return round(best[1]), 'gap {:.0f} degrees wide'.format(best[0])
         if not self.samples:
             return 180, 'no readings'
-        # No gap fits: the direction with the longest readings over a body-width window.
+        # No gap fits: the direction with the longest readings over a body-width window. The window
+        # slides along the sorted readings with a running sum. (It used to gather each reading's window
+        # afresh, 459 x 459 steps: 406 and 429 ms in one 20 ms cycle on the Pi, 2026-12-16 and 12-20,
+        # the two escape scans where no gap fit.) The ranges are whole mm, so the sums are exact.
         samples = sorted(self.samples)
+        half = need / 2
         best_angle, best_mean = None, -1
+        lo = hi = 0          # the window: samples[lo:hi]
+        total = 0
         for angle, _ in samples:
-            window = [r for a, r in samples if abs(a - angle) <= need / 2]
-            mean = sum(window) / len(window)
+            while hi < len(samples) and samples[hi][0] - angle <= half:
+                total += samples[hi][1]
+                hi += 1
+            while angle - samples[lo][0] > half:
+                total -= samples[lo][1]
+                lo += 1
+            mean = total / (hi - lo)
             if mean > best_mean and abs(angle) >= avoid_ahead:
                 best_angle, best_mean = angle, mean
         if best_angle is None or best_mean < boxed_in:

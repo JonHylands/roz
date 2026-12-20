@@ -1665,6 +1665,55 @@ class LegTrapTests(unittest.TestCase):
         self.assertIsNone(sim.blocked_since)
 
 
+class ScanChooseTests(unittest.TestCase):
+    """Scanner.choose when no gap fits: the same answer as the old window, without its 459 x 459
+    steps (406 and 429 ms in one cycle on the Pi, 2026-12-16 and 2026-12-20)."""
+
+    @staticmethod
+    def old_most_open(samples, need, avoid_ahead):
+        samples = sorted(samples)
+        best_angle, best_mean = None, -1
+        for angle, _ in samples:
+            window = [r for a, r in samples if abs(a - angle) <= need / 2]
+            mean = sum(window) / len(window)
+            if mean > best_mean and abs(angle) >= avoid_ahead:
+                best_angle, best_mean = angle, mean
+        return best_angle, best_mean
+
+    @staticmethod
+    def scanner(seed):
+        import random
+        from roz.scan import Scanner
+        rnd = random.Random(seed)
+        s = Scanner.__new__(Scanner)
+        s.samples = []
+        for i in range(153):                      # a sweep: 153 head positions, 3 sensors 90 degrees apart
+            look = -45 + i * 90 / 153 + rnd.uniform(-0.3, 0.3)
+            for base in (-90, 0, 90):
+                s.samples.append((base + look, rnd.randint(120, 980)))   # nothing open: no gap fits
+        return s
+
+    def test_same_answer_as_before(self):
+        for seed in range(40):
+            s = self.scanner(seed)
+            for avoid in (0, 45):
+                old_angle, old_mean = self.old_most_open(s.samples, s.needed_width(), avoid)
+                angle, why = s.choose(avoid_ahead=avoid, boxed_in=400)
+                if old_mean < 400:
+                    self.assertEqual(angle, 180, (seed, avoid))
+                else:
+                    self.assertEqual(angle, round(old_angle), (seed, avoid))
+                    self.assertIn('{:.0f} mm'.format(old_mean), why)
+
+    def test_quick(self):
+        import time
+        s = self.scanner(1)
+        start = time.perf_counter()
+        for _ in range(10):
+            s.choose(avoid_ahead=45, boxed_in=400)
+        self.assertLess((time.perf_counter() - start) / 10, 0.002)   # it was 7 ms here, 429 on the Pi
+
+
 class ScanHeadSignTests(unittest.TestCase):
     """The IMU is in the head: the scan's angles come from it, so a wrong YAW_SIGN doesn't fool it."""
 
