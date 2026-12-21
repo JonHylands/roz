@@ -502,8 +502,11 @@ class Escape:
     DETOUR_SPEED = 60
     REPEAT_RADIUS = 400      # mm: stuck again within this of an earlier spot counts as the same trap
     REPEAT_SECONDS = 15      # or within this long of the last escape
+    REPEAT_HEADING = 45      # degrees: caught again that soon facing within this of before is the same trap
     BOXED_IN = 400           # mm: if every direction scanned is nearer than this, turn round
     MAX_LEVEL = 3
+    SETTLE_MS = 200          # the stop: halted this long before the standing loads count
+    STAND_MS = 500           # then standing still this long, averaging the axis servos' loads
     AVOID_SAME_TURN = 40     # degrees: caught again, don't turn within this of a heading turned to before
 
     def __init__(self, robot, level=0, detour_mm=0, detector=None, avoid_headings=()):
@@ -552,9 +555,21 @@ class Escape:
 
     def enter_stop(self):
         self._halt()
+        self.standing = []
 
     def handle_stop(self):
-        if self.stop_state.elapsed_time() > 200:
+        # Settle, then stand still for STAND_MS, averaging the axis servos' loads: with the gait still,
+        # what's left is something pressing on Roz (walking, each coxa swings -80..+80% a step). Before
+        # the scan, which shifts the body and moves every coxa's goal.
+        elapsed = self.stop_state.elapsed_time()
+        if elapsed > self.SETTLE_MS:
+            axis = getattr(self.robot, 'axis_servos', None)
+            if axis:
+                self.standing.append(axis)
+        if elapsed > self.SETTLE_MS + self.STAND_MS:
+            text = standing_loads_text(self.robot, self.standing)
+            if text:
+                log('Escape: standing still {} ms: {}'.format(self.STAND_MS, text), 'Stuck')
             self.state_machine.transition_to(self.scan_state)
 
     # -- scan ---------------------------------------------------------------------
@@ -840,6 +855,37 @@ def axis_servos_text(robot):
     return 'axis servos (position - goal, load): ' + ', '.join(parts)
 
 
+def mean_loads(readings, ids):
+    """The mean load of each servo over a list of axis_servos readings: {id: percent}, ids that never
+    answered left out."""
+    out = {}
+    for servo_id in ids:
+        loads = [r[servo_id][2] for r in readings if r.get(servo_id) is not None]
+        if loads:
+            out[servo_id] = sum(loads) / len(loads)
+    return out
+
+
+def standing_loads_text(robot, readings, compare=True):
+    """The axis servos' mean loads standing still, against (compare) the same standing at the
+    mission's start (Roz.standing_loads), for the stuck event. '' if nothing was read."""
+    ids = getattr(robot, 'AXIS_SERVO_IDS', ())
+    loads = mean_loads(readings, ids)
+    if not loads:
+        return ''
+    names = {joint.servo.id: name for name, joint in robot.joints.items()}
+    start = (getattr(robot, 'standing_loads', None) or {}) if compare else {}
+    parts = []
+    for servo_id in ids:
+        if servo_id not in loads:
+            parts.append('{} no answer'.format(names.get(servo_id, servo_id)))
+            continue
+        base = start.get(servo_id)
+        parts.append('{} {:+.0f}%{}'.format(names.get(servo_id, servo_id), loads[servo_id],
+                                            '' if base is None else ' (start {:+.0f})'.format(base)))
+    return 'loads ' + ', '.join(parts) + ' over {} reads'.format(len(readings))
+
+
 class StuckWatch:
     """Detection plus escape, for a navigator: remembers where and when Roz got stuck, to widen the
     escape when the same trap catches it again."""
@@ -867,7 +913,8 @@ class StuckWatch:
         self.escape.update()
         if self.escape.finished:
             e = self.escape
-            self.escapes.append({'spot': self.spots[-1] if self.spots else None, 'heading': e.target_heading})
+            self.escapes.append({'spot': self.spots[-1] if self.spots else None, 'heading': e.target_heading,
+                                 'facing': e.stopped_heading, 'ms': fsm.millis()})
             self.escape = None
             self.detector.reset()
             self.loop.reset()
@@ -899,10 +946,15 @@ class StuckWatch:
         level = sum(1 for spot in self.spots if here.dist(spot) < Escape.REPEAT_RADIUS)
         if self.last_escape_ms is not None and now - self.last_escape_ms < Escape.REPEAT_SECONDS * 1000:
             level = max(level, self.escape_level + 1)    # caught again straight after an escape
-        # The escapes from this trap before: near here. Not by time: caught again soon after an escape
-        # can be another post, and avoiding a turn that was fine there sent Roz into a pocket (the chairs
-        # sim, seed 3).
-        same = [e for e in self.escapes if e['spot'] is not None and here.dist(e['spot']) < Escape.REPEAT_RADIUS]
+        # The escapes from this trap before: near here, or soon after and facing about the same way.
+        # Place alone missed the folding chair three times running on the robot (2026-12-20 20:31: the
+        # gait counts steps that go nowhere, so dead reckoning put the hooks 1.1 and 2.2 m apart), but
+        # time alone took other posts for the same trap (the chairs sim, seed 3).
+        facing = self.robot.direct_heading
+        same = [e for e in self.escapes
+                if (e['spot'] is not None and here.dist(e['spot']) < Escape.REPEAT_RADIUS)
+                or (now - e['ms'] < Escape.REPEAT_SECONDS * 1000 and facing is not None and e['facing'] is not None
+                    and abs(heading_difference(facing, e['facing'])) <= Escape.REPEAT_HEADING)]
         level = min(level, Escape.MAX_LEVEL)
         self.escape_level = level
         self.spots.append(here)

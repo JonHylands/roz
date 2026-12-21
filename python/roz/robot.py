@@ -429,6 +429,7 @@ class Robot:
         self.health_servo_id = 1    # the next servo read_next_servo_health reads
         self.servo_health = None    # its last reading: (id, volts x 10, temp C), None if no answer
         self.axis_servos = None     # read_axis_servos: {id: (position, speed, load)} or None per id
+        self.standing_loads = None  # the axis servos' mean loads standing, after stand_up: {id: percent}
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
         self.shutdown_requested = False  # the URC's POWER screen asked for the Pi to shut down
@@ -695,6 +696,25 @@ class Robot:
             position, speed, load = struct.unpack('<HHH', block)
             out[servo_id] = (position, signed_ax(speed), int(signed_ax(load) * 100 / 1023))
         self.axis_servos = out
+
+    STANDING_READS = 10
+    STANDING_GAP_S = 0.05
+
+    def take_standing_loads(self):
+        """The axis servos' loads standing still, averaged over half a second: what the escape's
+        standing loads are compared with (stuck.standing_loads_text). The standing pose isn't the
+        pose an escape stops in (the legs mid-step), so this is a reference, not a zero."""
+        from .stuck import mean_loads, standing_loads_text
+        readings = []
+        for _ in range(self.STANDING_READS):
+            self.read_axis_servos()
+            if self.axis_servos:
+                readings.append(self.axis_servos)
+            if not getattr(self.interface, 'simulated', False):
+                time.sleep(self.STANDING_GAP_S)
+        self.standing_loads = mean_loads(readings, self.AXIS_SERVO_IDS) or None
+        if self.standing_loads:
+            log('Standing {}'.format(standing_loads_text(self, readings, compare=False)))
 
     def check_voltage_and_temperature(self, servo_id):
         """Returns None if all is well, else 'lowVoltage' (LOW_VOLTAGE_READINGS low readings in a
@@ -1076,6 +1096,7 @@ class Robot:
         self.transition_to(standing)
         log('Standing')
         self.sensor_manager.location_manager.reset()
+        self.take_standing_loads()
 
     def centre_head_and_body(self):
         """Every motion variable back to rest: the body offsets and angles, the speeds, the head yaw

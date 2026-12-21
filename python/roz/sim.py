@@ -37,6 +37,8 @@ DEGREES_PER_SECOND_PER_ROTATION_UNIT = 60.0  # rough guess for the sim only
 
 class SimInterface(BioloidInterface):
 
+    simulated = True   # no real servos: nothing to wait for (Roz.take_standing_loads)
+
     def __init__(self, robot=None, servo_ids=range(1, 17)):
         self.robot = robot
         self.port_name = 'sim'

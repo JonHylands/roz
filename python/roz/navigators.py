@@ -155,6 +155,8 @@ class RandomWalkNavigator(Navigator):
         self.openings = {'left': OpeningWatch('left'), 'right': OpeningWatch('right')}
         self.explore_target = None # heading the turn into an opening is going for
         self.last_turn = None      # (direction, ms) of the last front-obstacle turn
+        self.chain_turned = 0      # degrees turned by front-obstacle turns in a row the same way
+        self.chain_heading = None  # the heading at the last front-obstacle turn's start
         self.waiting_for_button_state = State('Waiting for button', 'WaitButton',
                                               enter=robot.stop, update=self.handle_waiting_for_button)
         self.waiting_for_no_button_state = State('Waiting for no button', 'WaitNoButton',
@@ -263,6 +265,11 @@ class RandomWalkNavigator(Navigator):
     # else away from a side under the threshold; else toward the side with clearly more room
     # (side plus 45-degree sensor, capped); random only if the room is about even.
     SAME_TURN_MS = 3000
+    # ...but only for SAME_TURN_MAX degrees of turning in a row; then it looks again (room, sides).
+    # Without the limit, in a pocket the turns came every 1-2 s and Roz went round left four times;
+    # each lap, facing the way out, the right read open (2026-12-20 20:31, the laundry room: Jon,
+    # "if it turned right instead of left, it could have escaped").
+    SAME_TURN_MAX = 180
     ROOM_MARGIN = 150        # mm more room one side needs, over its two sensors, to be chosen
     ROOM_CAP = 1300          # readings past this (or none) count as this
 
@@ -318,7 +325,14 @@ class RandomWalkNavigator(Navigator):
         cap = lambda r: min(r, self.ROOM_CAP)
         left = cap(robot.left_range) + cap(robot.front_left_range)
         right = cap(robot.right_range) + cap(robot.front_right_range)
-        if self.last_turn is not None and now - self.last_turn[1] <= self.SAME_TURN_MS:
+        heading = robot.direct_heading
+        chained = self.last_turn is not None and now - self.last_turn[1] <= self.SAME_TURN_MS
+        if chained and self.chain_heading is not None and heading is not None:
+            self.chain_turned += abs(heading_difference(heading, self.chain_heading))
+        else:
+            self.chain_turned = 0
+        self.chain_heading = heading
+        if chained and self.chain_turned < self.SAME_TURN_MAX:
             turn, why = self.last_turn[0], 'same way as the last turn, {:.1f} s ago'.format((now - self.last_turn[1]) / 1000)
         elif robot.obstacle_left() and not robot.obstacle_right():
             turn, why = 'right', 'obstacle left'
@@ -329,6 +343,9 @@ class RandomWalkNavigator(Navigator):
         else:
             turn = 'left' if random.random() < 0.5 else 'right'
             why = 'random (left {:.0f}, right {:.0f})'.format(left, right)
+        if chained and self.chain_turned >= self.SAME_TURN_MAX:
+            why += '; turned {:.0f} degrees the same way, so looked again'.format(self.chain_turned)
+            self.chain_turned = 0
         self.reset_openings()      # a turn: whatever wall it was following is gone
         log('Front obstacle: turning {}, {}'.format(turn, why), 'Navigator')
         if turn == 'left':

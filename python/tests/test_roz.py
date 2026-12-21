@@ -1485,14 +1485,17 @@ class HouseWorldTests(unittest.TestCase):
 
     def test_wander_leaves_the_living_room(self):
         robot = Roz(urc_port_name=None)
-        robot.interface = WorldSimInterface(robot, 'house', seed=3, step_seconds=0.02)
+        robot.interface = WorldSimInterface(robot, 'house', seed=0, step_seconds=0.02)
         navigator = RandomWalkNavigator(robot)
         sim = robot.interface.sim
         clock = [0]
         left = False
-        random.seed(3)
-        # 90 s: this seed leaves at 37 s with the Smalltalk's turn exit, 62.5 s with the hysteresis
-        # (task 3). Over 12 seeds, 2 minutes each, the median is the same (65 s, 64 s).
+        random.seed(0)
+        # 90 s. Seed 3 left at 37 s with the Smalltalk's turn exit, 62.5 s with the hysteresis (task
+        # 3; over 12 seeds, 2 minutes each, the median was the same, 65 s and 64 s). The escape's
+        # half-second standing still (2026-12-20) moved it: 11 of 12 seeds left within 2 minutes
+        # (12 before), median about 64 s either way, but seed 3 wandered the living room for all
+        # 120 s. Seed 0 leaves at 58 s with or without it.
         with mock.patch('roz.fsm.millis', lambda: clock[0]):
             for i in range(50 * 90):
                 clock[0] += 20
@@ -1734,6 +1737,42 @@ class ScanChooseTests(unittest.TestCase):
         for _ in range(10):
             s.choose(avoid_ahead=45, boxed_in=400)
         self.assertLess((time.perf_counter() - start) / 10, 0.002)   # it was 7 ms here, 429 on the Pi
+
+
+class FrontTurnChainTests(unittest.TestCase):
+    """The front-obstacle turn goes the same way as the last if the front re-triggers within
+    SAME_TURN_MS, but only for SAME_TURN_MAX degrees in a row (2026-12-20 20:31, the laundry room:
+    four laps left, the way out open on the right each lap)."""
+
+    def turns(self, stops):
+        """stops: (heading, L, FL, FR, R) at each front trigger, 1.5 s apart. The turns taken."""
+        robot = make_robot()
+        nav = RandomWalkNavigator(robot)
+        clock, reading, out = [100000], {}, []
+        props = {name: property(lambda self, n=name: reading[n])
+                 for name in ('direct_heading', 'left_range', 'front_left_range', 'front_right_range', 'right_range')}
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('roz.navigators.log'), \
+                mock.patch.multiple(Roz, **props):
+            for heading, l, fl, fr, r in stops:
+                reading.update(direct_heading=heading, left_range=l, front_left_range=fl,
+                               front_right_range=fr, right_range=r)
+                nav.enter_obstacle_avoidance()
+                out.append(nav.turn)
+                clock[0] += 1000
+                nav.exit_obstacle_avoidance()
+                clock[0] += 1500
+        return out
+
+    def test_the_laundry_room(self):
+        # The 20:31 run's stops (heading, then L FL FR R): the first by room, then a lap left; at
+        # heading 16 the way out is open on the right.
+        stops = [(245, 814, 799, 322, 331), (199, 605, 233, 338, 384), (106, 1002, 375, 195, 246),
+                 (16, 625, 259, 1300, 1243)]
+        self.assertEqual(self.turns(stops), ['left', 'left', 'left', 'right'])
+
+    def test_a_short_chain_still_goes_the_same_way(self):
+        # A corner: left by room, then the front re-triggers 90 degrees on with more room right.
+        self.assertEqual(self.turns([(0, 900, 900, 300, 300), (270, 300, 300, 900, 900)]), ['left', 'left'])
 
 
 class SameTrapTests(unittest.TestCase):

@@ -7,7 +7,36 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
-## Where we left off (2026-12-20, evening)
+## Where we left off (2026-12-20, late): uncommitted work
+
+Not committed, not on the Pi (all 188 tests pass):
+- **Front-turn chain limit** (`RandomWalkNavigator.SAME_TURN_MAX = 180`): the same-way rule (a
+  Python addition, 2026-12-15) now lasts at most 180 degrees in a row, then the turn goes by room
+  again. The 20:31 basement Wander circled the laundry-room alcove left four times (-1407 degrees,
+  205-254 s); at each lap's freezer stop (heading ~16-26) FL read ~250 and FR 1300, so room said
+  right, but the rule forced left (Jon: "if it turned right instead of left, it could have
+  escaped"). Test: `FrontTurnChainTests`. **Check before committing:** in the house sim it changed
+  only seeds 1 and 12 of 21, both worse (blocked 97 to 173 s, 58 to 96); see whether that's the
+  corner flip-flop coming back past 180 degrees. Chairs sim: no change (no pockets).
+- **Same trap by time and facing too** (`Escape.REPEAT_HEADING = 45`): caught again within 15 s of
+  the last escape, facing within 45 degrees of then, counts as the same trap. The three folding-chair
+  hooks at 20:31 (9, 35, 56 s; video confirms, front left leg with the tube between it and the head)
+  were 1.1-2.2 m apart by dead reckoning, so the place rule missed them. Sims: about neutral.
+- **Standing-load snapshot**: the escape's stop now settles 200 ms, then stands 500 ms averaging
+  the seven axis servos' loads, logged as `Escape: standing still 500 ms: loads ...` with the same
+  snapshot taken after each stand-up (`Roz.take_standing_loads`, `standing_loads`). The house test
+  moved to seed 0 (the extra half second changed seed 3's path; 11 of 12 seeds still leave).
+
+What the 20:31 run's axis servo loads showed: walking, each coxa swings -80..+80% a step, and the
+hooks don't stand out against the per-step norm. Standing at the stop, the LF coxa read -22, -32,
+-37% at the three chair hooks against -8..-26 at other stops: a hint, muddied by the scan's body
+shift (hence the snapshot). The head yaw servo reached its goals in every scan (within 7-10 units),
+so the IMU's short head turns (-56..-71 for -89) are not the head being blocked.
+
+Open question for Jon: the side-opening rule took an opening on the left at 171 s (2:52 in the
+video) with the way ahead open (front 1100-1300). Explore only when the front is closing in, or
+at random, or leave it?
+
 
 **The basement Wanders (19:27 and 19:29)** and what came of them:
 - Run 1: the metal folding chair's rear leg caught Roz four times running. Jon: a thin tube (much
