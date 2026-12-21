@@ -3,6 +3,7 @@
 # Monticello packages, run logs, other experiments) stays local only.
 /*
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/CLAUDE.md
 !/docs/

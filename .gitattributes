@@ -1,0 +1,3 @@
+# Code is stored with Unix line endings, whatever the editor wrote (Squeak .st files keep their CRs).
+*.py text eol=lf
+*.sh text eol=lf
