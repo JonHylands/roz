@@ -9,6 +9,26 @@ Background and reasoning live in the planning docs:
 
 ## Where we left off (2026-12-20, evening)
 
+**The basement Wanders (19:27 and 19:29)** and what came of them:
+- Run 1: the metal folding chair's rear leg caught Roz four times running. Jon: a thin tube (much
+  smaller than the chair legs upstairs) that the front never saw (it held at about 710 mm); backing
+  up after the front leg hooked it, the back corner of the head hooked it too, and the escape turned
+  the same way each time. Now an escape caught again within 400 mm of an earlier one turns at least
+  40 degrees away from the headings it turned to there (chairs sim, 24 seeds: blocked 1257 s to
+  1184, stuck calls 131 to 101). The sim's legs are 50 mm and always seen in a cone: it doesn't
+  model the thin tube, so the real test is that chair again.
+- Run 2: run 1 ended mid-scan and left the body shifted (forward_offset -75) and the head turned;
+  run 2 walked like that, the front sensors on the floor. Now every mission stands up with every
+  motion variable at zero (`Roz.centre_head_and_body`, which logs anything it had to reset).
+- Every cycle now reads the coxas, head yaw and tail (position, speed, load) in one Sync Read, into
+  the cycle log's `ax` and each stuck event: to see whether a hook shows which leg it is on (front
+  coxa and head yaw against rear coxa and tail). Look at the numbers from a real hook, with video,
+  before anything decides on them. Check the cycle time on the robot (`loop_ms`; about 6.5 ms
+  median before, expect about 9).
+- Of 28,656 cycles today, 12 went over 20 ms: 7 bus timeouts (mostly the head, a part reply), the
+  old no-gap scan choice (fixed), two run starts, and two with no cause in the log (09:15: 21 and
+  68 ms; garbage collection or the Pi, perhaps).
+
 The afternoon's robot checklist is done, except the tail check. On the Pi: everything to commit
 af7939f plus `RANGE_ROI`; the udev rule (`/dev/usb2ax`, ids 16d0:06a7 checked) and the new
 `roz.service` are installed, and Roz logs `Servo bus on /dev/usb2ax`.
@@ -44,7 +64,8 @@ af7939f plus `RANGE_ROI`; the udev rule (`/dev/usb2ax`, ids 16d0:06a7 checked) a
   clock was within about 0.5 s of the Pi's.
 
 **On the robot, next:**
-1. The basement floor: a Wander there, for the flow (task 7) and a longer count of front dips.
+1. The basement floor: a Wander there, for the flow (task 7) and a longer count of front dips; and
+   the folding chair again, filmed, for the turn memory and the axis servos' loads in a hook.
 2. The tail's curl turning in place (`CURL_UNITS` 240), against the inside rear leg, and walking on
    the black rug: not seen tonight.
 3. When the hardware changes:

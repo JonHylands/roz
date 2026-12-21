@@ -474,6 +474,12 @@ class Escape:
     3. Turn to the middle of the widest gap the body fits through (from the scan).
     4. Optionally walk a short detour, and hand back. If nothing got free, hand back anyway: it will
        be caught again, at a higher level.
+    Caught again at the same trap, it does something else (Jon, 2026-12-20: a chair leg caught Roz four
+    times running; each time backing up "freed" it, by the gait, with the back of the head hooked on
+    the leg, and it turned the same way): the turn keeps AVOID_SAME_TURN degrees away from the
+    headings it turned to there before (StuckWatch keeps them), unless there is nowhere else. (Putting
+    the move that freed it there before last as well was worse in the chairs sim: 1312 s blocked
+    over 18 seeds against 999, as the other moves wedge it among the posts. The turn alone: 871 s.)
     """
     MOVE_SPEED = 60          # forward_speed / side_speed for a straight move (150 mm/s); diagonals 45 each
     ROUNDS = [               # (rotation each way from where Roz stopped, degrees; move distance, mm)
@@ -498,10 +504,13 @@ class Escape:
     REPEAT_SECONDS = 15      # or within this long of the last escape
     BOXED_IN = 400           # mm: if every direction scanned is nearer than this, turn round
     MAX_LEVEL = 3
+    AVOID_SAME_TURN = 40     # degrees: caught again, don't turn within this of a heading turned to before
 
-    def __init__(self, robot, level=0, detour_mm=0, detector=None):
+    def __init__(self, robot, level=0, detour_mm=0, detector=None, avoid_headings=()):
+        """avoid_headings: the headings Roz turned to before at this trap."""
         self.robot = robot
         self.level = level
+        self.avoid_headings = tuple(avoid_headings)
         self.detour_mm = detour_mm * (1 + level)
         self.detector = detector or StuckDetector(robot)
         self.finished = False
@@ -561,9 +570,14 @@ class Escape:
         # Not straight on again if this is the same trap again, or if nothing is in front at all (then
         # what stopped Roz is beside it or under it, and straight on would walk back into it).
         avoid = self.AVOID_AHEAD if self.level >= 1 or scanner.clear_ahead() else 0
-        angle, why = scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN)
         # From the heading taken before the scan: the IMU is in the head, and the averaged heading
         # still holds head-turned readings for a few cycles after it.
+        before = [heading_difference(h, scanner.start_heading) for h in self.avoid_headings]
+        angle, why = scanner.choose(avoid_ahead=avoid, boxed_in=self.BOXED_IN, avoid=before,
+                                    avoid_width=self.AVOID_SAME_TURN)
+        if before:
+            log('Escape: the same trap again: not turning within {} degrees of heading {} again'.format(
+                self.AVOID_SAME_TURN, ', '.join('{:.0f}'.format(h) for h in self.avoid_headings)), 'Stuck')
         self.stopped_heading = scanner.start_heading
         self.target_heading = (scanner.start_heading + angle) % 360
         flanks = scanner.flanks()
@@ -804,6 +818,28 @@ class VeerWatch:
         return True
 
 
+def axis_servos_text(robot):
+    """The vertical-axis servos as the last read found them, for the stuck event: each one's name,
+    present position less its goal, and load (percent, negative = clockwise). '' if not read."""
+    axis = getattr(robot, 'axis_servos', None)
+    if not axis:
+        return ''
+    names = {joint.servo.id: name for name, joint in robot.joints.items()}
+    goals = {servo.id: servo.desired_position for servo in robot.servos}
+    parts = []
+    for servo_id in robot.AXIS_SERVO_IDS:
+        reading = axis.get(servo_id)
+        name = names.get(servo_id, str(servo_id))
+        if reading is None:
+            parts.append('{} no answer'.format(name))
+        else:
+            position, _, load = reading
+            goal = goals.get(servo_id)
+            off = 'at {}'.format(position) if goal is None else '{:+d}'.format(position - goal)
+            parts.append('{} {} load {:+d}%'.format(name, off, load))
+    return 'axis servos (position - goal, load): ' + ', '.join(parts)
+
+
 class StuckWatch:
     """Detection plus escape, for a navigator: remembers where and when Roz got stuck, to widen the
     escape when the same trap catches it again."""
@@ -816,6 +852,7 @@ class StuckWatch:
         self.detour_mm = detour_mm
         self.escape = None
         self.spots = []     # dead-reckoned places Roz got stuck
+        self.escapes = []   # each escape: {'spot': where it started, 'heading': where it turned to}
         self.episodes = 0
         self.last_escape_ms = None
         self.escape_level = 0
@@ -829,6 +866,8 @@ class StuckWatch:
         back (this cycle drove nothing: the navigator should take over now)."""
         self.escape.update()
         if self.escape.finished:
+            e = self.escape
+            self.escapes.append({'spot': self.spots[-1] if self.spots else None, 'heading': e.target_heading})
             self.escape = None
             self.detector.reset()
             self.loop.reset()
@@ -856,9 +895,14 @@ class StuckWatch:
         else:
             return False
         here = self.robot.location
+        now = fsm.millis()
         level = sum(1 for spot in self.spots if here.dist(spot) < Escape.REPEAT_RADIUS)
-        if self.last_escape_ms is not None and fsm.millis() - self.last_escape_ms < Escape.REPEAT_SECONDS * 1000:
+        if self.last_escape_ms is not None and now - self.last_escape_ms < Escape.REPEAT_SECONDS * 1000:
             level = max(level, self.escape_level + 1)    # caught again straight after an escape
+        # The escapes from this trap before: near here. Not by time: caught again soon after an escape
+        # can be another post, and avoiding a turn that was fine there sent Roz into a pocket (the chairs
+        # sim, seed 3).
+        same = [e for e in self.escapes if e['spot'] is not None and here.dist(e['spot']) < Escape.REPEAT_RADIUS]
         level = min(level, Escape.MAX_LEVEL)
         self.escape_level = level
         self.spots.append(here)
@@ -882,7 +926,11 @@ class StuckWatch:
                     self.episodes, level, ev['travel'], StuckDetector.WINDOW, ev['turn'], ev['rock'], ev['roll'],
                     ev.get('front', 'out of range'), ev['range'], ev.get('flow_counts'), dropped_text(ev),
                     ev.get('flow_scale'), ev['flow'], ', '.join(ev['votes'])), 'Stuck')
-        self.escape = Escape(self.robot, level, self.detour_mm, self.detector)
+        axis = axis_servos_text(self.robot)
+        if axis:
+            log('Stuck (episode {}): {}'.format(self.episodes, axis), 'Stuck')
+        self.escape = Escape(self.robot, level, self.detour_mm, self.detector,
+                             avoid_headings=[e['heading'] for e in same if e['heading'] is not None])
         self.escape.update()
         return True
 

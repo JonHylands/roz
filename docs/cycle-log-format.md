@@ -53,6 +53,8 @@ not zero, and must skip record kinds they don't know.
   "degrees_per_unit", "sign"}`. The viewer draws each as a sideways bend of `sign` x
   (`goal[servo]` - `centre`) x `degrees_per_unit` degrees; positive (right) and the axis are
   assumptions, not checked on the robot.
+- `axis_servos` (since 2026-12-20) lists the servo ids, in order, whose present position, speed and
+  load each cycle's `ax` holds: the vertical-axis servos (the coxas, the head yaw and the tail).
 - `range_roi` is there only if some range sensors were given a region of interest (head firmware
   5, `Roz.RANGE_ROI`, task 4): `{"Front": [centre, size], ...}`, as the VL53L1X keeps them (`size`
   is (height - 1) x 16 + (width - 1); `roz/roi.py`). The sensors not named see the whole array.
@@ -113,7 +115,8 @@ written to any run file. They are still in the text log.
 | `fq` | int[4] | Flow quality, from head firmware version 2 on (2026-12-20, task 5); absent with an older head. `[squal, reads, rejects, shutter]`: the PMW3901's surface quality (SQUAL, 0 to about 170) and shutter (exposure, higher on darker floors) from the head's last flow read, and running counts of the head's flow reads (one every 50 ms) and of those it rejected because SQUAL was 25 or less. Both counts wrap at 256: the difference between two cycles gives the reads and rejects in between. A rejected read's motion is lost, so many rejects make `flow` read short. |
 | `ht` | [float, int, int] | The head board's own timing, from head firmware version 3 on (2026-12-20); absent with an older head. `[max_gap_ms, step, long_gaps]`: the longest the head went without servicing the bus during this cycle (each cycle's read resets it), what it was doing then (0 loop, 1 to 5 the front, front-left, front-right, left and right range sensors, 6 flow, 7 IMU, 8 filling the control table, 9 handling the bus, 10 garbage collection), and a running count of gaps over 10 ms (wraps at 256). A request waits out the gap it arrives in, so a gap near the Pi's timeout loses the cycle's sensors. |
 | `hb` | int[2] | The head board's bus counts, from head firmware version 4 on (2026-12-20); absent with an older head. `[reads_answered, bad_checksums]`: running counts, each wrapping at 256, of the reads the head has answered and of the packets on the bus (for any device) it dropped for a bad checksum. Between two good cycles the answered count rises by 1 for each read in between that the head answered: across a cycle with `head_ok` false, a rise of 2 means the head answered and the reply was lost on its way to the Pi, a rise of 1 that the request never reached the head intact. A rising bad-checksum count means noise on the bus. |
-| `pos_meas` | int[16] | *(later)* Servo present positions, if they are read. |
+| `ax` | [[pos, speed, load] or null] | The vertical-axis servos (`axis_servos` in the run header, in that order), read this cycle in one Sync Read after the navigator: present position (0-1023, compare with `goal`), speed and load, signed (negative = clockwise; load in percent of full torque). null for a servo that didn't answer; every entry null if the read failed. Something pressing sideways or along the body shows here: a front leg hooked against the head on that front coxa and the head yaw, a back leg against the body on that rear coxa and the tail. Since 2026-12-20. |
+| `pos_meas` | int[16] | *(later)* The other servos' present positions, if they are read. |
 | `volts` | float | *(later)* Bus voltage, whenever the watchdog reads it. |
 
 ## `ev`: an event

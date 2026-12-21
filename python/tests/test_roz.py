@@ -1736,6 +1736,143 @@ class ScanChooseTests(unittest.TestCase):
         self.assertLess((time.perf_counter() - start) / 10, 0.002)   # it was 7 ms here, 429 on the Pi
 
 
+class SameTrapTests(unittest.TestCase):
+    """Caught again at the same trap, the escape does something else (2026-12-20 19:27, a chair leg,
+    four times: each time backing up "freed" Roz, with the back of the head hooked on the leg, and it
+    turned the same way): it turns somewhere new."""
+
+    @staticmethod
+    def scanner():
+        s = Scanner.__new__(Scanner)
+        s.samples = []
+        for i in range(400):
+            angle = -130 + i * 260 / 400
+            open_ = 60 <= angle <= 115 or -120 <= angle <= -75
+            s.samples.append((angle, 1000 if open_ else 300))
+        return s
+
+    def test_choose_keeps_away_from_turns_that_didnt_help(self):
+        s = self.scanner()
+        first, _ = s.choose(avoid_ahead=45)
+        self.assertAlmostEqual(first, 87, delta=2)                    # the wider gap
+        second, why = s.choose(avoid_ahead=45, avoid=[first])
+        self.assertAlmostEqual(second, -97, delta=2)                  # the other one
+        third, why = s.choose(avoid_ahead=45, avoid=[first, second])
+        self.assertAlmostEqual(third, first, delta=2)                 # nowhere else
+        self.assertIn('nowhere else', why)
+
+    def test_stuck_watch_remembers_the_trap(self):
+        from roz.stuck import StuckWatch
+        robot = make_robot()
+        watch = StuckWatch(robot)
+        clock = [100000]
+        evidence = {'kind': 'veer', 'decision': 'side-right', 'seconds': 3.0, 'turned': 1}
+        def stuck(active):         # the detector says stuck (it is reset after each escape)
+            watch.detector.evidence, watch.detector.stuck_from = evidence, None
+            return True
+
+        with mock.patch('roz.fsm.millis', lambda: clock[0]), mock.patch('roz.stuck.log'), \
+                mock.patch.object(watch.detector, 'update', stuck), \
+                mock.patch.object(Escape, 'update', lambda self: None):
+            self.assertTrue(watch.check(True))
+            self.assertEqual(watch.escape.avoid_headings, ())
+            # It backs up, is "freed", turns to heading 57 and hands back...
+            watch.escape.finished, watch.escape.target_heading = True, 57
+            self.assertFalse(watch.step_escape())
+            # ...and is caught again 11 s later at the same place.
+            clock[0] += 11000
+            self.assertTrue(watch.check(True))
+            self.assertEqual(watch.escape.avoid_headings, (57,))
+            watch.escape.finished, watch.escape.target_heading = True, 140
+            watch.step_escape()
+            clock[0] += 11000
+            watch.check(True)
+            self.assertEqual(watch.escape.avoid_headings, (57, 140))
+            # Another post, straight after: a new trap too (time alone doesn't make it the same one).
+            watch.escape.finished = True
+            watch.step_escape()
+            clock[0] += 5000
+            robot.sensor_manager.location_manager.position = Point(1500, 0)
+            watch.check(True)
+            self.assertEqual(watch.escape.avoid_headings, ())
+            self.assertGreaterEqual(watch.escape.level, 1)         # but the level still goes up
+            robot.sensor_manager.location_manager.position = Point(0, 0)
+            # Somewhere else, a minute later: a new trap.
+            watch.escape.finished = True
+            watch.step_escape()
+            clock[0] += 60000
+            robot.sensor_manager.location_manager.position = Point(3000, 3000)
+            watch.check(True)
+            self.assertEqual(watch.escape.avoid_headings, ())
+
+    def test_a_mission_starts_with_the_head_and_body_centred(self):
+        robot = make_robot()
+        robot.head.yaw_position = 404              # a mission ended mid-scan (2026-12-20 19:28)
+        robot.orientation.forward_offset = -30
+        robot.tail.curl = robot.tail.curl_target = 0.6
+        robot.motion.side_speed, robot.rotation_speed = 60, 0.4
+        logged = []
+        with mock.patch('roz.robot.log', lambda m, c=None: logged.append(m)):
+            robot.centre_head_and_body()
+        self.assertEqual(robot.head.yaw_position, robot.head.YAW_CENTRE)
+        self.assertEqual(robot.orientation.forward_offset, 0)
+        self.assertEqual((robot.tail.curl, robot.tail.curl_target), (0.0, 0.0))
+        self.assertEqual((robot.motion.side_speed, robot.rotation_speed), (0, 0))
+        self.assertTrue(logged[0].startswith('Centred what an unfinished move left: head yaw 404, forward offset -30'))
+        with mock.patch.object(robot, 'centre_head_and_body') as centre, \
+                mock.patch.object(robot, 'transition_to'), mock.patch.object(robot.interface, 'transition'):
+            robot.stand_up()
+        centre.assert_called_once()
+
+
+class AxisServoTests(unittest.TestCase):
+    """The vertical-axis servos (coxas, head yaw, tail): position, speed and load in one Sync Read a
+    cycle, for telling where something presses on Roz (2026-12-20)."""
+
+    def test_one_sync_read_of_the_seven(self):
+        import struct
+        robot = make_robot()
+        calls = []
+
+        def sync_read(ids, address, length, timeout_ms=None):
+            calls.append((tuple(ids), address, length))
+            blocks = [struct.pack('<HHH', 500 + i, 0, 0) for i in ids]
+            blocks[0] = struct.pack('<HHH', 480, 1024 + 12, 1024 + 512)   # LF Coxa: clockwise, half load
+            blocks[4] = None                                              # the head yaw didn't answer
+            return blocks
+
+        with mock.patch.object(robot.interface, 'sync_read', sync_read):
+            robot.read_axis_servos()
+        self.assertEqual(calls, [((1, 2, 7, 8, 13, 14, 15), 36, 6)])
+        self.assertEqual(robot.axis_servos[1], (480, -12, -50))
+        self.assertEqual(robot.axis_servos[2], (502, 0, 0))
+        self.assertIsNone(robot.axis_servos[13])
+        from roz.stuck import axis_servos_text
+        text = axis_servos_text(robot)
+        self.assertIn('LF Coxa at 480 load -50%', text)            # no goal written yet
+        robot.servo_with_id(1).desired_position = 500
+        self.assertIn('LF Coxa -20 load -50%', axis_servos_text(robot))
+        self.assertIn('Head Yaw no answer', text)
+        record = cyclelog.cycle_record(robot, StraightNavigator(robot), 1, 5.0)
+        self.assertEqual(record['ax'][0], [480, -12, -50])
+        self.assertIsNone(record['ax'][4])
+        with mock.patch.object(robot.interface, 'sync_read', mock.Mock(side_effect=BusError(BusError.TIMEOUT, 'x'))):
+            robot.read_axis_servos()
+        self.assertEqual(set(robot.axis_servos.values()), {None})
+
+    def test_the_sign_bit(self):
+        from roz.robot import signed_ax
+        self.assertEqual([signed_ax(r) for r in (0, 4, 1023, 1024, 1028, 2047)], [0, 4, 1023, 0, -4, -1023])
+
+    def test_the_scan_reports_how_far_the_head_got(self):
+        robot = corridor_robot(300, 600, 90)
+        scanner = Scanner(robot)
+        while not scanner.update():
+            robot.update()
+            robot.read_axis_servos()
+        self.assertRegex(scanner.summary(), r'head yaw servo reached \d+\.\.\d+ for goals 358\.\.664')
+
+
 class ScanHeadSignTests(unittest.TestCase):
     """The IMU is in the head: the scan's angles come from it, so a wrong YAW_SIGN doesn't fool it."""
 

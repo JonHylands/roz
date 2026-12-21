@@ -146,6 +146,9 @@ class CycleLog:
         roi_set = getattr(getattr(sm, 'sensor_group', None), 'roi', None)
         if roi_set:   # only the sensors given a region of interest (task 4): the rest see the whole array
             record['range_roi'] = {name: list(value) for name, value in roi_set.items()}
+        axis_ids = getattr(robot, 'AXIS_SERVO_IDS', ())
+        if axis_ids:   # the servos each cycle's `ax` holds, in order
+            record['axis_servos'] = list(axis_ids)
         if gait is not None:
             record['gait'] = {'name': gait.name, 'step_count': gait.step_count,
                               'lift_height': gait.lift_height}
@@ -237,6 +240,9 @@ def cycle_record(robot, navigator, n, loop_ms):
     health = getattr(robot, 'servo_health', None)
     if health is not None:
         record['sv'] = list(health)
+    axis = getattr(robot, 'axis_servos', None)
+    if axis is not None:
+        record['ax'] = [None if axis.get(i) is None else list(axis[i]) for i in robot.AXIS_SERVO_IDS]
     target = navigator.target_name
     if target != 'None':
         t = navigator.target_location

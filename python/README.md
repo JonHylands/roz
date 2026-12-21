@@ -148,6 +148,11 @@ at the end), with Jon's agreement.
 - The servo positions read at the start of each pose transition come from one USB2AX Sync Read
   (task 15), about 4.6 ms for 16 servos, with a single read for any servo it misses. The Smalltalk
   read them one at a time, about 40 ms. The same positions either way.
+- Each mission cycle also reads the seven vertical-axis servos (the coxas, the head yaw and the
+  tail: `Roz.AXIS_SERVO_IDS`) in one Sync Read of position, speed and load, about 2.5 ms, for the
+  cycle log's `ax`, the stuck event (each one's position less its goal, and load) and the scan (how
+  far the head yaw got). Something pressing sideways or along the body shows on these (Jon,
+  2026-12-20). Nothing decides on them yet. The Smalltalk read no loads.
 - The standing pose is computed: it is the IK pose with the robot not moving and the body level
   and centred, which is exactly where the gait starts. The Smalltalk used a hand-set pose
   (`623 402 447 578 446 567 446 649 456 571 445 566`) and jumped from it into the gait in one
@@ -201,4 +206,12 @@ at the end), with Jon's agreement.
   to where Roz was when it's judged stuck. `RobotTail` bends its last segment sideways while turning in
   place (toward the inside of the turn) and while stepping sideways (toward the trailing side); `CURL_UNITS` is None (off) on the robot until checked, and the sim turns it on. The
   head yaw follows `RobotHead.yaw_position`, which only the scan moves; it stays at 511 otherwise. States show as `Stuck: ...` in the cycle log and the
-  telemetry, with decision `stuck`. `--no-stuck` turns it off.
+  telemetry, with decision `stuck`. `--no-stuck` turns it off. Caught again at the same trap (within
+  400 mm of where an earlier escape started), the escape turns somewhere new: the final turn keeps
+  40 degrees away from the headings it turned to there before, unless there is nowhere else (Jon,
+  2026-12-20: a chair leg caught Roz four times running, backing up each time with the back of the
+  head hooked on it).
+- Each mission stands up with every motion variable at rest: the body offsets and angles, the speeds,
+  the head yaw and the tail's curl (`Roz.centre_head_and_body`). A mission ended mid-scan used to
+  leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).
+  The Smalltalk had no scan.

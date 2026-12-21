@@ -61,6 +61,8 @@ class Scanner:
         # neither the head yaw servo's sign nor its lag; the servo goal is the fallback.
         self.start_heading = robot.heading
         self.imu_sweep = []        # (commanded head yaw, IMU yaw from start_heading), to check the sign
+        self.yaw_goals = None      # (lowest, highest) Head Yaw goal written over the scan
+        self.yaw_reached = None    # (lowest, highest) present position it read (Roz.axis_servos)
 
     @property
     def state_name(self):
@@ -70,6 +72,7 @@ class Scanner:
         """Call once per navigator cycle (after the robot's update). Returns True when finished."""
         robot, head, o = self.robot, self.robot.head, self.robot.orientation
         robot.stop()
+        self._track_head_yaw()
         if self.phase == 'prepare':
             o.forward_offset = max(self.SHIFT, o.forward_offset - self.SHIFT_STEP)
             head.yaw_position = max(self.start, head.yaw_position - self.TURN_STEP)
@@ -106,6 +109,20 @@ class Scanner:
                 self.finished = True
         return self.finished
 
+    def _track_head_yaw(self):
+        """How far the Head Yaw servo got, against its goals: a chair leg beside the head stops it
+        short on that side (Jon, 2026-12-20). The present position is last cycle's read."""
+        servo = self.robot.head.joint_named('Head Yaw').servo
+        goal = servo.desired_position
+        if goal is not None:
+            g = self.yaw_goals
+            self.yaw_goals = (goal, goal) if g is None else (min(g[0], goal), max(g[1], goal))
+        axis = getattr(self.robot, 'axis_servos', None) or {}
+        reading = axis.get(servo.id)
+        if reading is not None:
+            p, r = reading[0], self.yaw_reached
+            self.yaw_reached = (p, p) if r is None else (min(r[0], p), max(r[1], p))
+
     def gaps(self):
         """Runs of open readings, in angle order: (first angle, last angle) pairs. Up to MAX_BREAK
         closed readings in a row don't end a run."""
@@ -129,19 +146,34 @@ class Scanner:
         """Degrees of open readings the body needs to fit through at MAX_RANGE."""
         return 2 * math.degrees(math.atan(self.BODY_HALF_WIDTH / self.MAX_RANGE))
 
-    def choose(self, avoid_ahead=0, boxed_in=400):
+    def choose(self, avoid_ahead=0, boxed_in=400, avoid=(), avoid_width=40):
         """Where to turn: (angle, why). The widest gap the body fits through, outside +-avoid_ahead
-        degrees if there is one; if none fits, the most open direction; if everything is close, 180."""
+        degrees if there is one; if none fits, the most open direction; if everything is close, 180.
+        avoid: angles (from start_heading) turned to before at this trap, when it didn't help: not
+        within avoid_width of them either, unless there is nowhere else to go."""
+        excluded = [(c - avoid_width, c + avoid_width) for c in avoid]
+        if excluded:
+            angle, why = self._choose(avoid_ahead, boxed_in, excluded)
+            if angle is not None:
+                return angle, why
+            angle, why = self._choose(avoid_ahead, boxed_in, [])
+            return angle, why + '; nowhere else: the way it went before'
+        return self._choose(avoid_ahead, boxed_in, [])
+
+    def _choose(self, avoid_ahead, boxed_in, excluded):
+        """choose(), with excluded as (from, to) angle ranges; with any, None instead of 180."""
         need = self.needed_width()
-        gaps = self.gaps()
         if avoid_ahead:
-            # Only the parts of each gap at least avoid_ahead off straight on.
+            excluded = excluded + [(-avoid_ahead, avoid_ahead)]
+        gaps = self.gaps()
+        for lo, hi in excluded:
+            # Only the parts of each gap outside lo..hi.
             parts = []
             for a, b in gaps:
-                if a < -avoid_ahead:
-                    parts.append((a, min(b, -avoid_ahead)))
-                if b > avoid_ahead:
-                    parts.append((max(a, avoid_ahead), b))
+                if a < lo:
+                    parts.append((a, min(b, lo)))
+                if b > hi:
+                    parts.append((max(a, hi), b))
             gaps = parts
         fits = [(b - a, (a + b) / 2) for a, b in gaps if b - a >= need]
         best = max(fits, default=None)
@@ -166,9 +198,11 @@ class Scanner:
                 total -= samples[lo][1]
                 lo += 1
             mean = total / (hi - lo)
-            if mean > best_mean and abs(angle) >= avoid_ahead:
+            if mean > best_mean and not any(a < angle < b for a, b in excluded):
                 best_angle, best_mean = angle, mean
         if best_angle is None or best_mean < boxed_in:
+            if len(excluded) > (1 if avoid_ahead else 0):
+                return None, None          # the caller tries again without the turns to avoid
             return 180, 'boxed in (best {:.0f} mm)'.format(best_mean)
         return round(best_angle), 'no gap fits; most open, {:.0f} mm'.format(best_mean)
 
@@ -201,6 +235,9 @@ class Scanner:
         text = '{} readings over {:+.0f}..{:+.0f}; open (>= {} mm): {}'.format(
             len(self.samples), min((a for a, _ in self.samples), default=0),
             max((a for a, _ in self.samples), default=0), self.MAX_RANGE, gaps)
+        if self.yaw_reached is not None and self.yaw_goals is not None:
+            text += '; head yaw servo reached {}..{} for goals {}..{}'.format(
+                self.yaw_reached[0], self.yaw_reached[1], self.yaw_goals[0], self.yaw_goals[1])
         check = self.head_sign_check()
         if check is not None:
             text += '; head turned {:+.0f} by the IMU for {:+.0f} commanded{}'.format(

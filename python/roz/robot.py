@@ -231,6 +231,12 @@ class RozLeg(RobotAppendage):
 #   Gait
 # =============================================================================
 
+def signed_ax(raw):
+    """An AX-12 speed or load register as a signed number: bits 0-9 the size, bit 10 the direction
+    (set = clockwise, negative here). 1028 is 4 the other way."""
+    return -(raw & 0x3FF) if raw & 0x400 else raw & 0x3FF
+
+
 def generate_step_positions(length, height, count):
     """Foot path for one gait cycle, as (x, y) pairs with x in [-length/2, length/2].
 
@@ -422,6 +428,7 @@ class Robot:
         self.loop_ms = None         # the last mission cycle's work, ms (telemetry's lt)
         self.health_servo_id = 1    # the next servo read_next_servo_health reads
         self.servo_health = None    # its last reading: (id, volts x 10, temp C), None if no answer
+        self.axis_servos = None     # read_axis_servos: {id: (position, speed, load)} or None per id
         # Set from the URC's receive thread; the main thread does the bus work.
         self.sensors_streaming = False  # the URC's SENSORS screen is open
         self.shutdown_requested = False  # the URC's POWER screen asked for the Pi to shut down
@@ -660,6 +667,34 @@ class Robot:
             servo.voltage = volts / 10.0
             servo.temperature = temperature
         self.servo_health = (servo_id, volts, temperature)
+
+    AXIS_SERVO_IDS = ()         # read_axis_servos' servos (subclasses set it)
+
+    def read_axis_servos(self):
+        """The vertical-axis servos' present position, speed and load, in one Sync Read (about 2.5 ms
+        for 7). Something pressing sideways or along the body acts on these (Jon, 2026-12-20): a
+        front leg hooked against the head shows on that front coxa and the head yaw, a back leg
+        hooked against the body on that rear coxa and the tail. The femurs and tibias carry the
+        weight, which would drown it. Speed and load are signed (bit 10 is the direction: negative
+        = clockwise) and load is in percent. Kept in axis_servos for the cycle log and the stuck
+        watch; a servo that didn't answer is None, all of them if the read failed."""
+        ids = self.AXIS_SERVO_IDS
+        sync_read = getattr(self.interface, 'sync_read', None)
+        if not ids or sync_read is None:
+            return
+        try:
+            blocks = sync_read(ids, bus.AX_PRESENT_POSITION, 6)
+        except BusError:
+            self.axis_servos = {i: None for i in ids}
+            return
+        out = {}
+        for servo_id, block in zip(ids, blocks):
+            if block is None:
+                out[servo_id] = None
+                continue
+            position, speed, load = struct.unpack('<HHH', block)
+            out[servo_id] = (position, signed_ax(speed), int(signed_ax(load) * 100 / 1023))
+        self.axis_servos = out
 
     def check_voltage_and_temperature(self, servo_id):
         """Returns None if all is well, else 'lowVoltage' (LOW_VOLTAGE_READINGS low readings in a
@@ -930,8 +965,7 @@ class Robot:
                 q = self.interface.read_u8(servo_id, bus.AX_TORQUE_ENABLE)
                 p = d[0] | (d[1] << 8)
                 raw = d[4] | (d[5] << 8)
-                load = (raw & 0x3FF) * 100 // 1023
-                load = -load if raw & 0x400 else load
+                load = int(signed_ax(raw) * 100 / 1023)
                 v, t = d[6], d[7]
             except BusError as e:
                 log('Error reading servo {} for the URC: {}'.format(servo_id, e), 'URC')
@@ -1031,6 +1065,7 @@ class Robot:
         """The lie-down in reverse: swing the coxas, head and tail to their standing positions with
         the legs still folded, then unfold. If Roz is already standing, the first stage hardly moves."""
         log('About to stand')
+        self.centre_head_and_body()
         standing = self.standing_pose()
         servos = self.servos
         self._update_positions_once(servos)
@@ -1041,6 +1076,29 @@ class Robot:
         self.transition_to(standing)
         log('Standing')
         self.sensor_manager.location_manager.reset()
+
+    def centre_head_and_body(self):
+        """Every motion variable back to rest: the body offsets and angles, the speeds, the head yaw
+        and the tail's curl. The escape's scan shifts the body (forward_offset -75) and turns the head,
+        and puts them back only when it finishes: a mission ended mid-scan left them, and the next
+        Wander walked with the body still shifted and the head 31 degrees off (2026-12-20 19:29)."""
+        head, o, m = getattr(self, 'head', None), self.orientation, self.motion
+        left = []
+        if head is not None and head.yaw_position != head.YAW_CENTRE:
+            left.append('head yaw {}'.format(head.yaw_position))
+            head.yaw_position = head.YAW_CENTRE
+        for thing, names in ((o, ('forward_offset', 'side_offset', 'height_offset', 'roll', 'pitch', 'yaw')),
+                             (m, ('forward_speed', 'side_speed', 'rotation_speed'))):
+            for name in names:
+                if getattr(thing, name):
+                    left.append('{} {}'.format(name.replace('_', ' '), getattr(thing, name)))
+                    setattr(thing, name, 0)
+        tail = getattr(self, 'tail', None)
+        if tail is not None and (tail.curl or tail.curl_target):
+            left.append('tail curl {:.2f}'.format(tail.curl))
+            tail.curl = tail.curl_target = 0.0
+        if left:
+            log('Centred what an unfinished move left: {}'.format(', '.join(left)))
 
     def _swing_ids(self):
         """Servos that move in the swing stage of lying down and standing up: coxas, head, tail."""
@@ -1118,6 +1176,7 @@ class Robot:
                     self.update()
                     navigator.update()
                     self.read_next_servo_health()
+                    self.read_axis_servos()
                     self.loop_ms = (time.monotonic() - start) * 1000
                     if telemetry.check():
                         self.send_telemetry_packet()
@@ -1223,6 +1282,7 @@ class Roz(Robot):
     # Seen from above only these move Roz's outline: the coxas (LF, RF, LR, RR), Head Yaw, Tail
     # Base and Tail End, in the order the URC expects them in "pose".
     POSE_SERVO_IDS = (1, 2, 7, 8, 13, 14, 15)
+    AXIS_SERVO_IDS = POSE_SERVO_IDS   # the coxas, the head yaw and the tail: the vertical axes
     BODY_HALF_LENGTH = 84  # X offset of the coxa pivots from body center (mm)
     BODY_HALF_WIDTH = 49   # Y offset of the coxa pivots from body center (mm)
     COXA_LENGTH = 52
