@@ -368,9 +368,13 @@ class Robot:
     SIDE_SENSOR_OBSTACLE = 250
     # The range sensors' regions of interest, set on the head when Roz connects (head firmware 5):
     # sensor name ('Front', 'FrontLeft', ...) to a preset in roz/roi.py or WIDTHxHEIGHT@CENTRE.
-    # Empty: every sensor keeps the whole array, as before. Task 4: the card test
-    # (tools/range_roi.py) says which half looks at the floor; then e.g. {'Front': 'top'}.
-    RANGE_ROI = {}
+    # Sensors not named keep the whole array. The front's card test (tools/range_roi.py, 2026-12-20,
+    # task 4): the SPAD table's 'bottom' half looks down (a card slid up from below showed there
+    # first), so the front uses its 'top' half, 16 x 8. Against a wall at 955 mm it reads as steadily
+    # as the whole array (about 3.5 mm standard deviation either way, with the 15 ms timing budget).
+    # The 45-degree sensors are mounted the same way, in the same board orientation (Jon), so the
+    # same half. The side sensors keep the whole array.
+    RANGE_ROI = {'Front': 'top', 'FrontLeft': 'top', 'FrontRight': 'top'}
     MIN_VOLTAGE = 9.6
     # Low voltage ends a run only after this many low readings in a row (not in the Smalltalk, which
     # stopped on the first). The watchdog reads a different servo every 2 s, each at its own connector

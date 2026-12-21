@@ -1,59 +1,53 @@
 # Roz work list (for Claude Code sessions)
 
-Updated 2026-12-20 (afternoon): see "Where we left off" just below. (The plan below was written 2026-12-14, at commit 5825c18.) Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
+Updated 2026-12-20 (evening): see "Where we left off" just below. (The plan below was written 2026-12-14, at commit 5825c18.) Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
 
 Background and reasoning live in the planning docs:
 - Roz walking reliability (test runs, metrics, failure modes)
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
-## Where we left off (2026-12-20, afternoon): waiting for the robot
+## Where we left off (2026-12-20, evening)
 
-Everything is committed and pushed. The Pi was last updated at about 12:20 (the camera pane and
-`/urc/time`); everything below is newer. Done today: head firmware 4 (no failed head reads since),
-stuck detection fixes from the 09:15 floor run, the web URC camera pane (recordings to
-`~/roz-py/logs/videos`, timed by the Pi's clock; `tools/pull_logs.sh` fetches them), the lying
-pose's tail, power board firmware 2 (task 0), the flow gate for floors the flow can't see (task 8),
-the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless asked.
+The afternoon's robot checklist is done, except the tail check. On the Pi: everything to commit
+af7939f plus `RANGE_ROI`; the udev rule (`/dev/usb2ax`, ids 16d0:06a7 checked) and the new
+`roz.service` are installed, and Roz logs `Servo bus on /dev/usb2ax`.
+- **Power board firmware 2** (task 0), flashed with rshell: `power_traffic.py --seconds 600`, 30,000
+  status reads among mission traffic, 0 failed, replies 1.16 ms median (2.3 max); the board answered
+  every one. It saw 210 bad checksums in other devices' packets (about 1 in 700): it loses some
+  bytes while busy right after a reply (the LED, garbage collection), as the next packets arrive.
+  None of its own requests were hit; watch it if it ever is.
+- **The user button** is on the GPIO_A4 header: the SENSORS screen shows PRESSED (step 4 done).
+- **Head firmware 5** (task 4): on the head's `/sd` (it runs from the SD card; `/flash` has only a
+  stub). After the first power-up it didn't answer the bus; it did after a reset, and on the next
+  cold start, so not explained. If it comes back, Roz logs `ERROR reading the head firmware version`.
+- **Card test** (task 4): the SPAD table's `bottom` half looks down (a card slid up from below
+  showed there first, 433 mm against the top half's 719), so `RANGE_ROI` gives the front its `top`
+  half; front left and front right too (mounted the same way, Jon). Against a wall at 955 mm the
+  top half reads as steadily as the whole array (about 3.5 mm standard deviation), so the 15 ms
+  timing budget stays.
+- **Wander at 19:13** (filmed, kitchen tile, the chairs and the mat): short far-near-far front dips
+  fell from 3-5 a minute (the four earlier floor runs) to 1.3, and those with the 45-degree sensors
+  seeing nothing near from 2.7 to 0.7 a minute (one, beside a black object). The likely phantom the
+  analysis flagged at 108 s of video was a real chair leg. Only 89 s of walking: count again on a
+  longer run.
+- **But the flow saw almost nothing tonight** (task 7): forward motion is on its Y axis, about 2.1
+  counts per mm in the 09:15 run, 0.05 tonight, with SQUAL fine (median 71) and no reads dropped, so
+  the flow gate let it vote. Two false stuck calls on open tile (episodes 3 and 4), the escape's moves
+  "blocked" with nothing near. Suspects: the evening light (the shutter is at its maximum on this
+  tile morning and evening), or the head: it sat about 5 degrees more nose-down than before (pitch
+  median -5, same servo goal) after being moved by hand for the card test. Jon: try the flow on the
+  basement floor (much more texture) before more on this; until then, expect false flow votes on the
+  bright white kitchen tile.
+- **The camera pane's clock** (step 5): the phone ran the old `camera.js` (no clock line, no
+  `robot_ms` in the sidecar). Reload the URC page on the phone before the next run. Tonight's phone
+  clock was within about 0.5 s of the Pi's.
 
-**On the robot, in this order:**
-1. **Copy the code** and restart (Roz lying, torque off, so nothing moves):
-   `rsync -a --exclude=__pycache__ python/roz python/tools python/99-roz-usb.rules python/roz.service pi@192.168.68.78:roz-py/`
-   then `sudo systemctl restart roz`. New since 12:20: `roz/` `__main__.py`, `cyclelog.py`,
-   `interface.py`, `navigators.py`, `robot.py`, `roi.py` (new), `scan.py`, `sensors.py`, `sim.py`,
-   `stuck.py`, `world.py`; `tools/power_traffic.py`, `tools/range_roi.py`. (No `--delete`: the Pi's
-   `roz-py` has bench scripts of its own.)
-2. **The USB2AX's fixed name** (`99-roz-usb.rules`): read its ids with
-   `udevadm info -a -n /dev/ttyACM0 | grep -E 'idVendor|idProduct|product|serial' | head` and fix
-   the rule if they aren't 16d0:06a7. Install the rule (the command is in its comments), check
-   `ls -l /dev/usb2ax`, and only then install the new `roz.service` (its comments) and restart.
-   Roz's log should say `Servo bus on /dev/usb2ax`. (With the old service the rule isn't needed;
-   with the new one and no `/dev/usb2ax`, Roz still finds the adapter by its by-id name, but only
-   after the service has waited about 90 s for the device.)
-3. **Power board firmware 2** (task 0): copy `powerBoard/main.py` and `Packet.py` to the board,
-   reset it, then with `sudo systemctl stop roz`:
-   `cd ~/roz-py && python3 tools/power_traffic.py --seconds 600`. Want: 0 failures; the board's
-   bad-checksum count says whether the status LED's writes lose bytes. Then start Roz again.
-4. **The user button:** with the web URC's SENSORS screen open, press it: `btn` should go to 1. If
-   it doesn't, it's in another GPIO header than A4 (registers 32-34 are A5-A7: `ButtonSensor`).
-5. **First run with the camera pane:** Roz's log should have
-   `camera: robot clock ... ms from the phone's` (the phone's clock was about 2.7 s fast).
-6. **Head firmware 5 and the card test** (task 4): copy `head/main.py` and `head/vl53l1x.py` to
-   the head and reset it; Roz's log should say `Head firmware version 5`. With
-   `sudo systemctl stop roz`, aim the front sensor at a wall about 1 m away, hold a card about
-   200 mm out below the beam, run `cd ~/roz-py && python3 tools/range_roi.py --compare top bottom`
-   and slide the card slowly up. The half whose reading drops to the card first looks down: set
-   `Roz.RANGE_ROI = {'Front': '<the other half>'}` (`robot.py`). If both drop together the sensor
-   is on its side: `--compare left right`. Then `--watch <half>` and `--watch full` against a
-   fixed target: is the reading as steady with the 15 ms timing budget? Probably the 45-degree
-   sensors too, once the front is right. Start Roz again: its log should say
-   `Front range ROI: 16x8@...`.
-7. **A filmed Wander across the black rug** (task 8): no stuck call for walking on it; escape moves
-   there say "the flow could not see the floor" rather than "blocked after 0 mm". Watch the tail
-   too: `CURL_UNITS` 240, turning in place, against the inside rear leg. With step 6 done, include
-   open tile (the 09:15 run's false front turns, at 231 s, were on open tile): then re-run the
-   front-trigger count below (task 3) against the 09:15 run.
-8. **When the hardware changes:**
+**On the robot, next:**
+1. The basement floor: a Wander there, for the flow (task 7) and a longer count of front dips.
+2. The tail's curl turning in place (`CURL_UNITS` 240), against the inside rear leg, and walking on
+   the black rug: not seen tonight.
+3. When the hardware changes:
    - The Waveshare hub HAT: `python3 -m roz.tools syncread --soak 60` before and after; the Sync
      Read of 16 servos took about 4.6 ms on the Pi's own port.
    - The Nicla Vision on USB, behind the hub HAT (Jon, 2026-12-20: the camera's mount leaves its
@@ -63,41 +57,13 @@ the 429 ms scan stall, the USB2AX found by name, and no serial URC bridge unless
      script and firmware, so no laptop is needed for it: how (the OpenMV drive, its REPL, DFU for
      firmware) to work out then. Its process goes on core 2 (`cyclelog.CORE_PERCEPTION`).
 
+Flashing the head and power board: USB storage is off on both; copy with
+`rshell -p /dev/ttyACM0 --quiet "cp main.py ... /flash/"` (the head: `/sd/`) from the laptop.
+
 **Next without the robot:** label the 09:15 run's front triggers from its video (task 3), so the
-"both halves of the gait cycle" rule gets a real score. (Done 2026-12-20: the low-voltage
-watchdog needs three low readings in a row; the turn hysteresis; head firmware 5's ROI registers
-and the card-test tool, task 4.)
-
-## The URC protocol is defined once (2026-12-17, task 18)
-
-`roz/urc_protocol.schema.json` (JSON Schema) defines every packet between a URC and Roz, and
-`roz/urc_protocol.py` checks one (stdlib only). Both are identical copies of
-urc-large/protocol/: change them there, then copy both here. `tests/test_protocol.py` checks
-everything Roz sends (categories, missions, telemetry, sensors, servos, control, busy,
-shutdown), feeds every URC message's example through `process_urc_packet`, and checks the
-copy matches urc-large when it's checked out alongside. Reference: urc-large/docs/protocol.md.
-Roz sends `obstacle` as a string ("-----"), the Crawler as 0/1; the URC now shows either as text.
-
-## One URC in control (2026-12-17)
-
-Jon: one URC controls Roz; switching to another needs a handover. `roz/control.py`: the first URC
-heard has control and keeps it between missions; another asks (CONTROL-REQUEST), the controller
-allows or refuses (CONTROL-ANSWER); a controller not heard for 10 s (URCs say HELLO every 2 s)
-loses control to the next URC heard. A handover during a mission ends it. Only the controller's
-packets reach the robot; others are told who has control. Packets carry "urc" (bridge: the MAC;
-web: web-<page id>); Roz's carry "to" (URCLinks adds the controller). SENSORS-START during a
-mission is answered "busy". Tests: `tests/test_control.py`, plus two in test_roz.py.
-**Needs the new bridge files (urc-large/peer/urc_peer) on Roz's bridge.** Packets from an old
-bridge carry no "urc", and are let through as before.
-
-## Mission start resets the servos (2026-12-17)
-
-Jon: whatever the URC changes on a servo must not carry into a run; Roz goes back to its own
-defaults when a mission starts. Permanent changes would need their own mechanism (for example,
-letting the SERVOS screen bake a value into Roz's setup). `Robot.restore_servo_defaults()` runs at
-every mission start, before standing up. Today the screens change only torque enable, so it drops
-any queued torque requests and turns every servo on, holding the present pose. **Anything the URC
-can change later must be reset there too.** Test: `test_mission_start_restores_servo_defaults`.
+"both halves of the gait cycle" rule gets a real score, if the basement run still shows false front
+turns. The analysis's "likely phantom" rule flagged a real chair leg tonight: worth checking it
+against the labels too.
 
 ## Where we left off (2026-12-16, evening)
 
@@ -220,7 +186,7 @@ The head uses the full 16×16 SPAD array (27° cone). Set the front sensor (and 
 - Check the 15 ms timing budget still gives stable readings with the smaller ROI; increase if not.
 **Done when:** the card test confirms direction and the forward sensor no longer sees the floor at normal head pitch.
 
-**Status (2026-12-20): head firmware 5 built and tested on the desktop, not yet flashed.** Registers 58-67 hold each range sensor's ROI (centre SPAD and size, as the VL53L1X keeps them); the head sets a changed one before the sensor's next read and refuses one that doesn't fit on the array (`roi_fits`). It starts with the whole array, as before. The driver's `set_roi` (from ST's ULD) moves the centre back to 199 whenever a side is over 10 SPADs, so a 16 x 8 half was impossible through it; `set_roi_centre_and_size` keeps it. The SPAD numbering checks against ST's people-counting halves (167, 231); the 16 x 8 halves are `top` 195 and `bottom` 60 (`roz/roi.py`), named for the SPAD table, not where they look. `Roz.RANGE_ROI` sets them at start-up (empty for now), the run header records any ROI that isn't the whole array as `range_roi`, and `tools/range_roi.py` is the card test (robot checklist step 6). `tests/test_head_roi.py` runs the head's ROI handling with stand-ins for its hardware.
+**Status (2026-12-20, evening): head firmware 5 flashed; card test done, the front and 45-degree sensors use the `top` half (see "Where we left off").** Built and tested on the desktop first: Registers 58-67 hold each range sensor's ROI (centre SPAD and size, as the VL53L1X keeps them); the head sets a changed one before the sensor's next read and refuses one that doesn't fit on the array (`roi_fits`). It starts with the whole array, as before. The driver's `set_roi` (from ST's ULD) moves the centre back to 199 whenever a side is over 10 SPADs, so a 16 x 8 half was impossible through it; `set_roi_centre_and_size` keeps it. The SPAD numbering checks against ST's people-counting halves (167, 231); the 16 x 8 halves are `top` 195 and `bottom` 60 (`roz/roi.py`), named for the SPAD table, not where they look. `Roz.RANGE_ROI` sets them at start-up (empty for now), the run header records any ROI that isn't the whole array as `range_roi`, and `tools/range_roi.py` is the card test (robot checklist step 6). `tests/test_head_roi.py` runs the head's ROI handling with stand-ins for its hardware.
 
 ### 5. Head firmware: publish optical flow surface quality
 Only accumulated flow X/Y is published today. Add the PMW3901 surface quality (SQUAL) as a new control table register.
@@ -278,6 +244,8 @@ Using logs with SQUAL:
 - Turn in place: flow vs yaw, to see rotation contamination.
 - Raw flow while walking: size of the stride bob, to pick an averaging window.
 **Done when:** a short written verdict on whether flow can drive stuck detection, with the window length and SQUAL threshold to use.
+
+**Note (2026-12-20, evening):** on the bright white kitchen tile in the evening the flow saw about 0.05 counts per mm forward (Y), against 2.1 in the 09:15 run, with SQUAL fine and no reads dropped, so SQUAL alone doesn't say the flow is blind. Next: the basement floor (Jon), and check the head and flow sensor mount (5 degrees more nose-down after the card test).
 
 ### 8. Stuck detection and recovery
 Detect "commanding forward, not moving": flow first (if task 7 says yes), backed by unchanging forward range and an IMU rocking pattern with no net heading change.
