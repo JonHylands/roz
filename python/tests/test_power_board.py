@@ -165,7 +165,7 @@ class PowerBoardBusTests(unittest.TestCase):
         (params, error), = [reply_body(r) for r in self.port.sent]
         self.assertEqual(error, 0)
         self.assertEqual(len(params), 37)
-        self.assertEqual(params[2], 2)                 # firmware version
+        self.assertEqual(params[2], 3)                 # firmware version
         self.assertEqual(params[3], POWER_BOARD_ID)
         self.assertEqual(params[5], 0)                 # return delay
         self.assertEqual(params[35], 1)                # this read, answered
@@ -201,6 +201,12 @@ class PowerBoardBusTests(unittest.TestCase):
         (params, error), = [reply_body(r) for r in self.port.sent]
         self.assertEqual((params, error), (b'', 0))
         self.assertEqual(self.device.controlTable[25], 1)
+
+    def test_heartbeat_colour_shows_the_access_point(self):
+        self.assertEqual(main.heartbeat_color(False, False), [50, 0, 0])   # battery: red
+        self.assertEqual(main.heartbeat_color(True, False), [0, 0, 50])    # wall: blue
+        self.assertEqual(main.heartbeat_color(False, True), [0, 50, 0])    # access point, battery: green
+        self.assertEqual(main.heartbeat_color(True, True), [0, 50, 50])    # access point, wall: cyan
 
     def test_out_of_range_read_is_an_error(self):
         self.feed(read(30, 10))

@@ -134,6 +134,13 @@ class FiniteStateMachine:
     self.cycleCount += 1
 
 
+def heartbeat_color(wall, access_point):
+  # Red on battery, blue on wall power; green and cyan when the Pi is its own access point.
+  if access_point:
+    return [0, 50, 50] if wall else [0, 50, 0]
+  return [0, 0, 50] if wall else [50, 0, 0]
+
+
 #=============================================
 
 
@@ -150,6 +157,8 @@ CONTROL_BAUD_RATE = 4
 CONTROL_RETURN_DELAY_TIME = 5
 CONTROL_STATUS_RETURN_LEVEL = 16
 
+# The heartbeat's mode (firmware 3), written by the Pi: 0 on a known network, 1 on Roz's own WiFi
+# access point (the heartbeat blinks green on battery, cyan on wall power, instead of red and blue).
 CONTROL_LED = 25
 CONTROL_CELL_1_VOLTAGE = 26
 CONTROL_CELL_2_VOLTAGE = 27
@@ -166,7 +175,8 @@ CONTROL_BAD_CHECKSUMS = 36      # packets on the bus (any device's) dropped for 
 
 CONTROL_TABLE_SIZE = 37
 
-FIRMWARE_VERSION = 2   # 2: the head's fast parser, reads in blocks, garbage collected after a reply
+FIRMWARE_VERSION = 3   # 2: the head's fast parser, reads in blocks, garbage collected after a reply
+                       # 3: register 25 colours the heartbeat for the access point
 
 PACKET_ERROR_RESERVED = 0x80         # Reserved - set to zero
 PACKET_ERROR_INSTRUCTION = 0x40      # Undefined instruction
@@ -385,10 +395,8 @@ class PowerBoard:
     self.heartbeat.set(100, 900)
 
   def handlePoweredUpState(self):
-    if self.powerStatus == 'wall':
-      self.heartbeat.color = [0, 0, 50]
-    else:
-      self.heartbeat.color = [50, 0, 0]
+    self.heartbeat.color = heartbeat_color(self.powerStatus == 'wall',
+                                           self.device.controlTable[CONTROL_LED] == 1)
     self.heartbeat.update()
     if self.switchPin.value():
       self.powerStateMachine.transitionTo(self.poweringDownState)

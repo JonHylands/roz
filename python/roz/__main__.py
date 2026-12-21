@@ -65,6 +65,7 @@ def main():
     robot.stuck_detection = not args.no_stuck
     if not args.sim:
         robot.shutdown_command = ['sudo', '-n', 'shutdown', '-h', 'now']  # the URC's POWER screen
+        robot.phone_clock.command = ['sudo', '-n', 'date', '-u', '-s']    # the clock, from the web URC
     if args.sim:
         if args.world == 'none':
             from .sim import SimInterface

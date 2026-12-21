@@ -64,9 +64,10 @@ VIDEO_EXTENSIONS = ('.webm', '.mp4')
 class URCWebServer:
 
     def __init__(self, robot, on_packet, web_dir=None, host='0.0.0.0', port=DEFAULT_PORT,
-                 server_name='urc_web', log=None, video_dir=None):
+                 server_name='urc_web', log=None, video_dir=None, on_clock=None):
         self.robot = robot
         self.on_packet = on_packet
+        self.on_clock = on_clock   # called with the phone's time (ms since the epoch) when a page links
         self.web_dir = os.path.abspath(os.path.expanduser(web_dir)) if web_dir else None
         self.video_dir = os.path.abspath(os.path.expanduser(video_dir)) if video_dir else None
         self.video_lock = threading.Lock()
@@ -276,7 +277,7 @@ def make_handler(server):
             if path == '/urc/video':
                 self._video_post()
                 return
-            if path not in ('/urc/send', '/urc/log'):
+            if path not in ('/urc/send', '/urc/log', '/urc/clock'):
                 self.send_error(404)
                 return
             length = int(self.headers.get('Content-Length') or 0)
@@ -284,6 +285,18 @@ def make_handler(server):
                 self.send_error(400, 'bad length')
                 return
             body = self.rfile.read(length)
+            if path == '/urc/clock':
+                # The page's clock when it linked: for a robot with no network time (its own access
+                # point). The robot decides whether to use it; the page doesn't wait to hear.
+                self.send_response(204)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                if server.on_clock is not None:
+                    try:
+                        server.on_clock(json.loads(body).get('ms'))
+                    except Exception as e:
+                        server.log('web URC clock from {}: {}'.format(self.client_address[0], e))
+                return
             if path == '/urc/log':
                 self.send_response(204)
                 self.send_header('Content-Length', '0')

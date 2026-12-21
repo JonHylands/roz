@@ -1,0 +1,15 @@
+# Join a known WiFi network at boot, or become Roz's own access point (see roz-network).
+# Installed by install.sh. Roz itself doesn't wait for it: the web URC listens on every address.
+[Unit]
+Description=Roz WiFi: a known network, else its own access point
+After=dhcpcd.service
+Wants=dhcpcd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/roz-network
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

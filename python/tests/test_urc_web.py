@@ -72,5 +72,21 @@ class VideoUploadTests(unittest.TestCase):
         self.assertEqual(self.request('name=run.webm'), 404)
 
 
+class ClockTests(unittest.TestCase):
+    """/urc/clock: the page posts the phone's time when it links."""
+
+    def test_clock_reaches_the_robot(self):
+        offered = []
+        server = URCWebServer('ROZ', lambda p: None, port=PORT, log=lambda m: None, on_clock=offered.append).start()
+        try:
+            req = urllib.request.Request('http://127.0.0.1:{}/urc/clock'.format(PORT),
+                                         data=json.dumps({'ms': 1798000000000}).encode(), method='POST')
+            with urllib.request.urlopen(req) as f:
+                self.assertEqual(f.status, 204)
+        finally:
+            server.close()
+        self.assertEqual(offered, [1798000000000])
+
+
 if __name__ == '__main__':
     unittest.main()

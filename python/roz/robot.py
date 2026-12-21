@@ -9,6 +9,7 @@ import time
 from . import interface as bus
 from .interface import BioloidInterface, BusError
 from .log import log, log_exception
+from .network import NetworkLight, PhoneClock
 from .sensors import HEAD_BOARD_ID, SensorManager
 from .support import (IKSolution, Metro, Motion, Orientation, Point3D, clamp,
                       round_to, s_curve_factors, st_round)
@@ -436,6 +437,8 @@ class Robot:
         # What halts the Pi when the URC asks. None (the default, and with --sim): Roz only says it would.
         self.shutdown_command = None
         self.pending_torque = []        # (servo id, or None for all; on) from the URC, in order
+        self.network_light = NetworkLight()   # the power board's heartbeat shows the access point
+        self.phone_clock = PhoneClock(busy=lambda: self.mission_started)   # its command set on the Pi
         self.servos_interval_ms = self.SERVOS_INTERVAL_MS  # the URC's SERVOS screen asks for faster
         self.navigator = None
         self.cycle_log = None  # a cyclelog.CycleLog, if the cycle log is running
@@ -511,7 +514,7 @@ class Robot:
                 self.urc_web = URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
                                             port=self.urc_web_port, server_name='roz',
                                             log=lambda message: log(message, 'URC'),
-                                            video_dir=self.urc_video_dir).start()
+                                            video_dir=self.urc_video_dir, on_clock=self.phone_clock.offer).start()
                 links.append(self.urc_web)
             except OSError as e:
                 log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')
@@ -1055,6 +1058,8 @@ class Robot:
                         self.set_torque(on)
                     else:
                         self.set_servo_torque(servo_id, on)
+                if self.interface is not None:
+                    self.network_light.update(self.interface)
                 if self.sensors_streaming and self.urc_interface is not None:
                     # One packet per pass, so the two never go out back to back in one burst.
                     if sensors.check():

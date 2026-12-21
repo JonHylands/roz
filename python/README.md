@@ -40,6 +40,22 @@ After copying new code, `sudo systemctl restart roz`; to run Roz by hand, `sudo 
 first (both can't hold the bus). `systemctl stop` sends Ctrl-C, so Roz closes the bus and the URC
 as it does when interrupted. `journalctl -u roz` has what it printed.
 
+### Networks: home, away, and Roz's own access point
+
+- **Known networks** (`wpa_supplicant.conf`: WIRED, AREA52, CTI-ROBOTICS, and any added): the Pi
+  joins one, and with Tailscale on the Pi, the laptop and the phone, Roz is at
+  `http://roz-pi-zero:8080` on any of them, whatever address it got.
+- **None in range:** `network/roz-network` (a boot service) waits 45 s, then makes the Pi an access
+  point, "Roz", until the next boot: the web URC at `http://192.168.4.1:8080`, `ssh pi@192.168.4.1`.
+  Roz writes the mode (`/run/roz/network-mode`) to the power board's register 25 between missions
+  (`network.py`), and the heartbeat blinks green on battery, cyan on wall, instead of red and blue
+  (power board firmware 3).
+- **Adding a network from there:** `ssh -t pi@192.168.4.1 sudo roz-wifi add "Their Network" --reboot`
+  (it asks for the password). A wrong password brings the access point back, so try again.
+  `roz-wifi list`, `remove`, `status`, and `ap on`/`off` (the access point every boot, to test).
+- **Install:** copy `network/` to the Pi and run `sudo ./install.sh` there at home (it installs
+  hostapd and dnsmasq, and asks for the access point's password, kept in `/etc/roz/ap.conf`).
+
 The web URC's camera pane (`urc-large/web/README.md`) sends its recordings to
 `logs/videos` (beside `logs/runs`), each with a `.json` of when its stretches were recorded.
 `tools/pull_logs.sh` copies the Pi's `logs/runs` and `logs/videos` into `Roz/logs` on the laptop
@@ -87,6 +103,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `receiver.py` | (new) desktop side of the cycle log stream (and the live viewer with `--live`) |
 | `stuck.py` | (new) stuck detection from the IMU, front range and optical flow, and the escape (task 8) |
 | `scan.py` | (new) the 270 degree head-sweep range scan the escape uses, from the old rPi Python's LIDAR scan |
+| `network.py` | (new) the power board's heartbeat shows Roz's own WiFi access point (from `network/roz-network`) |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
 | `roi.py` | (new) the range sensors' regions of interest (head firmware 5, task 4): presets and the head's registers; `Roz.RANGE_ROI` sets them at start-up, `tools/range_roi.py` is the card test |
 

@@ -7,6 +7,27 @@ Background and reasoning live in the planning docs:
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
 
+## Away from home: WiFi (2026-12-21): written, to install on the bench
+
+Decided with Jon: built on Roz now, no longer waiting for Crawler's shared controller. Known
+networks (WIRED, AREA52, CTI-ROBOTICS): Tailscale, so Roz is `http://roz-pi-zero:8080` on any of
+them. None in range: Roz's own access point, the heartbeat green or cyan, `roz-wifi` over SSH to
+add a network. Written and tested on the desktop (`python/network/`, `roz/network.py`, power board
+firmware 3, `/urc/clock` in `urc-large/web`), described in `python/README.md` ("Networks").
+Untested on the Pi. On the bench, at home:
+- [ ] Copy `python/` (with `network/`) to `~/roz-py`, and `urc-large/web` to `~/urc-web` (the clock post).
+- [ ] `cd ~/roz-py/network && sudo ./install.sh` (hostapd, dnsmasq; it asks for the access point's password).
+- [ ] Tailscale: `curl -fsSL https://tailscale.com/install.sh | sh`, `sudo tailscale up` (Jon opens the
+      link), and turn off key expiry for the Pi in the admin console.
+- [ ] Flash the power board (firmware 3) with rshell; check the heartbeat is still red or blue.
+- [ ] `sudo roz-wifi ap on`, reboot: the phone joins "Roz", the web URC at 192.168.4.1:8080, the
+      heartbeat green (cyan on wall), and the log says `clock: phone` if the clock was out. The
+      untested part is `roz-network` taking wlan0 from dhcpcd and wpa_supplicant: if hostapd fails,
+      `journalctl -u roz-network`.
+- [ ] `roz-wifi add` a test network (the phone's hotspot) `--reboot`, then `roz-wifi ap off`.
+- [ ] A wrong password: the access point back within about a minute.
+- [ ] Check tailscaled's CPU on core 0 during a stand run.
+
 ## Where we left off (2026-12-20, late): uncommitted work
 
 Not committed, not on the Pi (all 188 tests pass):

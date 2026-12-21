@@ -1,0 +1,113 @@
+#!/bin/bash
+# roz-network: at boot, join a known WiFi network, or become Roz's own access point.
+#
+# Run once by roz-network.service, as root. It gives wpa_supplicant (started by dhcpcd, as Raspbian
+# 11 does) WAIT_S seconds to join one of the networks in /etc/wpa_supplicant/wpa_supplicant.conf
+# and get an address. If it doesn't, it takes wlan0 over: 192.168.4.1, hostapd and dnsmasq, and
+# the web URC is at http://192.168.4.1:8080 until the next boot. Either way it writes "client" or
+# "ap" to /run/roz/network-mode, which Roz shows on the power board's heartbeat (green or cyan on
+# the access point). `touch /etc/roz/force-ap` makes it start the access point every boot (to test
+# at home); `roz-wifi` adds networks.
+#
+# The access point's name and password are in /etc/roz/ap.conf (from install.sh), not in git:
+#   SSID=Roz  PASSPHRASE=...  CHANNEL=6  WAIT_S=45
+
+set -u
+CONF=/etc/roz/ap.conf
+RUN=/run/roz
+IFACE=wlan0
+ADDRESS=192.168.4.1
+SSID=Roz
+PASSPHRASE=
+CHANNEL=6
+WAIT_S=45
+[ -r "$CONF" ] && . "$CONF"
+
+mkdir -p "$RUN"
+chmod 755 "$RUN"
+
+say() { echo "roz-network: $*"; }
+mode() { echo "$1" > "$RUN/network-mode.tmp" && mv "$RUN/network-mode.tmp" "$RUN/network-mode"; }
+
+joined() {
+    wpa_cli -i "$IFACE" status 2>/dev/null | grep -q '^wpa_state=COMPLETED' &&
+        ip -4 addr show "$IFACE" | grep 'inet ' | grep -vq 'inet 169\.254\.'
+}
+
+if [ ! -e /etc/roz/force-ap ]; then
+    for ((i = 0; i < WAIT_S; i++)); do
+        if joined; then
+            say "joined $(wpa_cli -i "$IFACE" status | sed -n 's/^ssid=//p'), $(ip -4 -o addr show "$IFACE" | awk '{print $4}')"
+            mode client
+            exit 0
+        fi
+        sleep 1
+    done
+    say "no known network after ${WAIT_S}s: starting the access point"
+else
+    say "/etc/roz/force-ap: starting the access point"
+fi
+
+if [ ${#PASSPHRASE} -lt 8 ] || [ ${#PASSPHRASE} -gt 63 ]; then
+    say "ERROR: no PASSPHRASE (8-63 characters) in $CONF: staying off the air"
+    mode client
+    exit 1
+fi
+
+# The country from wpa_supplicant.conf, so the access point uses the same channels.
+COUNTRY=$(sed -n 's/^country=//p' /etc/wpa_supplicant/wpa_supplicant.conf | head -1)
+
+# Take wlan0 from dhcpcd and wpa_supplicant (until the next boot).
+dhcpcd -k "$IFACE" >/dev/null 2>&1
+wpa_cli -i "$IFACE" terminate >/dev/null 2>&1
+sleep 1
+pkill -f "wpa_supplicant.*-i *$IFACE" 2>/dev/null
+rfkill unblock wlan 2>/dev/null
+ip addr flush dev "$IFACE"
+ip addr add "$ADDRESS/24" dev "$IFACE"
+ip link set "$IFACE" up
+
+umask 077
+cat > "$RUN/hostapd.conf" <<EOF
+interface=$IFACE
+driver=nl80211
+ssid=$SSID
+${COUNTRY:+country_code=$COUNTRY}
+hw_mode=g
+channel=$CHANNEL
+ieee80211n=1
+wmm_enabled=1
+auth_algs=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=$PASSPHRASE
+EOF
+umask 022
+
+# No router and no DNS handed out: a phone keeps its mobile data for the internet and reaches Roz
+# on this subnet. "roz" and "roz.lan" answer anyway, for whatever asks dnsmasq.
+cat > "$RUN/dnsmasq.conf" <<EOF
+interface=$IFACE
+bind-interfaces
+except-interface=lo
+dhcp-range=192.168.4.10,192.168.4.50,255.255.255.0,12h
+dhcp-option=3
+dhcp-option=6
+address=/roz/$ADDRESS
+address=/roz.lan/$ADDRESS
+dhcp-leasefile=$RUN/dnsmasq.leases
+pid-file=$RUN/dnsmasq.pid
+EOF
+
+if ! hostapd -B -P "$RUN/hostapd.pid" "$RUN/hostapd.conf"; then
+    say "ERROR: hostapd didn't start (see journalctl -u roz-network)"
+    mode client
+    exit 1
+fi
+if ! dnsmasq --conf-file="$RUN/dnsmasq.conf"; then
+    say "ERROR: dnsmasq didn't start: phones joining get no address (give yours 192.168.4.2 by hand)"
+fi
+mode ap
+say "access point \"$SSID\" on $ADDRESS: web URC at http://$ADDRESS:8080, ssh pi@$ADDRESS"
+exit 0

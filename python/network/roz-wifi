@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""roz-wifi: the WiFi networks the Pi knows, and the access point fallback.
+
+    roz-wifi list                          # the known networks
+    roz-wifi add SSID                      # asks for the password (ssh -t)
+    roz-wifi add SSID PASSWORD [--reboot]  # quote both through ssh (see below)
+    roz-wifi add SSID --open               # a network with no password
+    roz-wifi remove SSID [--reboot]
+    roz-wifi ap on|off                     # start the access point every boot (testing), or not
+    roz-wifi status                        # which network roz-network chose this boot
+    roz-wifi reboot
+
+On Roz's access point, from the laptop or phone:
+    ssh -t pi@192.168.4.1 sudo roz-wifi add "Their Network" --reboot
+or in one go (the outer quotes keep the inner ones for the Pi's shell):
+    ssh pi@192.168.4.1 "sudo roz-wifi add 'Their Network' 'their password' --reboot"
+With a wrong password Roz can't join, so it comes back as the access point: try again.
+
+Only the hashed key (wpa_passphrase's psk) is stored, not the password. The old file is kept as
+wpa_supplicant.conf.bak.
+"""
+
+import argparse
+import getpass
+import os
+import re
+import subprocess
+import sys
+
+CONF = '/etc/wpa_supplicant/wpa_supplicant.conf'
+FORCE_AP = '/etc/roz/force-ap'
+MODE_FILE = '/run/roz/network-mode'
+NETWORK_BLOCK = re.compile(r'^network=\{\n(?:.*\n)*?\}\n?', re.M)
+
+
+def ssid_of(block):
+    match = re.search(r'^\s*ssid="(.*)"\s*$', block, re.M)
+    if match:
+        return match.group(1)
+    match = re.search(r'^\s*ssid=([0-9a-fA-F]+)\s*$', block, re.M)   # hex, for odd characters
+    return bytes.fromhex(match.group(1)).decode('utf-8', 'replace') if match else None
+
+
+def blocks(text):
+    return [m.group(0) for m in NETWORK_BLOCK.finditer(text)]
+
+
+def without(text, ssid):
+    """The file with that network's blocks taken out, and how many there were."""
+    removed = [b for b in blocks(text) if ssid_of(b) == ssid]
+    for block in removed:
+        text = text.replace(block, '')
+    return re.sub(r'\n{3,}', '\n\n', text), len(removed)
+
+
+def new_block(ssid, password, priority):
+    if password is None:
+        lines = ['\tssid="{}"'.format(ssid), '\tkey_mgmt=NONE']
+    else:
+        out = subprocess.run(['wpa_passphrase', ssid, password], check=True,
+                             capture_output=True, text=True).stdout
+        lines = [line for line in out.splitlines()[1:-1] if not line.strip().startswith('#psk=')]
+    lines.append('\tpriority={}'.format(priority))
+    return 'network={\n' + '\n'.join(lines) + '\n}\n'
+
+
+def write(text):
+    with open(CONF) as f:
+        old = f.read()
+    with open(CONF + '.bak', 'w') as f:
+        f.write(old)
+    os.chmod(CONF + '.bak', 0o600)
+    with open(CONF + '.tmp', 'w') as f:
+        f.write(text)
+    os.chmod(CONF + '.tmp', 0o600)
+    os.replace(CONF + '.tmp', CONF)
+
+
+def reboot():
+    # A few seconds' grace, so the ssh command returns first; roz.service shuts the bus down cleanly.
+    subprocess.run(['systemd-run', '--on-active=3', '/bin/systemctl', 'reboot'], check=True,
+                   capture_output=True)
+    print('Rebooting in 3 s. On the new network: http://roz-pi-zero:8080 (Tailscale); if Roz '
+          "can't join, it's back as the access point in about a minute.")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='roz-wifi', description="The WiFi networks Roz's Pi knows.")
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('list')
+    sub.add_parser('status')
+    sub.add_parser('reboot')
+    add = sub.add_parser('add')
+    add.add_argument('ssid')
+    add.add_argument('password', nargs='?')
+    add.add_argument('--open', action='store_true', help='no password')
+    add.add_argument('--priority', type=int, default=5, help='higher is tried first (default %(default)s)')
+    add.add_argument('--reboot', action='store_true')
+    remove = sub.add_parser('remove')
+    remove.add_argument('ssid')
+    remove.add_argument('--reboot', action='store_true')
+    ap = sub.add_parser('ap')
+    ap.add_argument('state', choices=['on', 'off'])
+    args = parser.parse_args()
+
+    if args.command == 'status':
+        try:
+            with open(MODE_FILE) as f:
+                mode = f.read().strip()
+        except OSError:
+            mode = 'unknown (roz-network has not run)'
+        print('this boot:', {'ap': "Roz's own access point", 'client': 'a known network'}.get(mode, mode))
+        print('access point every boot:', 'yes' if os.path.exists(FORCE_AP) else 'no')
+        return
+    if os.geteuid() != 0:
+        os.execvp('sudo', ['sudo', sys.executable] + sys.argv)
+    if args.command == 'reboot':
+        reboot()
+        return
+    if args.command == 'ap':
+        if args.state == 'on':
+            os.makedirs(os.path.dirname(FORCE_AP), exist_ok=True)
+            open(FORCE_AP, 'w').close()
+            print('The access point starts every boot (roz-wifi ap off to undo).')
+        else:
+            if os.path.exists(FORCE_AP):
+                os.remove(FORCE_AP)
+            print('Known networks first again, the access point only when none is in range.')
+        return
+
+    with open(CONF) as f:
+        text = f.read()
+    if args.command == 'list':
+        for block in blocks(text):
+            priority = re.search(r'^\s*priority=(-?\d+)', block, re.M)
+            kind = 'open' if 'key_mgmt=NONE' in block else 'password'
+            print('{}  ({}{})'.format(ssid_of(block), kind, ', priority ' + priority.group(1) if priority else ''))
+        return
+    if args.command == 'remove':
+        text, count = without(text, args.ssid)
+        if not count:
+            sys.exit('No network called "{}" (roz-wifi list)'.format(args.ssid))
+        write(text)
+        print('Removed "{}".'.format(args.ssid))
+    elif args.command == 'add':
+        password = args.password
+        if args.open:
+            if password is not None:
+                sys.exit('--open takes no password')
+        elif password is None:
+            if not sys.stdin.isatty():
+                sys.exit('No password given: add one, or --open; for a prompt, use ssh -t')
+            password = getpass.getpass('Password for "{}": '.format(args.ssid))
+        if password is not None and not 8 <= len(password) <= 63:
+            sys.exit('A WPA password has 8 to 63 characters (this one has {})'.format(len(password)))
+        text, replaced = without(text, args.ssid)
+        write(text.rstrip('\n') + '\n\n' + new_block(args.ssid, password, args.priority))
+        print('{} "{}".'.format('Updated' if replaced else 'Added', args.ssid))
+    if args.reboot:
+        reboot()
+    else:
+        print('Reboot to join it: roz-wifi reboot')
+
+
+if __name__ == '__main__':
+    main()
