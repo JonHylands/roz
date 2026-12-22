@@ -93,6 +93,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `robot.py` | Robot, Roz, Servo, RobotJoint, RobotHead/Tail, RozLeg, Gait, GaitGenerator, PoseTransition |
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
 | `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Limit Sweep, Dancing |
+| `dances.py` | (new) dances to songs the phone plays (the web URC's `js/song.js`, `songs/songs.json`): "I'm Roz", a timeline of poses on the song's beats, one leg lifted and waved in the breakdown |
 | `fsm.py` | FSMState, FiniteStateMachine |
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`); URCLinks (it and the web URC) |
 | `urc_web.py` | The web URC's server: its files, and the same packets over HTTP (a copy of urc-large/web/urc_web.py) |
@@ -275,3 +276,14 @@ at the end), with Jon's agreement.
   nose meets the floor long before the legs run out (Jon), so every Limit Sweep pose raises the head
   as far as it needs (`bodylimits.lift_head`; the head's geometry from Jon). It goes
   to each limit, worked out at the start from Roz's own limits, and logs what sets each one.
+
+- Dances (new, 2026-12-22): the Dances category's "I'm Roz" dances to Jon's song, which the phone
+  plays: the web URC fetches the song named for the mission in `songs/songs.json` when the run
+  screen opens, starts it on the tap that starts the mission and pauses it with the mission. The
+  dance (`roz/dances.py`) times itself by the clock from that tap, not by counting cycles (a
+  pause counts as one cycle), so it keeps to the song's beat (110 a minute, found from the
+  recording). `ImRozNavigator.LEAD_S` sets it ahead of the song if a video shows Roz late. In the
+  breakdown the LF foot lifts and waves (`BodyPose.foot_up`, `RozLeg.foot_offset`), the body first
+  shifted over the other three feet; `bodylimits` checks the balance (`BALANCE_MARGIN_MM` inside
+  their triangle, the centre of mass a guessed 10 mm ahead of the body's centre). The mp3 isn't
+  in git: copy it into `urc-large/web/songs/`.

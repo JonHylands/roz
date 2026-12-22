@@ -639,8 +639,14 @@ class BodyPose:
     are degrees. All of these were checked on the robot with the Range Sweep (2026-12-22, on video:
     the tail base from the video, with the phone moving, so the least certain).
 
-    The body IK's offsets move the feet, so forward and right go in with their signs flipped."""
-    FIELDS = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw', 'head_yaw', 'head_pitch', 'tail_base', 'tail_end')
+    The body IK's offsets move the feet, so forward and right go in with their signs flipped.
+
+    foot_forward, foot_right and foot_up (mm) move one foot, FOOT_LEG's, from where it stands: a
+    dance lifts and waves it, the body first shifted over the other three (bodylimits checks the
+    balance). Not in the Smalltalk."""
+    FIELDS = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw', 'head_yaw', 'head_pitch', 'tail_base', 'tail_end',
+              'foot_forward', 'foot_right', 'foot_up')
+    FOOT_LEG = 'LF'
     DEGREES_PER_UNIT = 300 / 1024   # AX-12 servo units
 
     def __init__(self, **values):
@@ -671,6 +677,12 @@ class BodyPose:
         head.pitch_position = st_round(head.PITCH_CENTRE + self.head_pitch / units)
         robot.tail.base_offset = st_round(self.tail_base / units)
         robot.tail.end_offset = st_round(self.tail_end / units)
+        for leg in robot.legs:
+            foot = leg.foot_offset
+            if leg.name == self.FOOT_LEG:
+                foot.x, foot.y, foot.z = self.foot_forward, self.foot_right, -self.foot_up
+            else:
+                foot.x = foot.y = foot.z = 0
 
     def describe(self):
         parts = ['{} {:g}'.format(n.replace('_', ' '), round(getattr(self, n), 1))
@@ -974,6 +986,9 @@ MISSION_CATEGORIES = [
     {'name': 'IK Tests', 'accent': 'AB47BC',
      'desc': 'Standing poses with the feet planted, through the body IK: safe on the bench.',
      'missions': ['Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing']},
+    {'name': 'Dances', 'accent': 'FF7043',
+     'desc': 'Dances to songs, which the phone plays (the web URC). Tap the run screen to start the song and the dance together.',
+     'missions': ["I'm Roz"]},
 ]
 
 MISSION_DESCRIPTIONS = {
@@ -992,6 +1007,8 @@ MISSION_DESCRIPTIONS = {
                    'a time, holding at each end.',
     'Limit Sweep': 'Moves each body axis all the way to the end of its range in the IK, then a crouch '
                    'with pitch and a shift with roll, holding at each end: slowly, to watch for slips.',
+    "I'm Roz": "Dances to Jon's song I'm Roz (about a minute), played by the phone: head bobs, tail wags, lizard "
+               'push-ups, and in the breakdown a front leg lifted and waved.',
     'Dancing': 'Dances to 100 beats a minute with the feet planted: bounce, sway, twist, wag, '
                'circles and a big finish.',
 }
@@ -1009,3 +1026,9 @@ def missions_packet(category):
     names = next((c['missions'] for c in MISSION_CATEGORIES if c['name'] == category), [])
     return {'type': 'missions', 'cat': category,
             'list': [{'name': n, 'desc': MISSION_DESCRIPTIONS.get(n, '')} for n in names if n in MISSIONS]}
+
+
+# The dances (roz/dances.py) build on the IK tests' classes above.
+from .dances import ImRozNavigator   # noqa: E402
+
+MISSIONS["I'm Roz"] = ImRozNavigator

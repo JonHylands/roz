@@ -190,6 +190,9 @@ class RozLeg(RobotAppendage):
         self.gait_generator = None
         self.out_of_reach = False   # the last IK asked for a foot the leg can't reach
         self.reach = None           # the last IK's hip-to-foot distance past the coxa, mm (roz/bodylimits.py)
+        # Moves the foot from where the gait puts it, in the body frame (x forward, y right, z down,
+        # mm): only the dances set it, to lift and wave a leg (not in the Smalltalk).
+        self.foot_offset = Point3D()
 
     @property
     def coxa_joint(self):
@@ -212,10 +215,10 @@ class RozLeg(RobotAppendage):
         self.tibia_joint.set_next_position(solution.tibia)
 
     def do_leg_ik(self, request):
-        gait_end = self.gait_generator.end_position
-        x = self.x_sign * (self.end_position.x + gait_end.x + request.x)
-        y = self.y_sign * (self.end_position.y + gait_end.y + request.y)
-        z = self.end_position.z + gait_end.z + request.z
+        gait_end, foot = self.gait_generator.end_position, self.foot_offset
+        x = self.x_sign * (self.end_position.x + gait_end.x + foot.x + request.x)
+        y = self.y_sign * (self.end_position.y + gait_end.y + foot.y + request.y)
+        z = self.end_position.z + gait_end.z + foot.z + request.z
         coxa, femur, tibia = self.coxa_joint, self.femur_joint, self.tibia_joint
 
         # First, make this a 2DOF problem by solving the coxa.
@@ -1165,6 +1168,11 @@ class Robot:
         if tail is not None and (tail.base_offset or tail.end_offset):
             left.append('tail offsets {} {}'.format(tail.base_offset, tail.end_offset))
             tail.base_offset = tail.end_offset = 0
+        for leg in getattr(self, 'legs', []):
+            foot = leg.foot_offset
+            if foot.x or foot.y or foot.z:
+                left.append('{} foot {:g} {:g} {:g}'.format(leg.name, foot.x, foot.y, foot.z))
+                foot.x = foot.y = foot.z = 0
         if left:
             log('Centred what an unfinished move left: {}'.format(', '.join(left)))
 
@@ -1444,9 +1452,10 @@ class Roz(Robot):
         """Offsets for a leg from body position and orientation (BodyIK after Xan)."""
         gait_end = leg.gait_generator.end_position
         o = self.orientation
-        x = leg.end_position.x + gait_end.x
-        y = leg.end_position.y + gait_end.y
-        z = leg.end_position.z + gait_end.z
+        foot = leg.foot_offset
+        x = leg.end_position.x + gait_end.x + foot.x
+        y = leg.end_position.y + gait_end.y + foot.y
+        z = leg.end_position.z + gait_end.z + foot.z
         x_offset = self.BODY_HALF_LENGTH * leg.x_sign
         y_offset = self.BODY_HALF_WIDTH * leg.y_sign
         cos_b, sin_b = math.cos(o.roll), math.sin(o.roll)

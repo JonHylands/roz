@@ -420,7 +420,7 @@ class URCTests(unittest.TestCase):
         robot.set_navigator_from('No Such Mission')
         self.assertIs(robot.navigator_class, RandomWalkNavigator)
         self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Sidestep', 'Lidar Scan',
-                                         'Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing'})
+                                         'Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing', "I'm Roz"})
 
     def test_telemetry_fits_espnow(self):
         robot = make_robot()
@@ -2215,6 +2215,85 @@ class BodyLimitsTests(unittest.TestCase):
             self.assertIn(field, text)
         for field, other in bodylimits.PAIRS:
             self.assertIn('{} range at each {}'.format(field, other), text)
+
+
+class DanceTests(unittest.TestCase):
+    """roz/dances.py: "I'm Roz", timed by the clock from the tap that starts the song."""
+
+    def run_dance(self, robot):
+        import itertools
+        from roz.dances import ImRozNavigator
+        ticks = itertools.count()
+        navigator = ImRozNavigator(robot, clock=lambda: next(ticks) * robot.CYCLE_TIME_MS / 1000)
+        frames = []
+        with mock.patch('roz.navigators.log'):
+            while not navigator.finished:
+                robot.update()
+                frames.append((navigator.label, navigator.song_s, [s.desired_position for s in robot.servos]))
+                navigator.update()
+        return navigator, frames
+
+    def test_the_beat(self):
+        from roz.dances import Timeline
+        tl = Timeline(110, 0.213)
+        self.assertAlmostEqual(tl.at(0), 0.213)
+        self.assertAlmostEqual(tl.at(12, 3), 0.213 + 50 * 60 / 110)   # "I'm ROZ!" after the silence, 27.49 s
+        self.assertAlmostEqual(tl.at(12, 3), 27.49, places=2)
+
+    def test_it_runs_the_song_and_ends_standing(self):
+        robot = make_robot()
+        navigator, frames = self.run_dance(robot)
+        self.assertGreater(navigator.song_s, 55)
+        self.assertLess(navigator.song_s, 59.6)    # the song is 59.5 s
+        labels = [label for label, _, _ in frames]
+        for label in ('Head bob', 'Tail wag', 'FREEZE', 'Lizard push-ups', 'Lift one leg', 'Wave it high', 'TALL'):
+            self.assertIn(label, labels)
+        robot.update()
+        self.assertEqual([s.desired_position for s in robot.servos], robot.standing_pose())
+        self.assertTrue(all(not (leg.foot_offset.x or leg.foot_offset.y or leg.foot_offset.z) for leg in robot.legs))
+
+    def test_never_jumps(self):
+        """Snappier than the IK tests (the hits): no leg servo more than 20 units in a cycle, head
+        and tail no more than 25."""
+        _, frames = self.run_dance(make_robot())
+        last, legs, others = make_robot().standing_pose(), 0, 0
+        for _, _, now in frames:
+            moves = [abs(a - b) for a, b in zip(now, last)]
+            legs, others, last = max(legs, *moves[:12]), max(others, *moves[12:]), now
+        self.assertLessEqual(legs, 20)
+        self.assertLessEqual(others, 25)
+
+    def test_within_the_measured_limits_balanced_and_off_the_floor(self):
+        """Every pose clear of the measured stops and tables, the legs' reach, the floor (hips,
+        tail, nose) and, with the foot up, balanced over the other three (roz/bodylimits.py)."""
+        from roz import bodylimits
+        from roz.limits import LIMITS_FILE, JointLimits
+        limits = JointLimits.load(LIMITS_FILE)
+        if limits is None:
+            self.skipTest('no measured joint limits yet')
+        from roz.dances import ImRozNavigator
+        robot = make_robot()
+        timeline = ImRozNavigator(robot, clock=lambda: 0).timeline
+        found, lifted, t = set(), 0, 0.0
+        with bodylimits.opened(robot):
+            while t <= timeline.end():
+                pose, label = timeline.pose_at(t)
+                found.update('{} at {:.2f} s: {}'.format(label, t, p) for p in bodylimits.problems(robot, limits, pose))
+                lifted += pose.foot_up > 0
+                t += 0.02
+        self.assertEqual(found, set())
+        self.assertGreater(lifted, 50)   # the leg is up for over a second
+
+    def test_a_pause_counts_as_one_cycle(self):
+        from roz.dances import ImRozNavigator
+        times = iter([0.0, 0.02, 0.04, 30.0, 30.02])   # paused 30 s after the third update
+        navigator = ImRozNavigator(make_robot(), clock=lambda: next(times))
+        song = [navigator.song_time() for _ in range(5)]
+        self.assertEqual([round(s, 2) for s in song], [0.0, 0.02, 0.04, 0.06, 0.08])
+
+    def test_its_category(self):
+        from roz.navigators import missions_packet
+        self.assertEqual([m['name'] for m in missions_packet('Dances')['list']], ["I'm Roz"])
 
 
 class MissionEndTests(unittest.TestCase):

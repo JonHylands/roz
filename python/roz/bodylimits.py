@@ -30,6 +30,13 @@ AXES = {
 }
 PAIRS = (('pitch', 'up'), ('roll', 'right'), ('pitch', 'forward'), ('yaw', 'forward'))
 REACH_MARGIN_MM = 5
+
+# With a foot lifted (BodyPose.foot_up), the body's centre of mass must stay inside the triangle
+# of the other three feet, BALANCE_MARGIN_MM in from its edges. The centre of mass is taken to be
+# COM_FORWARD_MM ahead of the body's centre (the head is heavier than the tail: a guess), moved
+# with the body; its height and the body's tilt are left out.
+BALANCE_MARGIN_MM = 35
+COM_FORWARD_MM = 10
 # The IK's leg pivots stand STANDING_HIP_MM above the floor (the neutral feet are 90 mm below them):
 # heights here are measured from that plane. The robot's bottom plane, the bottoms of the coxa and
 # tail servos, is the lowest part of Roz but the feet (Jon), BOTTOM_MM below it: standing, the nose
@@ -157,6 +164,31 @@ def opened(robot):
         robot.forward_speed, robot.motion.side_speed, robot.rotation_speed = saved_speeds
 
 
+def standing_feet(robot):
+    """Each leg's foot where it stands, in the standing body frame (x forward, y right, mm)."""
+    return {leg.name: (leg.end_position.x + robot.BODY_HALF_LENGTH * leg.x_sign,
+                       leg.end_position.y + robot.BODY_HALF_WIDTH * leg.y_sign) for leg in robot.legs}
+
+
+def balance_margin(robot, pose):
+    """How far (mm) the centre of mass is inside the triangle of the three feet on the floor, with
+    pose's foot lifted (negative: outside). None with every foot down."""
+    if pose.foot_up <= 0:
+        return None
+    feet = standing_feet(robot)
+    support = [p for name, p in feet.items() if name != pose.FOOT_LEG]
+    cx, cy = pose.forward + COM_FORWARD_MM, pose.right
+    centroid = (sum(p[0] for p in support) / 3, sum(p[1] for p in support) / 3)
+    margin = None
+    for i in range(3):
+        (ax, ay), (bx, by) = support[i], support[(i + 1) % 3]
+        length = math.hypot(bx - ax, by - ay)
+        side = lambda px, py: ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / length
+        inside = side(cx, cy) if side(*centroid) > 0 else -side(cx, cy)
+        margin = inside if margin is None else min(margin, inside)
+    return margin
+
+
 def problems(robot, limits, pose):
     """What's wrong with a BodyPose (standing, feet planted), on an opened() robot: a list of short
     reasons, empty if nothing. limits: a JointLimits."""
@@ -166,6 +198,9 @@ def problems(robot, limits, pose):
     robot.head.do_ik()
     robot.tail.do_ik()
     found = []
+    margin = balance_margin(robot, pose)
+    if margin is not None and margin < BALANCE_MARGIN_MM:
+        found.append('balance {} mm in'.format(st_round(margin)))
     longest = robot.FEMUR_LENGTH + robot.TIBIA_LENGTH - REACH_MARGIN_MM
     shortest = abs(robot.FEMUR_LENGTH - robot.TIBIA_LENGTH) + REACH_MARGIN_MM
     for leg in robot.legs:
