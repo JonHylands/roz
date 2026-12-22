@@ -32,14 +32,19 @@ from .support import st_round
 
 BODY = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw')
 MOVES = ('head_yaw', 'head_pitch', 'tail_base', 'tail_end')
+POP_HOLD = 0.3
 
 
 def curve(name, t):
-    """How far (0..1) along a move a fraction t of its time is. 'ease' slow in and out; 'pop'
-    accelerates and stops dead (a hit on the beat); 'out' starts fast and settles."""
+    """How far (0..1) along a move a fraction t of its time is. 'ease' slow in and out; 'pop' a
+    hit and hold: still for the first POP_HOLD of the time (the last pose seen to arrive), then
+    quick, slowing into the pose on the beat; 'out' starts fast and settles.
+
+    (The first 'pop' accelerated all the way and stopped dead: the servos overshot and sprang
+    back, and with the next hit starting at once no move was seen to finish (Jon, 2026-12-22).)"""
     t = min(1.0, max(0.0, t))
     if name == 'pop':
-        return t ** 1.7
+        return ease((t - POP_HOLD) / (1 - POP_HOLD)) if t > POP_HOLD else 0.0
     if name == 'out':
         return 1 - (1 - t) ** 2
     return ease(t)
@@ -326,7 +331,7 @@ class ImRozNavigator(PoseNavigator):
             tl.key(11, beat, 'Lizard push-ups' if beat == 1 else None, up=25, pitch=14, head_pitch=30, curve='pop')
             tl.key(11, beat + 0.5, None, up=-25, pitch=-4, head_pitch=0, curve='out')
         tl.key(11, 4, None, up=-40, head_pitch=-10, tail_end=60, curve='pop')      # the drop
-        tl.hold(12, 2.6, 'Silence')                                                # two silent beats, frozen
+        tl.hold(12, 2.4, 'Silence')                                                # two silent beats, frozen
 
     def chorus(self, tl, first_bar, size):
         """Four lines, each from beat 3 of its bar: "I'm ROZ!" (a pop up tall, the tail flicked),
@@ -338,16 +343,18 @@ class ImRozNavigator(PoseNavigator):
             tl.key(bar, 3.0, label, self.TALL, tail_base=45 * flick[line], head_yaw=-20 * flick[line], curve='pop')
             tl.hold(bar, 4)
             nxt = bar + 1
+            # (The half-beat moves are as big as the servos can finish in time: a move that
+            # completes reads bigger than a larger one cut short.)
             if line == 0:      # Sixteen servos turnin': twists
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Servos turnin', yaw=18 * k * side, head_yaw=-45 * side, up=5,
-                           tail_base=-40 * side, curve='pop')
+                    tl.key(nxt, beat, 'Servos turnin', yaw=12 * k * side, head_yaw=-30 * side, up=5,
+                           tail_base=-30 * side, curve='pop')
             elif line == 1:    # Feel the battery burnin': a shimmy
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Battery burnin', roll=12 * k * side, right=25 * k * side,
-                           tail_end=-50 * side, head_yaw=20 * side, curve='pop')
+                    tl.key(nxt, beat, 'Battery burnin', roll=8 * k * side, right=15 * k * side,
+                           tail_end=-35 * side, head_yaw=15 * side, curve='pop')
             elif line == 2:    # Cold blood, hot gears!: a shiver low, then up hot
                 tl.key(nxt, 1, 'Cold blood', up=-30, head_pitch=-10, tail_end=40, curve='pop')
                 tl.key(nxt, 1.5, None, up=-30, head_pitch=-10, tail_end=-40, curve='pop')
