@@ -28,12 +28,17 @@ Done (commits d05e67f, c609704, d361fca, and the calibration):
   brings a front and rear coxa within a couple of units of touching (left as it is).
 
 Next, in order:
-1. **Body IK limits:** with the measured limits, sweep each body axis (roll, pitch, yaw, forward,
-   sideways, height) in the IK to where the first joint reaches its limit, a foot goes out of
-   reach or an interference table flags a collision, alone and in useful pairs (pitch with height,
-   roll with sideways). Done in the sim, no robot needed. Then a Range Sweep to those limits checks
-   them on the robot, for what the maths can't see (a foot slipping, the body tipping). The IK
-   tests' poses, and later body sway in the gait, then stay inside them.
+1. **Body IK limits: the sim half done (2026-12-22).** `python3 tools/bodylimits.py` (in
+   `python/`) prints each axis alone and the pairs (pitch with height and with forward, roll with
+   sideways, yaw with forward). Alone, from standing: roll and pitch about +-18-19 degrees, yaw +-25;
+   forward and back 93, sideways 61, up 44 and down 80 mm. Nearly every limit is a leg near full
+   stretch, not a joint stop. Down is set by the hips (the coxa servos' bottoms, Roz's lowest part)
+   nearing the floor; pitch nose-up by the tail tip with a straight tail (+14), by the legs with
+   the tail curled up (`bodylimits.CURLED_TAIL_UNITS`, +19.5). **On the robot, next:** the new Limit
+   Sweep mission (IK Tests) goes to each limit and some pair corners, slowly, with the tail curled
+   for pitch and height, logging what sets each end:
+   watch for slipping feet, tipping, the belly or tail touching. Then the IK tests' poses, and later
+   body sway in the gait, stay inside the limits.
 
 ## Away from home: WiFi (2026-12-21): written, to install on the bench
 

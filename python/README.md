@@ -92,7 +92,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `interface.py` | BioloidInterface, BusError (also replaces rPi bus/packet/serial_port) |
 | `robot.py` | Robot, Roz, Servo, RobotJoint, RobotHead/Tail, RozLeg, Gait, GaitGenerator, PoseTransition |
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
-| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Dancing |
+| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Limit Sweep, Dancing |
 | `fsm.py` | FSMState, FiniteStateMachine |
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`); URCLinks (it and the web URC) |
 | `urc_web.py` | The web URC's server: its files, and the same packets over HTTP (a copy of urc-large/web/urc_web.py) |
@@ -106,6 +106,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `network.py` | (new) the power board's heartbeat shows Roz's own WiFi access point (from `network/roz-network`) |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
 | `limits.py` | (new) measured joint limits (`joint_limits.json`, from `tools/calibrate_limits.py`): each joint's own stops, and interference tables for limbs that get in each other's way |
+| `bodylimits.py` | (new) how far each body axis goes in the IK with the feet planted, alone and in pairs, against the measured limits, the legs' reach and the floor (`tools/bodylimits.py` prints it) |
 | `roi.py` | (new) the range sensors' regions of interest (head firmware 5, task 4): presets and the head's registers; `Roz.RANGE_ROI` sets them at start-up, `tools/range_roi.py` is the card test |
 
 ## Run flow
@@ -262,3 +263,13 @@ at the end), with Jon's agreement.
   `centre_head_and_body` resets them. `RobotJoint.clamped` and `RozLeg.out_of_reach` record when
   the last IK hit a joint limit or asked for a foot the leg can't reach; the IK tests log it. The
   joint limits are still the estimates in `JOINT_DEFINITIONS`.
+- Body IK limits (new, 2026-12-22): `roz/bodylimits.py` sweeps each body axis from standing until a
+  joint reaches its measured stop (less the margin), an interference table flags a collision, a
+  leg comes within 5 mm of straight or folded (`RozLeg.reach`, the hip-to-foot distance the last IK
+  used), or a hip or the tail (Tail End pivot or tip) comes within 10 mm of the floor. The IK
+  itself doesn't know about the floor; the coxa servos' bottoms are the lowest part of Roz but the
+  feet, and both tail servos are at their height (Jon). Pitching the nose up drops the tail tip,
+  322 mm behind the centre, much faster than the hips, so the Limit Sweep mission (IK Tests) curls
+  the tail up first for its pitch and height moves (`bodylimits.CURLED_TAIL_UNITS`: like the lying
+  pose's curl, which standing would put the tail end into the RR leg). It goes
+  to each limit, worked out at the start from Roz's own limits, and logs what sets each one.

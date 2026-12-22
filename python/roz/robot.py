@@ -189,6 +189,7 @@ class RozLeg(RobotAppendage):
         self.gait = None
         self.gait_generator = None
         self.out_of_reach = False   # the last IK asked for a foot the leg can't reach
+        self.reach = None           # the last IK's hip-to-foot distance past the coxa, mm (roz/bodylimits.py)
 
     @property
     def coxa_joint(self):
@@ -222,6 +223,7 @@ class RozLeg(RobotAppendage):
         answer.coxa = coxa.angle_to_position(math.atan2(x, y))
         true_x = st_round(math.sqrt(x * x + y * y)) - coxa.length
         im = st_round(math.sqrt(true_x * true_x + z * z))  # length of the imaginary leg
+        self.reach = im
 
         # Femur angle above the horizon...
         q1 = -math.atan2(z, true_x)
