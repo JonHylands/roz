@@ -278,12 +278,10 @@ at the end), with Jon's agreement.
   to each limit, worked out at the start from Roz's own limits, and logs what sets each one.
 
 - Dances (new, 2026-12-22): the Dances category's "I'm Roz" dances to Jon's song, which the phone
-  plays: the web URC fetches the song named for the mission in `songs/songs.json` when the run
-  screen opens, starts it on the tap that starts the mission and pauses it with the mission. The
-  dance (`roz/dances.py`) times itself by the clock from that tap, not by counting cycles (a
-  pause counts as one cycle), so it keeps to the song's beat (110 a minute, found from the
-  recording). `ImRozNavigator.LEAD_S` sets it ahead of the song if a video shows Roz late. In the
-  breakdown the LF foot lifts and waves (`BodyPose.foot_up`, `RozLeg.foot_offset`), the body first
-  shifted over the other three feet; `bodylimits` checks the balance (`BALANCE_MARGIN_MM` inside
-  their triangle, the centre of mass a guessed 10 mm ahead of the body's centre). The mp3 isn't
-  in git: copy it into `urc-large/web/songs/`.
+  plays (the web URC's `js/song.js`, `songs/songs.json`). The dance (`roz/dances.py`) follows the
+  run clock from the tap that starts the song (`Robot.run_seconds`); `offset_ms` in `songs.json`
+  shifts the song against Roz. Its key poses are fitted to Roz's limits before Roz stands up, a
+  governor keeps every servo within what it can do each cycle, and in the breakdown the LF leg is
+  raised in joint space (`RozLeg.raised`) and waved, the body shifted over the other three feet
+  (`bodylimits` checks the balance). The whole story, the open sync question and the analysis
+  tools: `docs/dance-notes.md`. The mp3 isn't in git: copy it into `urc-large/web/songs/`.
