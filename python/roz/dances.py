@@ -396,12 +396,14 @@ class ImRozNavigator(PoseNavigator):
         tl.key(24, 1, None, self.TALL, yaw=-18, head_yaw=50, tail_base=40, curve='pop')
         tl.key(24, 2, None, self.TALL, yaw=18, head_yaw=-50, tail_base=-40, curve='pop')
         tl.key(24, 3, 'Ta-da', up=30, pitch=10, head_pitch=40, head_yaw=25, tail_base=-45, tail_end=80, curve='pop')
-        tl.hold(25, 1.5)
+        tl.hold(25, 1)
 
     def outro(self, tl):
-        """...I'm Roz.: a nod, and back to standing."""
-        tl.key(25, 2.25, "I'm Roz", up=5, head_pitch=-15, head_yaw=15, curve='pop')
-        tl.key(25, 3, None, up=5, head_pitch=10)
+        """...I'm Roz.: the head lift of every other "I'm ROZ!" (Jon: the last one had a nod instead),
+        held, and back to standing."""
+        tl.key(25, 1.75, None, up=-10, head_pitch=-20)                    # down, to lift from
+        tl.key(25, 2.25, "I'm Roz", self.TALL, curve='pop')
+        tl.hold(25, 4)
         tl.key(26, 2, 'Bow out', BodyPose())
         tl.hold(26, 3)
 
