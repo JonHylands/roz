@@ -1,11 +1,38 @@
 # Roz work list (for Claude Code sessions)
 
-Updated 2026-12-20 (evening): see "Where we left off" just below. (The plan below was written 2026-12-14, at commit 5825c18.) Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
+Updated 2026-12-22: see "IK tests and joint limits" just below, then "Where we left off". (The plan below was written 2026-12-14, at commit 5825c18.) Current focus: **reliable walking on the current hardware.** Mapping, the remote UI and the next-gen hardware come after.
 
 Background and reasoning live in the planning docs:
 - Roz walking reliability (test runs, metrics, failure modes)
 - Roz mapping design (a copy is in `docs/mapping-design.md`)
 - Roz next-gen hardware notes
+
+## IK tests and joint limits (2026-12-22)
+
+Done (commits d05e67f, c609704, d361fca):
+- **IK Tests category:** Stretching, Range Sweep and Dancing pose the body, head and tail with the
+  feet planted. All three ran on the robot. Range Sweep confirmed every sign: roll + lowers the
+  right side, pitch + raises the nose, yaw + twists right, head pitch + is up, tail base + is right.
+- **Bus noise found and fixed:** the old Tail End servo's motor corrupted bus packets under load
+  (lost head reads in the IK tests). `tools/tailnoise.py --push` measured it; a new cable and the
+  other socket made no difference; a spare servo (renumbered from 12 to 15) is clean.
+- **Stuck USB2AX:** bus writes time out after 0.2 s; a stuck USB2AX shows "USB2AX stuck" on the
+  run screen instead of a silent hang. Fix: shut the Pi down, replug it.
+- **Calibrate Limits tool:** `tools/calibrate_limits.py` (see its docstring). Only LF Coxa is
+  measured so far (393-806); a front leg swung forward hits the head.
+
+Next, in order:
+1. **Full joint calibration (Jon, on the stand):** own stops for all 16 joints, then the
+   interference pairs. Results on the Pi in `~/roz-calibration/joint_limits.json`.
+2. **Bring the limits in:** copy that file to `python/roz/joint_limits.json`; check the measured
+   limits against the walking gait's range (a limit inside a stride would start clamping it);
+   commit and deploy.
+3. **Body IK limits:** with the measured limits, sweep each body axis (roll, pitch, yaw, forward,
+   sideways, height) in the IK to where the first joint reaches its limit, a foot goes out of
+   reach or an interference table flags a collision, alone and in useful pairs (pitch with height,
+   roll with sideways). Done in the sim, no robot needed. Then a Range Sweep to those limits checks
+   them on the robot, for what the maths can't see (a foot slipping, the body tipping). The IK
+   tests' poses, and later body sway in the gait, then stay inside them.
 
 ## Away from home: WiFi (2026-12-21): written, to install on the bench
 
