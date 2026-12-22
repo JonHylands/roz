@@ -2,7 +2,7 @@
 forward, right, up: BodyPose's terms) swept out from standing to where the first thing goes wrong:
 a joint reaches its measured stop (less the margin), a joint would hit another limb (an
 interference table, less the margin), a foot goes out of reach (within REACH_MARGIN_MM of the
-leg straight or folded), a hip (coxa pivot) comes within HIP_CLEARANCE_MM of the floor (the IK
+leg straight or folded), a hip (the bottom of a coxa servo) comes within HIP_CLEARANCE_MM of the floor (the IK
 itself would happily put the body through it), or the tail's Tail End pivot or tip comes within
 TAIL_CLEARANCE_MM of it (pitching the nose up drops the tail tip, 322 mm behind the centre, by
 far more than the hips: curled up as in the lying pose, the part nearest the floor is much
@@ -30,21 +30,55 @@ AXES = {
 }
 PAIRS = (('pitch', 'up'), ('roll', 'right'), ('pitch', 'forward'), ('yaw', 'forward'))
 REACH_MARGIN_MM = 5
-# The coxa pivots stand STANDING_HIP_MM above the floor (the neutral feet are 90 mm below them).
-# The bottoms of the coxa servos are the lowest part of Roz but the feet (Jon), so HIP_CLEARANCE_MM
-# is just a margin. The head isn't checked against the floor.
+# The IK's leg pivots stand STANDING_HIP_MM above the floor (the neutral feet are 90 mm below them):
+# heights here are measured from that plane. The robot's bottom plane, the bottoms of the coxa and
+# tail servos, is the lowest part of Roz but the feet (Jon), BOTTOM_MM below it: standing, the nose
+# is about 95 mm off the floor and 40 mm above the bottom plane (Jon, 2026-12-22), so the bottom
+# stands about 55 mm up. HIP_CLEARANCE_MM is just a margin.
 STANDING_HIP_MM = 90
+BOTTOM_MM = STANDING_HIP_MM - (95 - 40)
 HIP_CLEARANCE_MM = 10
 
 
 # The tail in the body frame (x forward, y right, mm), from world.SimParameters (Jon): the Tail
 # Base pivot 123 mm behind the centre, the Tail End pivot 65 mm further, the tip 134 past that.
-# Both tail servos are at the coxa servos' height (Jon): TAIL_HEIGHT_MM above the coxa pivots.
+# Both tail servos are at the coxa servos' height (Jon): their bottoms on the bottom plane.
 TAIL_BASE_X = -123
 TAIL_FIRST_MM = 65
 TAIL_SECOND_MM = 134
-TAIL_HEIGHT_MM = 0
+TAIL_HEIGHT_MM = -BOTTOM_MM
 TAIL_CLEARANCE_MM = 10
+
+# The head (Jon, 2026-12-22): the Head Pitch axis 110 mm ahead of the centre (16 mm above the
+# body's top); with the head level (Head Pitch 511) the nose tip, its lowest point, 175 mm ahead of
+# the axis and 16 mm below it, standing NOSE_STANDING_MM off the floor (Jon), which places the
+# axis. Nose down, the nose meets the floor long before the legs run out, so the Limit Sweep
+# raises the head (lift_head) to keep it NOSE_LIFT_MM up. Crouching, the bottom plane meets the
+# floor first (the nose is 40 mm above it). Head Yaw is taken to turn about the same point.
+NOSE_STANDING_MM = 95
+NOSE = (175, -16)                      # from the axis, head level
+HEAD_PIVOT = (110, NOSE_STANDING_MM - STANDING_HIP_MM - NOSE[1])   # x forward, z up from the coxa pivots' plane
+NOSE_CLEARANCE_MM = 10
+NOSE_LIFT_MM = 25
+HEAD_LIFT_MOST = 60                    # degrees of head up lift_head will use
+
+
+def nose_height(pose):
+    """The nose tip's height above the floor (mm) in a BodyPose (head_pitch + up, head_yaw + right)."""
+    a = math.radians(pose.head_pitch)
+    reach = NOSE[0] * math.cos(a) - NOSE[1] * math.sin(a)
+    z = HEAD_PIVOT[1] + NOSE[0] * math.sin(a) + NOSE[1] * math.cos(a)
+    yaw = math.radians(pose.head_yaw)
+    return height_at(pose, HEAD_PIVOT[0] + reach * math.cos(yaw), reach * math.sin(yaw), z)
+
+
+def lift_head(pose):
+    """pose with the head raised, a degree at a time, until the nose is NOSE_LIFT_MM up (never
+    lowered; at most HEAD_LIFT_MOST degrees)."""
+    head = pose.head_pitch
+    while nose_height(pose + BodyPose(head_pitch=head - pose.head_pitch)) < NOSE_LIFT_MM and head < HEAD_LIFT_MOST:
+        head += 1
+    return pose + BodyPose(head_pitch=head - pose.head_pitch)
 
 
 def height_at(pose, x, y, z=0):
@@ -67,18 +101,20 @@ def tail_points(pose):
 
 
 def hip_heights(robot, pose):
-    """Each leg's coxa pivot height above the floor (mm) in a BodyPose: + pitch raises the nose,
+    """The bottom of each leg's coxa servo: its height above the floor (mm) in a BodyPose: + pitch raises the nose,
     + roll lowers the right side, + up raises the body (as BodyPose)."""
-    return {leg.name: height_at(pose, leg.x_sign * robot.BODY_HALF_LENGTH, leg.y_sign * robot.BODY_HALF_WIDTH)
+    return {leg.name: height_at(pose, leg.x_sign * robot.BODY_HALF_LENGTH, leg.y_sign * robot.BODY_HALF_WIDTH, -BOTTOM_MM)
             for leg in robot.legs}
 
 
 # The tail curled up out of the way for pitching the nose up, in servo units from 511 (Tail Base,
 # Tail End): like the lying pose's curl (-190, +480; Jon), but that one, with the rear coxas
-# standing, would put the tail end into the RR leg (the tables). Of the curls that leave pitch
-# limited by the legs alone, with 20 and 30 units to spare each way, the one nearest the lying
-# pose's (a search, 2026-12-22). Tests check it still does with the measured limits.
+# standing, would put the tail end into the RR leg (the tables). Nose up, the tail still meets the
+# floor first (its servos' bottoms stand only about 55 mm up): curled, at about +12.5 degrees
+# against +8 straight. Only swinging the whole tail out to the right, its tip past the RR foot,
+# does better (+18), and that isn't worth it. (A search over the curls, 2026-12-22.)
 CURLED_TAIL_UNITS = (-80, 350)
+TAIL_CURLED_FOR = ('pitch', 'up')   # the sweeps the Limit Sweep curls the tail for
 
 
 def curled_tail():
@@ -141,6 +177,9 @@ def problems(robot, limits, pose):
         h = height_at(pose, x, y, TAIL_HEIGHT_MM)
         if h < TAIL_CLEARANCE_MM:
             found.append('{} {} mm up'.format(name, st_round(h)))
+    h = nose_height(pose)
+    if h < NOSE_CLEARANCE_MM:
+        found.append('nose {} mm up'.format(st_round(h)))
     positions = {name: j.servo.desired_position for name, j in robot.joints.items()}
     for name, (lo, hi) in limits.stops.items():
         if not lo + limits.margin <= positions[name] <= hi - limits.margin:
@@ -150,54 +189,63 @@ def problems(robot, limits, pose):
     return found
 
 
-def axis_limit(robot, limits, field, sign, base=None):
+def axis_limit(robot, limits, field, sign, base=None, head=False):
     """The furthest a body axis goes (sign +1 or -1) from base (a BodyPose, standing if None)
     with nothing wrong, stepping out by AXES' step: (value, the reasons at the next step).
-    (None, reasons) if base itself has something wrong."""
+    (None, reasons) if base itself has something wrong. head: raise the head as each pose needs
+    (lift_head), as the Limit Sweep does."""
     step, furthest, _ = AXES[field]
     base = base or BodyPose()
-    reasons = problems(robot, limits, base)
+    fix = lift_head if head else (lambda pose: pose)
+    reasons = problems(robot, limits, fix(base))
     if reasons:
         return None, reasons
     start = getattr(base, field)
     good, n = start, 1
     while n * step <= furthest:
         value = start + sign * n * step
-        reasons = problems(robot, limits, base + BodyPose(**{field: value - start}))
+        reasons = problems(robot, limits, fix(base + BodyPose(**{field: value - start})))
         if reasons:
             return good, reasons
         good, n = value, n + 1
     return good, []
 
 
-def single_limits(robot, limits):
-    """{field: (low, high, low reasons, high reasons)} for each axis alone, from standing."""
+def single_limits(robot, limits, base=None, head=False):
+    """{field: (low, high, low reasons, high reasons)} for each axis alone, from base (standing)."""
     answer = {}
     with opened(robot):
         for field in AXES:
-            high, high_reasons = axis_limit(robot, limits, field, 1)
-            low, low_reasons = axis_limit(robot, limits, field, -1)
+            high, high_reasons = axis_limit(robot, limits, field, 1, base, head)
+            low, low_reasons = axis_limit(robot, limits, field, -1, base, head)
             answer[field] = (low, high, low_reasons, high_reasons)
     return answer
 
 
-def pair_limits(robot, limits, field, other, other_step=None):
+def pair_limits(robot, limits, field, other, other_step=None, extra=None, head=False):
     """One axis's range at each value of another (from that one's own limits, in other_step
     steps, default 10 times its sweep step): [(other value, low, high, low reasons, high reasons)].
-    low and high are None where the pose at that other value has a problem already."""
+    low and high are None where the pose at that other value has a problem already. extra: a
+    BodyPose added to every pose (the tail curled, say); head: raise the head as needed."""
     step = other_step or AXES[other][0] * 10
+    extra = extra or BodyPose()
     rows = []
     with opened(robot):
-        lo, _ = axis_limit(robot, limits, other, -1)
-        hi, _ = axis_limit(robot, limits, other, 1)
+        lo, _ = axis_limit(robot, limits, other, -1, extra, head)
+        hi, _ = axis_limit(robot, limits, other, 1, extra, head)
         value = -int(-lo // step) * step   # the first multiple of step at or past lo
         while value <= hi:
-            base = BodyPose(**{other: value})
-            high, high_reasons = axis_limit(robot, limits, field, 1, base)
-            low, low_reasons = axis_limit(robot, limits, field, -1, base)
+            base = extra + BodyPose(**{other: value})
+            high, high_reasons = axis_limit(robot, limits, field, 1, base, head)
+            low, low_reasons = axis_limit(robot, limits, field, -1, base, head)
             rows.append((value, low, high, low_reasons, high_reasons))
             value += step
     return rows
+
+
+def sweep_base(field):
+    """What the Limit Sweep adds to a sweep of field: the tail curled for pitch and height."""
+    return curled_tail() if field in TAIL_CURLED_FOR else BodyPose()
 
 
 def describe_reasons(reasons, most=2):
@@ -210,21 +258,38 @@ def describe_reasons(reasons, most=2):
 def report(robot, limits):
     """The tables as text."""
     lines = ['Body IK limits (feet planted, standing; measured stops and tables, margin {} units;'
-             ' reach margin {} mm; hips {} and tail {} mm off the floor)'.format(
-                 limits.margin, REACH_MARGIN_MM, HIP_CLEARANCE_MM, TAIL_CLEARANCE_MM), '']
-    singles = single_limits(robot, limits)
-    for field, (low, high, low_reasons, high_reasons) in singles.items():
-        unit = AXES[field][2]
-        lines.append('{:8} {:+7g} .. {:+g} {}'.format(field, low, high, unit))
-        lines.append('{:8}   -: {}'.format('', describe_reasons(low_reasons)))
-        lines.append('{:8}   +: {}'.format('', describe_reasons(high_reasons)))
+             ' reach margin {} mm; hips {}, tail {} and nose {} mm off the floor)'.format(
+                 limits.margin, REACH_MARGIN_MM, HIP_CLEARANCE_MM, TAIL_CLEARANCE_MM, NOSE_CLEARANCE_MM)]
+
+    def singles(title, sweep):
+        lines.extend(['', title])
+        for field in AXES:
+            base = sweep_base(field) if sweep else BodyPose()
+            with opened(robot):
+                high, high_reasons = axis_limit(robot, limits, field, 1, base, sweep)
+                low, low_reasons = axis_limit(robot, limits, field, -1, base, sweep)
+            unit = AXES[field][2]
+            heads = ''
+            if sweep:
+                ups = [lift_head(base + BodyPose(**{field: v})).head_pitch for v in (low, high)]
+                if any(ups):
+                    heads = '   (head up {:g} / {:g} deg)'.format(*ups)
+            lines.append('{:8} {:+7g} .. {:+g} {}{}'.format(field, low, high, unit, heads))
+            lines.append('{:8}   -: {}'.format('', describe_reasons(low_reasons)))
+            lines.append('{:8}   +: {}'.format('', describe_reasons(high_reasons)))
+
+    singles('Alone, head level and tail straight:', False)
+    singles('Alone, as the Limit Sweep does it (tail curled for pitch and height, head raised as needed):', True)
     for field, other in PAIRS:
-        lines += ['', '{} range at each {} ({} / {}):'.format(field, other, AXES[field][2], AXES[other][2])]
-        for value, low, high, low_reasons, high_reasons in pair_limits(robot, limits, field, other):
+        lines += ['', '{} range at each {} ({} / {}), as the Limit Sweep:'.format(
+            field, other, AXES[field][2], AXES[other][2])]
+        extra = sweep_base(field) + sweep_base(other) if field in TAIL_CURLED_FOR or other in TAIL_CURLED_FOR else BodyPose()
+        if field in TAIL_CURLED_FOR and other in TAIL_CURLED_FOR:
+            extra = curled_tail()
+        for value, low, high, low_reasons, high_reasons in pair_limits(robot, limits, field, other, extra=extra, head=True):
             if low is None:
                 lines.append('  {} {:+5g}: none ({})'.format(other, value, describe_reasons(low_reasons)))
                 continue
             lines.append('  {} {:+5g}: {:+6g} .. {:+6g}   - {}   + {}'.format(
                 other, value, low, high, describe_reasons(low_reasons, 1), describe_reasons(high_reasons, 1)))
-    return '\n'.join(lines)
-
+    return '\n'.join(lines) + '\n'

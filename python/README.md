@@ -266,10 +266,12 @@ at the end), with Jon's agreement.
 - Body IK limits (new, 2026-12-22): `roz/bodylimits.py` sweeps each body axis from standing until a
   joint reaches its measured stop (less the margin), an interference table flags a collision, a
   leg comes within 5 mm of straight or folded (`RozLeg.reach`, the hip-to-foot distance the last IK
-  used), or a hip or the tail (Tail End pivot or tip) comes within 10 mm of the floor. The IK
+  used), or a hip, the tail (Tail End pivot or tip) or the nose comes within 10 mm of the floor. The IK
   itself doesn't know about the floor; the coxa servos' bottoms are the lowest part of Roz but the
-  feet, and both tail servos are at their height (Jon). Pitching the nose up drops the tail tip,
+  feet, about 55 mm off the floor standing, and both tail servos are at their height (Jon). Pitching the nose up drops the tail tip,
   322 mm behind the centre, much faster than the hips, so the Limit Sweep mission (IK Tests) curls
   the tail up first for its pitch and height moves (`bodylimits.CURLED_TAIL_UNITS`: like the lying
-  pose's curl, which standing would put the tail end into the RR leg). It goes
+  pose's curl, which standing would put the tail end into the RR leg). Nose down or crouched, the
+  nose meets the floor long before the legs run out (Jon), so every Limit Sweep pose raises the head
+  as far as it needs (`bodylimits.lift_head`; the head's geometry from Jon). It goes
   to each limit, worked out at the start from Roz's own limits, and logs what sets each one.

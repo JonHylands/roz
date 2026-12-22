@@ -834,44 +834,44 @@ class RangeSweepNavigator(KeyframeNavigator):
 class LimitSweepNavigator(KeyframeNavigator):
     """Each body axis to the end of its range in the body IK (roz/bodylimits.py, worked out at the
     start from Roz's joint limits: the first joint at its stop less the margin, a limb about to hit
-    another, a leg nearly straight, or a hip near the floor), holding at each end; then the useful
-    pairs at their corners (a crouch with pitch, a shift with roll), the first axis set first. To
-    see on the robot what the maths can't: a foot slipping, the body tipping, a part touching.
-    Slower than the Range Sweep, and each end is logged with what limits it."""
+    another, a leg nearly straight, or a hip, the tail or the nose near the floor), holding at each
+    end; then the useful pairs at their corners (a crouch with pitch, a shift with roll), the first
+    axis set first. To see on the robot what the maths can't: a foot slipping, the body tipping, a
+    part touching. Slower than the Range Sweep, and each end is logged with what limits it.
+
+    Pitching the nose up drops the tail tip toward the floor, so the pitch and height sweeps curl
+    the tail up first (Jon; bodylimits.CURLED_TAIL_UNITS, bringing its furthest-back part from 322
+    mm behind the centre to about 205: nose up to about +12.5 degrees rather than +8). Nose down, or crouched, the nose drops toward the floor, so
+    every pose raises the head as far as it needs (bodylimits.lift_head; Jon)."""
     name = 'Limit Sweep Navigator'
     MOVE_SECONDS = 2.5
     HOLD_SECONDS = 2.0
     # (the axis set first, its value, the axis then swept): the corners worth a look
     CORNERS = (('up', -20, 'pitch'), ('right', -30, 'roll'), ('right', 30, 'roll'), ('forward', 50, 'pitch'))
 
-    # Pitching the nose up drops the tail tip toward the floor: the pitch and height sweeps curl the
-    # tail up first (Jon; bodylimits.CURLED_TAIL_UNITS), bringing the tail's furthest-back part
-    # from 322 mm behind the centre to about 205.
-    TAIL_CURLED_FOR = ('pitch', 'up')
-
     def keyframes(self):
         from . import bodylimits
         robot = self.robot
         limits = robot.joint_limits or bodylimits.estimated_limits(robot)
-        curl = bodylimits.curled_tail()
         frames = []
         with bodylimits.opened(robot):
             for field in bodylimits.AXES:
-                base = curl if field in self.TAIL_CURLED_FOR else BodyPose()
+                base = bodylimits.sweep_base(field)
                 frames += self.curl_frames(base, 'Curl the tail')
                 for sign in (1, -1):
-                    value, reasons = bodylimits.axis_limit(robot, limits, field, sign, base)
+                    value, reasons = bodylimits.axis_limit(robot, limits, field, sign, base, head=True)
                     frames += self.out_and_back(base, field, value, reasons)
                 frames += self.curl_frames(base, 'Straighten the tail', BodyPose())
             for first, first_value, field in self.CORNERS:
-                curled = first in self.TAIL_CURLED_FOR or field in self.TAIL_CURLED_FOR
-                base = BodyPose(**{first: first_value}) + (curl if curled else BodyPose())
+                curled = bodylimits.sweep_base(first) + bodylimits.sweep_base(field)
+                base = BodyPose(**{first: first_value}) + (bodylimits.curled_tail() if curled.tail_end else BodyPose())
+                base = bodylimits.lift_head(base)
                 if bodylimits.problems(robot, limits, base):
                     continue
                 name = '{} {:+g}'.format(first.capitalize(), first_value)
                 frames.append((name, '{} {:+g}'.format(first[:6], first_value), base, self.MOVE_SECONDS, 0.5))
                 for sign in (1, -1):
-                    value, reasons = bodylimits.axis_limit(robot, limits, field, sign, base)
+                    value, reasons = bodylimits.axis_limit(robot, limits, field, sign, base, head=True)
                     frames += self.out_and_back(base, field, value, reasons, name + ', ')
                 frames.append(('{} back'.format(first.capitalize()), 'Stand', BodyPose(), self.MOVE_SECONDS, 0.5))
         return frames
@@ -883,10 +883,11 @@ class LimitSweepNavigator(KeyframeNavigator):
         return [(label, 'Tail', pose if to is None else to, 2.0, 0.3)]
 
     def out_and_back(self, base, field, value, reasons, prefix=''):
-        from .bodylimits import describe_reasons
+        from .bodylimits import describe_reasons, lift_head
         name = field.replace('_', ' ')
-        target = base + BodyPose(**{field: value - getattr(base, field)})
-        label = '{}{} {:+g} (limit: {})'.format(prefix, name, value, describe_reasons(reasons, 1))
+        target = lift_head(base + BodyPose(**{field: value - getattr(base, field)}))
+        head = ', head up {:g}'.format(target.head_pitch) if target.head_pitch != base.head_pitch else ''
+        label = '{}{} {:+g}{} (limit: {})'.format(prefix, name, value, head, describe_reasons(reasons, 1))
         return [(label[0].upper() + label[1:], '{} {:+g}'.format(field[:6], value), target,
                  self.MOVE_SECONDS, self.HOLD_SECONDS),
                 ('{}{} back'.format(prefix, name).capitalize(), 'Back', base, self.MOVE_SECONDS, 0.5)]

@@ -2181,19 +2181,32 @@ class BodyLimitsTests(unittest.TestCase):
         curl = bodylimits.curled_tail()
         with bodylimits.opened(self.robot):
             straight, straight_reasons = bodylimits.axis_limit(self.robot, self.limits, 'pitch', 1)
-            legs_only, reasons = bodylimits.axis_limit(self.robot, self.limits, 'pitch', 1, curl)
-            self.assertFalse([r for r in reasons if 'tail' in r.lower()], reasons)
+            curled_limit, _ = bodylimits.axis_limit(self.robot, self.limits, 'pitch', 1, curl)
             for db in (-20, 0, 20):   # the curl, with room to spare either way
                 for de in (-30, 0, 30):
                     b, e = bodylimits.CURLED_TAIL_UNITS
                     pose = BodyPose(tail_base=(b + db) * BodyPose.DEGREES_PER_UNIT,
                                     tail_end=(e + de) * BodyPose.DEGREES_PER_UNIT)
-                    curled_limit, reasons = bodylimits.axis_limit(self.robot, self.limits, 'pitch', 1, pose)
-                    self.assertEqual(curled_limit, legs_only, (db, de, reasons))
-        self.assertLess(straight, legs_only)
+                    near, reasons = bodylimits.axis_limit(self.robot, self.limits, 'pitch', 1, pose)
+                    self.assertGreater(near, straight + 2, (db, de, reasons))
+        self.assertGreater(curled_limit, straight + 3)
         self.assertIn('tail tip', ' '.join(straight_reasons))
         curled = nose_up + curl
         self.assertGreater(bodylimits.height_at(curled, *bodylimits.tail_points(curled)[1]), heights[1])
+
+    def test_nose_down_the_head_comes_up_to_keep_the_nose_off_the_floor(self):
+        from roz import bodylimits
+        from roz.navigators import BodyPose
+        self.assertEqual(bodylimits.nose_height(BodyPose()), bodylimits.NOSE_STANDING_MM)
+        bow = BodyPose(pitch=-19.5)
+        self.assertLess(bodylimits.nose_height(bow), bodylimits.NOSE_CLEARANCE_MM)
+        lifted = bodylimits.lift_head(bow)
+        self.assertGreater(lifted.head_pitch, 0)
+        self.assertGreaterEqual(bodylimits.nose_height(lifted), bodylimits.NOSE_LIFT_MM)
+        self.assertGreater(bodylimits.nose_height(BodyPose(head_pitch=-1)), bodylimits.NOSE_LIFT_MM)
+        self.assertEqual(bodylimits.lift_head(BodyPose(head_pitch=-5)).head_pitch, -5)   # never lowered
+        with bodylimits.opened(self.robot):   # the head's lift is inside its stops and the tables
+            self.assertEqual(bodylimits.problems(self.robot, self.limits, lifted), [])
 
     def test_the_tool_prints_every_axis_and_pair(self):
         from roz import bodylimits
