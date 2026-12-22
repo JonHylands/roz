@@ -28,6 +28,11 @@ from roz.support import Point, heading_difference, mean_heading, s_curve_factors
 
 log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
 
+# The tests use the estimated joint limits in Roz.JOINT_DEFINITIONS, not the measured ones in
+# roz/joint_limits.json, so the kinematics stay exactly the Smalltalk's. (Set here, at import: every
+# test module is imported before any test runs, so this covers them all.)
+Roz.JOINT_LIMITS_FILE = None
+
 
 def make_robot():
     robot = Roz(urc_port_name=None)
@@ -2000,6 +2005,53 @@ class StuckUSB2AXTests(unittest.TestCase):
                 servo.position = None
             with self.assertRaises(BusError):
                 robot.update_servo_positions()
+
+
+class JointLimitsTests(unittest.TestCase):
+    """Measured joint limits (roz/limits.py, tools/calibrate_limits.py)."""
+
+    DATA = {'margin': 10,
+            'joints': {'LF Coxa': {'stops': [450, 790]}, 'Head Yaw': {'stops': [200, 820]},
+                       'Tail End': {'stops': [500, 510]}},   # too narrow to use: ignored
+            'interference': [{'joint': 'Head Yaw', 'blocker': 'LF Coxa',
+                              'points': [{'blocker': 500, 'stops': [200, 820]},
+                                         {'blocker': 700, 'stops': [200, 620]}]}]}
+
+    def test_interpolate(self):
+        from roz.limits import interpolate
+        points = [(700, (200, 620)), (500, (200, 820))]
+        self.assertEqual(interpolate(points, 600), (200, 720))
+        self.assertEqual(interpolate(points, 400), (200, 820))   # flat past the ends
+        self.assertEqual(interpolate(points, 900), (200, 620))
+
+    def test_measured_stops_replace_the_estimates_with_a_margin(self):
+        path = os.path.join(tempfile.mkdtemp(), 'joint_limits.json')
+        with open(path, 'w') as f:
+            json.dump(self.DATA, f)
+        with mock.patch.object(Roz, 'JOINT_LIMITS_FILE', path):
+            robot = make_robot()
+        joints = robot.joints
+        self.assertEqual((joints['LF Coxa'].min, joints['LF Coxa'].max), (460, 780))
+        self.assertEqual((joints['Head Yaw'].min, joints['Head Yaw'].max), (210, 810))
+        self.assertEqual((joints['Tail End'].min, joints['Tail End'].max), (0, 1023))   # unchanged
+        self.assertEqual((joints['RF Coxa'].min, joints['RF Coxa'].max), (215, 611))   # not measured
+        robot.head.yaw_position = 900
+        robot.head.do_ik()
+        self.assertEqual(joints['Head Yaw'].servo.desired_position, 810)   # the head clamps too
+
+    def test_collisions_follow_the_blocker(self):
+        from roz.limits import JointLimits
+        limits = JointLimits(self.DATA)
+        self.assertEqual(limits.collisions({'Head Yaw': 700, 'LF Coxa': 500}), [])
+        self.assertEqual(limits.collisions({'Head Yaw': 700, 'LF Coxa': 700}),
+                         [('Head Yaw', 'LF Coxa', 700, (210, 610))])
+        self.assertEqual(limits.collisions({'Head Yaw': 700}), [])   # blocker unknown: no call
+
+    def test_no_file_means_the_estimates(self):
+        from roz.limits import JointLimits
+        self.assertIsNone(JointLimits.load(None))
+        self.assertIsNone(JointLimits.load('/nonexistent/joint_limits.json'))
+        self.assertIsNone(make_robot().joint_limits)
 
 
 class MissionEndTests(unittest.TestCase):

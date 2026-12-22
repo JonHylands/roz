@@ -683,7 +683,8 @@ class PoseNavigator(Navigator):
     each cycle (`pose_at`: a BodyPose, a label, a short label and the pose being moved to, which
     the log names when the label changes; or None when done). The body IK runs as usual
     with the speeds at zero, so the gait adds nothing. A joint at its limit, or a foot out of
-    reach, is logged once per label. Ends back at the standing pose."""
+    reach, or (with measured interference tables, roz/limits.py) a joint where it would hit another
+    limb, is logged once per label. Ends back at the standing pose."""
     uses_ik = True
     escape_detour_mm = None
 
@@ -732,6 +733,10 @@ class PoseNavigator(Navigator):
         robot = self.robot
         problems = [leg.name + ' out of reach' for leg in robot.legs if leg.out_of_reach]
         problems += [j.name + ' at its limit' for leg in robot.legs for j in leg.joints if j.clamped]
+        if robot.joint_limits is not None:
+            positions = {name: j.servo.desired_position for name, j in robot.joints.items()}
+            problems += ['{} at {} would hit {} (allowed {}-{} there)'.format(joint, at, blocker, lo, hi)
+                         for joint, blocker, at, (lo, hi) in robot.joint_limits.collisions(positions)]
         for problem in problems:
             if (self.label, problem) not in self.warned:
                 self.warned.add((self.label, problem))

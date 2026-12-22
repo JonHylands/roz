@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from . import interface as bus
+from . import limits
 from .interface import BioloidInterface, BusError
 from .log import log, log_exception
 from .network import NetworkLight, PhoneClock
@@ -140,7 +141,8 @@ class RobotHead(RobotAppendage):
 
     def do_ik(self):
         for joint in self.joints:
-            joint.servo.desired_position = self.yaw_position if joint.name == 'Head Yaw' else self.pitch_position
+            position = self.yaw_position if joint.name == 'Head Yaw' else self.pitch_position
+            joint.servo.desired_position = clamp(position, joint.min, joint.max)
 
 
 class RobotTail(RobotAppendage):
@@ -418,6 +420,9 @@ class Robot:
     # Subclass definition
     SERVO_COUNT = 0
     JOINT_DEFINITIONS = {}
+    # Measured joint limits (roz/limits.py, tools/calibrate_limits.py), over the estimates in
+    # JOINT_DEFINITIONS when the file exists. None: the estimates only (the tests use that).
+    JOINT_LIMITS_FILE = limits.LIMITS_FILE
 
     def __init__(self, port_name=bus.DEFAULT_PORT, urc_port_name=None, interface=None, urc_web_port=None,
                  urc_web_dir=None, urc_video_dir=None):
@@ -432,6 +437,11 @@ class Robot:
         self.urc_control = URCControl(self.send_to_urc, self.on_urc_handover, open_pages=self.open_web_pages)
         self.urc_web = None
         self.joints = {name: RobotJoint(name, *definition) for name, definition in self.JOINT_DEFINITIONS.items()}
+        self.joint_limits = limits.JointLimits.load(self.JOINT_LIMITS_FILE)
+        if self.joint_limits is not None:
+            measured = self.joint_limits.apply(self.joints)
+            log('Joint limits: {} measured, {} interference tables, margin {}'.format(
+                len(measured), len(self.joint_limits.tables), self.joint_limits.margin))
         self.motion = Motion()
         self.orientation = Orientation()
         self.run_ik = True

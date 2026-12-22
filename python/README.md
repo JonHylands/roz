@@ -105,6 +105,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `scan.py` | (new) the 270 degree head-sweep range scan the escape uses, from the old rPi Python's LIDAR scan |
 | `network.py` | (new) the power board's heartbeat shows Roz's own WiFi access point (from `network/roz-network`) |
 | `analyse.py` | (new) walking metrics from cycle logs, for test runs and baselines (task 2) |
+| `limits.py` | (new) measured joint limits (`joint_limits.json`, from `tools/calibrate_limits.py`): each joint's own stops, and interference tables for limbs that get in each other's way |
 | `roi.py` | (new) the range sensors' regions of interest (head firmware 5, task 4): presets and the head's registers; `Roz.RANGE_ROI` sets them at start-up, `tools/range_roi.py` is the card test |
 
 ## Run flow
@@ -232,6 +233,12 @@ at the end), with Jon's agreement.
   the head yaw and the tail's curl (`Roz.centre_head_and_body`). A mission ended mid-scan used to
   leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).
   The Smalltalk had no scan.
+- Measured joint limits (new, 2026-12-22): `tools/calibrate_limits.py` guides Jon joint by joint
+  on the stand (each servo limp in turn, moved by hand to both ends). When `roz/joint_limits.json`
+  exists, its stops replace the estimates in `JOINT_DEFINITIONS`, `margin` (10 units) inside, so
+  the IK and the head and tail clamp short of them; with no file, the estimates as before (the
+  tests always use the estimates). Its interference tables (the head against the front coxas, the
+  tail against the rear coxas) only warn for now: the IK tests log a pose that would collide.
 - Bus writes time out after 0.2 s (`BioloidInterface.WRITE_TIMEOUT_S`; a write normally takes about
   1 ms) and raise `BusError.STUCK`. On 2026-12-22 the USB2AX stopped taking data (even on a freshly
   opened port; a replug with the Pi shut down fixed it) and the first write blocked forever: Roz
