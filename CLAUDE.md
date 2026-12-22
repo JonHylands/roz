@@ -38,4 +38,4 @@ two Linux machines that share this folder through Dropbox.
   navigators use `(bearing - 90) % 360`. A positive `rotation_speed` decreases yaw.
 - Servo lists are ordered by servo id 1..16. The standing pose is computed by `standing_pose()`
   (the IK at rest), so it always matches where the gait starts.
-- Telemetry to the URC must stay under the 250-byte ESP-NOW limit.
+- Roz is driven only by the web URC (a phone browser on `~/urc-web`, a copy of `../urc-large/web`, served by `roz/urc_web.py`); ESP-NOW and its 250-byte limit no longer apply to Roz.
