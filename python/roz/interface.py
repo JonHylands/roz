@@ -55,6 +55,7 @@ def find_bus_port(fixed=FIXED_NAME, by_id=BY_ID, fallback=FALLBACK_PORT):
 
 class BusError(Exception):
     TIMEOUT = -1        # short or missing response
+    STUCK = -2          # the USB2AX took no data (see BioloidInterface.WRITE_TIMEOUT_S)
     RANGE = -3          # value we refused to send
 
     def __init__(self, code, message=''):
@@ -79,6 +80,10 @@ def build_packet(dev_id, instruction, params=b''):
 
 
 class BioloidInterface:
+    # A write normally takes about 1 ms. Without a timeout a stuck USB2AX, which takes no data
+    # until it is replugged (2026-12-22: even a freshly opened port timed out), blocked the first
+    # write forever: Roz hung at a mission start while the URC showed the mission running.
+    WRITE_TIMEOUT_S = 0.2
 
     def __init__(self, port_name=DEFAULT_PORT, baud=1_000_000, timeout_ms=10):
         import serial
@@ -87,7 +92,9 @@ class BioloidInterface:
             robot_log.log('Servo bus on {}'.format(port_name), 'Bus')
         self.port_name = port_name
         self.default_timeout = timeout_ms / 1000.0
-        self.port = serial.Serial(port=port_name, baudrate=baud, timeout=self.default_timeout)
+        self.port = serial.Serial(port=port_name, baudrate=baud, timeout=self.default_timeout,
+                                  write_timeout=self.WRITE_TIMEOUT_S)
+        self.stuck = False   # a write timed out: only a replug (with the Pi shut down) clears it
 
     def close(self):
         if self.port is not None:
@@ -96,9 +103,20 @@ class BioloidInterface:
 
     # -- low level ------------------------------------------------------------
 
+    def _write(self, packet):
+        import serial
+        try:
+            self.port.write(packet)
+        except serial.SerialTimeoutException:
+            if not self.stuck:
+                robot_log.log('ERROR: the USB2AX took no data for {:g} ms: it is stuck. Shut the Pi down, '
+                              'then replug it.'.format(self.WRITE_TIMEOUT_S * 1000), 'Bus')
+            self.stuck = True
+            raise BusError(BusError.STUCK, 'the USB2AX took no data (stuck)')
+
     def _send(self, packet):
         self.port.reset_input_buffer()  # drop any stale bytes before a new exchange
-        self.port.write(packet)
+        self._write(packet)
 
     def _read_status(self, dev_id, param_count, timeout=None):
         """Read a status packet and return its parameter bytes."""
@@ -158,7 +176,7 @@ class BioloidInterface:
                 raise BusError(BusError.RANGE, 'SYNC_WRITE: servo {} desired position out of range: {}'.format(
                     servo.id, position))
             params += bytes([servo.id]) + struct.pack('<H', position)
-        self.port.write(build_packet(BROADCAST_ID, SYNC_WRITE, params))
+        self._write(build_packet(BROADCAST_ID, SYNC_WRITE, params))
 
     def sync_read(self, ids, address, length, timeout_ms=None):
         """Read the same registers from several servos in one exchange: the USB2AX reads each in

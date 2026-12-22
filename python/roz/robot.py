@@ -771,6 +771,8 @@ class Robot:
             try:
                 blocks = sync_read([servo.id for servo in servos], bus.AX_PRESENT_POSITION, 2)
             except BusError as e:
+                if self.bus_stuck:
+                    return   # one at a time would only time out too, 0.2 s each
                 log('ERROR Sync Read of servo positions - {} (reading them one at a time)'.format(e))
             else:
                 missed = []
@@ -784,11 +786,16 @@ class Robot:
             servo.update_position(self.interface)
             time.sleep(0.002)
 
+    @property
+    def bus_stuck(self):
+        """True once a write to the USB2AX timed out: it takes no data until it is replugged."""
+        return getattr(self.interface, 'stuck', False)
+
     def update_servo_positions(self):
         """Read present position of every servo, retrying; raises BusError if some never answer."""
         needing_update = self.servos
         for _ in range(10):
-            if not needing_update:
+            if not needing_update or self.bus_stuck:
                 break
             self._update_positions_once(needing_update)
             needing_update = [s for s in needing_update if s.position is None]
@@ -936,7 +943,7 @@ class Robot:
             'pos': [round(location.x, 1), round(location.y, 1)],
             't_pos': [round(target.x, 1), round(target.y, 1)],
             't_name': '' if name in (None, 'None') else name,  # the URC: an empty name is no target
-            'nav': self.navigator.telemetry_description,
+            'nav': 'USB2AX stuck' if self.bus_stuck else self.navigator.telemetry_description,
             'obstacle': self.sensor_manager.obstacle_description(),
         }
         if self.voltage is not None:
@@ -1064,6 +1071,11 @@ class Robot:
         while not self.mission_started and not self.shutdown_requested:
             requests, self.pending_torque = self.pending_torque, []
             servos.interval = self.servos_interval_ms
+            if self.bus_stuck:
+                if requests:
+                    log('URC: torque changes ignored: the USB2AX is stuck', 'URC')
+                time.sleep(0.1)
+                continue
             try:
                 for servo_id, on in requests:
                     if servo_id is None:
@@ -1162,7 +1174,10 @@ class Robot:
                 if self.shutdown_requested:
                     break
                 self.restore_servo_defaults()
-                self.stand_up()
+                if self.bus_stuck:
+                    log('ERROR: not standing up: the USB2AX is stuck (the run screen says so)')
+                else:
+                    self.stand_up()
                 self.run_with(self.navigator_class(self))
                 if self.shutdown_requested:
                     break
@@ -1210,13 +1225,21 @@ class Robot:
         next_start = time.monotonic()
         stop_at = None if self.mission_seconds is None else next_start + self.mission_seconds
         interrupted = False
+        stuck_logged = False
         try:
             while not navigator.finished:
                 if stop_at is not None and time.monotonic() >= stop_at:
                     log('Mission time limit reached ({} s)'.format(self.mission_seconds))
                     break
                 start = time.monotonic()
-                if not self.paused:
+                if self.bus_stuck:
+                    # No bus work at all: just tell the run screen, until the URC ends the mission.
+                    if not stuck_logged:
+                        log('ERROR: the USB2AX is stuck: the mission does nothing until it is ended')
+                        stuck_logged = True
+                    if telemetry.check():
+                        self.send_telemetry_packet()
+                elif not self.paused:
                     self.update()
                     navigator.update()
                     self.read_next_servo_health()
@@ -1249,6 +1272,9 @@ class Robot:
 
     def end_mission(self, navigator=None):
         """Finish the step, lie down, and turn torque off."""
+        if self.bus_stuck:
+            log('ERROR: not lying down: the USB2AX is stuck. Shut the Pi down, then replug it.')
+            return
         try:
             self.finish_step(navigator)
             self.lie_down()

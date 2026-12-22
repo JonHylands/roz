@@ -1937,6 +1937,71 @@ class ScanHeadSignTests(unittest.TestCase):
         self.assertAlmostEqual(measured, commanded, delta=3)
 
 
+class StuckUSB2AXTests(unittest.TestCase):
+    """2026-12-22: the USB2AX stopped taking data and the first write blocked forever, so Roz hung
+    at a mission start while the URC showed the mission running. Writes now time out."""
+
+    def stuck_bus(self):
+        import serial
+        bus = fake_bus(b'')
+        bus.stuck = False
+
+        def refuse(data):
+            raise serial.SerialTimeoutException('Write timeout')
+        bus.port.write = refuse
+        return bus
+
+    def test_a_write_that_times_out_is_a_bus_error_and_marks_it_stuck(self):
+        bus = self.stuck_bus()
+        with mock.patch('roz.log.log') as logged:
+            for call in (lambda: bus.ping(1), lambda: bus.read_u16(1, 36), lambda: bus.torque_off_all()):
+                with self.assertRaises(BusError) as raised:
+                    call()
+                self.assertEqual(raised.exception.code, BusError.STUCK)
+        self.assertTrue(bus.stuck)
+        self.assertEqual(logged.call_count, 1)   # said once, not on every write
+        robot = make_robot()
+        for servo in robot.servos:
+            servo.desired_position = 511
+        with self.assertRaises(BusError):
+            bus.sync_write_positions(robot.servos)
+
+    def test_the_real_port_has_a_write_timeout(self):
+        from roz.interface import BioloidInterface
+        with mock.patch('serial.Serial') as port:
+            bus = BioloidInterface('/dev/null')
+        self.assertEqual(port.call_args.kwargs['write_timeout'], BioloidInterface.WRITE_TIMEOUT_S)
+        self.assertFalse(bus.stuck)
+
+    def test_a_stuck_bus_mission_does_no_bus_work_and_says_so(self):
+        robot = make_robot()
+        robot.CYCLE_TIME_MS = 5
+        robot.TELEMETRY_INTERVAL_MS = 0
+        robot.interface.stuck = True
+        sent = []
+        robot.urc_interface = mock.Mock(send_packet=sent.append)
+        robot.mission_seconds = 0.1
+        writes = robot.interface.sync_write_count
+        with mock.patch.object(robot.interface, 'read_data', side_effect=AssertionError('read the bus')), \
+                mock.patch.object(robot, 'lie_down', side_effect=AssertionError('lay down')):
+            started = time.monotonic()
+            robot.run_with(StraightNavigator(robot))
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(robot.interface.sync_write_count, writes)
+        self.assertTrue(sent)
+        self.assertTrue(all(p['nav'] == 'USB2AX stuck' for p in sent))
+
+    def test_reading_positions_gives_up_at_once_when_stuck(self):
+        robot = make_robot()
+        robot.interface.stuck = True
+        with mock.patch.object(robot.interface, 'sync_read', side_effect=BusError(BusError.STUCK, 'stuck')), \
+                mock.patch.object(robot.interface, 'read_u16', side_effect=AssertionError('one at a time')):
+            for servo in robot.servos:
+                servo.position = None
+            with self.assertRaises(BusError):
+                robot.update_servo_positions()
+
+
 class MissionEndTests(unittest.TestCase):
 
     def test_lying_pose_within_joint_limits(self):

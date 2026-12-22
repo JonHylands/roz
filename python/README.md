@@ -232,6 +232,13 @@ at the end), with Jon's agreement.
   the head yaw and the tail's curl (`Roz.centre_head_and_body`). A mission ended mid-scan used to
   leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).
   The Smalltalk had no scan.
+- Bus writes time out after 0.2 s (`BioloidInterface.WRITE_TIMEOUT_S`; a write normally takes about
+  1 ms) and raise `BusError.STUCK`. On 2026-12-22 the USB2AX stopped taking data (even on a freshly
+  opened port; a replug with the Pi shut down fixed it) and the first write blocked forever: Roz
+  hung at the mission start while the URC showed the mission running. Now the interface is marked
+  stuck, Roz doesn't stand up or lie down, does no bus work, and its telemetry says
+  `nav: USB2AX stuck` on the run screen until the URC ends the mission. The Smalltalk had no write
+  timeout either.
 - The IK Tests category (new, Jon, 2026-12-22): Stretching, Range Sweep and Dancing pose the body,
   head and tail while standing with the feet planted (`navigators.PoseNavigator`, poses as
   `BodyPose` in body terms). To do that, the body IK now applies `Orientation.height_offset`
