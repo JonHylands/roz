@@ -118,15 +118,44 @@ class ImRozNavigator(PoseNavigator):
     # coxa, not forward: forward, it meets the head (the tables) once the head turns toward it.
     SHIFTED = BodyPose(forward=-50, right=40, up=-10, tail_base=35, head_yaw=-20)
 
-    def __init__(self, robot, clock=time.monotonic):
+    def __init__(self, robot, clock=None):
         super().__init__(robot)
         self.clock = clock
         self.last_clock = None
         self.song_s = 0.0
-        self.timeline = self.choreography()
+        self.timeline = self.cached_timeline(robot)
+
+    _timelines = {}   # the choreography, fitted to a robot's limits: {limits id: Timeline}
+
+    @classmethod
+    def prepare(cls, robot):
+        """Fit the choreography to Roz's limits before Roz stands up (Robot.run): a few seconds on
+        the Pi, which would otherwise come after the tap that starts the song."""
+        cls.cached_timeline(robot)
+
+    @classmethod
+    def cached_timeline(cls, robot):
+        key = (cls, id(robot.joint_limits))
+        if key not in cls._timelines:
+            cls._timelines[key] = cls.__new__(cls).build_for(robot)
+        timeline = cls._timelines[key]
+        timeline.cursor = 1
+        return timeline
+
+    def build_for(self, robot):
+        self.robot = robot
+        return self.choreography()
 
     def song_time(self):
-        now = self.clock()
+        """Seconds into the song: by the robot's run clock, from the tap that started the song
+        (Robot.run_seconds), or without one (a mission run without the URC, the tests) counted here
+        from the first cycle, a pause counting as one cycle."""
+        if self.clock is None:
+            run = self.robot.run_seconds()
+            if run is not None:
+                self.song_s = run
+                return run + self.LEAD_S
+        now = self.clock() if self.clock else time.monotonic()
         if self.last_clock is not None:
             step = now - self.last_clock
             self.song_s += step if step <= self.MAX_STEP_S else self.robot.CYCLE_TIME_MS / 1000
@@ -149,10 +178,8 @@ class ImRozNavigator(PoseNavigator):
         """target, or the pose part of the way to it from the last one, so that no servo moves
         more than the governor allows this cycle: the hits as fast as the servos can go, every
         joint keeping pace (a leg servo falling behind the others slides its foot)."""
-        robot, last = self.robot, getattr(self, 'applied', None)
-        if last is None:
-            self.applied = target
-            return target
+        robot = self.robot
+        last = getattr(self, 'applied', None) or BodyPose()   # from standing: the song may be under way
         before = [s.desired_position for s in robot.servos]
 
         def speed(pose):   # the largest step, as a fraction of what's allowed

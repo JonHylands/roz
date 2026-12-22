@@ -2324,6 +2324,45 @@ class DanceTests(unittest.TestCase):
         from roz.navigators import missions_packet
         self.assertEqual([m['name'] for m in missions_packet('Dances')['list']], ["I'm Roz"])
 
+    def test_the_run_clock_counts_from_the_tap_less_pauses(self):
+        robot = make_robot()
+        now = [100.0]
+        with mock.patch('roz.robot.time.monotonic', lambda: now[0]), mock.patch('roz.robot.log'):
+            robot.process_urc_packet({'type': 'MISSION-STARTED', 'mission_name': "I'm Roz"})
+            self.assertIsNone(robot.run_seconds())
+            robot.set_mission_status(False)     # the tap: the song starts
+            now[0] = 103.0
+            self.assertAlmostEqual(robot.run_seconds(), 3.0)
+            robot.set_mission_status(True)      # paused 10 s
+            now[0] = 113.0
+            self.assertAlmostEqual(robot.run_seconds(), 3.0)
+            robot.set_mission_status(False)
+            now[0] = 114.5
+            self.assertAlmostEqual(robot.run_seconds(), 4.5)
+
+    def test_a_tap_before_roz_is_ready_joins_the_song_where_it_is(self):
+        """The song started 2 s before Roz's first cycle (still standing up): the dance starts 2 s
+        in, on the song's time, getting there no faster than the governor allows."""
+        from roz.dances import ImRozNavigator
+        robot = self.measured_robot()
+        now = [50.0]
+        with mock.patch('roz.robot.time.monotonic', lambda: now[0]), mock.patch('roz.robot.log'), \
+                mock.patch('roz.navigators.log'):
+            robot.process_urc_packet({'type': 'MISSION-STARTED', 'mission_name': "I'm Roz"})
+            robot.set_mission_status(False)
+            now[0] = 52.0
+            navigator = ImRozNavigator(robot)
+            last, legs = robot.standing_pose(), 0
+            for _ in range(50):
+                robot.update()
+                current = [s.desired_position for s in robot.servos]
+                legs = max(legs, *[abs(a - b) for a, b in zip(current[:12], last[:12])])
+                last = current
+                navigator.update()
+                now[0] += 0.02
+            self.assertAlmostEqual(navigator.song_s, 52.98 - 50.0, places=2)
+        self.assertLessEqual(legs, 35)
+
 
 class MissionEndTests(unittest.TestCase):
 

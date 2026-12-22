@@ -474,6 +474,7 @@ class Robot:
         self.orientation = Orientation()
         self.run_ik = True
         self.paused = False
+        self.run_clock_reset()
         self.voltage = None
         self.low_voltage_run = 0   # low voltage readings in a row (check_voltage_and_temperature)
         self.loop_ms = None         # the last mission cycle's work, ms (telemetry's lt)
@@ -910,6 +911,7 @@ class Robot:
                 self.navigator.finished = True
             self.mission_started = False
         elif packet_type == 'MISSION-STARTED':
+            self.run_clock_reset()
             self.set_navigator_from(packet.get('mission_name'))
             self.sensors_streaming = False
             self.mission_started = True
@@ -954,12 +956,33 @@ class Robot:
         self.urc_interface.send_packet(reply)
 
     def set_mission_status(self, paused):
+        now = time.monotonic()
         if paused:
             log('Got URC command - pausing')
             self.paused = True
+            if self.resumed_at is not None:
+                self.run_banked_s += now - self.resumed_at
+                self.resumed_at = None
         else:
             log('Got URC command - resuming')
             self.paused = False
+            if self.resumed_at is None:
+                self.resumed_at = now
+
+    # The run clock: seconds the mission has been running by the URC's taps (from the tap that
+    # started it, less pauses), whatever Roz was doing meanwhile. A song the phone plays from the
+    # same tap keeps this time, so the dances follow it (roz/dances.py): Roz may still be standing
+    # up when the tap comes. None before the first tap (or for a mission run without the URC).
+
+    def run_clock_reset(self):
+        self.resumed_at = None
+        self.run_banked_s = 0.0
+
+    def run_seconds(self):
+        resumed_at = self.resumed_at
+        if resumed_at is None:
+            return self.run_banked_s if self.run_banked_s else None
+        return self.run_banked_s + time.monotonic() - resumed_at
 
     def set_navigator_from(self, mission_name):
         self.mission_name = mission_name
@@ -1220,6 +1243,9 @@ class Robot:
                 if self.shutdown_requested:
                     break
                 self.restore_servo_defaults()
+                prepare = getattr(self.navigator_class, 'prepare', None)
+                if prepare is not None:   # work the mission can do before Roz stands (the dances)
+                    prepare(self)
                 if self.bus_stuck:
                     log('ERROR: not standing up: the USB2AX is stuck (the run screen says so)')
                 else:
