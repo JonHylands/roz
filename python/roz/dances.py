@@ -32,7 +32,7 @@ from .support import st_round
 
 BODY = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw')
 MOVES = ('head_yaw', 'head_pitch', 'tail_base', 'tail_end')
-POP_HOLD = 0.3
+POP_HOLD = 0.15   # (at 0.3, too many hits were too quick to finish)
 
 
 def curve(name, t):
@@ -176,8 +176,11 @@ class ImRozNavigator(PoseNavigator):
 
     # Servo units a cycle the governor allows: about 1600 a second for the legs (an AX-12 runs
     # at most about 2300 unloaded), more for the lighter head and tail.
-    LEG_UNITS_PER_CYCLE = 32
-    OTHER_UNITS_PER_CYCLE = 42
+    # What the servos really manage under load (the 16:00 run's cycle log: the legs 28-32 units a
+    # cycle when asked 32, the head and tail 31-34 when asked 42, the tail falling up to 177 units
+    # behind): asking more only lets one servo fall behind the others, the move cut off.
+    LEG_UNITS_PER_CYCLE = 27
+    OTHER_UNITS_PER_CYCLE = 28
 
     def governed(self, target):
         """target, or the pose part of the way to it from the last one, so that no servo moves
@@ -303,7 +306,7 @@ class ImRozNavigator(PoseNavigator):
         tl.key(6, 4.6, None, base)
         # Tail wag, tail wag, keep it locked in tight
         for beat, side in ((1, 1), (1.5, -1), (2, 1), (2.5, -1)):
-            tl.key(7, beat, 'Tail wag' if beat == 1 else None, base, tail_base=55 * side, tail_end=-40 * side,
+            tl.key(7, beat, 'Tail wag' if beat == 1 else None, base, tail_base=40 * side, tail_end=-30 * side,
                    roll=-6 * side, curve='pop')
         tl.key(7, 3, None, up=-35, tail_end=90, tail_base=-20, head_pitch=-10, curve='pop')   # locked in tight
         tl.hold(7, 4)
@@ -362,26 +365,27 @@ class ImRozNavigator(PoseNavigator):
             else:              # Been walkin' this floor for years!: a strut
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Walkin this floor', forward=35 * k * side, pitch=-8 * side, up=-10,
-                           tail_base=45 * side, head_yaw=-25 * side, curve='pop')
+                    tl.key(nxt, beat, 'Walkin this floor', forward=30 * k * side, pitch=-7 * side, up=-10,
+                           tail_base=40 * side, head_yaw=-25 * side, curve='pop')
             tl.key(nxt, 2.5, None, up=-10, curve='out')
 
     def breakdown(self, tl):
         """Half time from bar 16 beat 3: shift the weight, lift one leg (the foot up, then the whole
         leg swung up to point almost straight up: Jon), wave it high, STAND UP TALL."""
         s = self.SHIFTED
+        # (The words come a bar later than the first version had them: it waved during "lift one
+        # leg" and put the leg down during "wave it high" (Jon).)
         tl.key(16, 4.5, 'Shift the weight', s)                             # over in 1.5 beats
-        tl.hold(17, 2.5)
-        tl.key(17, 3, 'Lift one leg', s, foot_up=60, curve='out')
-        tl.key(17, 4, None, s, foot_up=60, leg_raise=1, head_pitch=30, curve='out')
-        for beat in (1, 1.5, 2, 2.5, 3):                                   # "Wave it high"
-            tl.key(18, beat, 'Wave it high' if beat == 1 else None, s, foot_up=60, leg_raise=1,
+        tl.hold(17, 4.5)
+        tl.key(18, 1, 'Lift one leg', s, foot_up=60, head_pitch=15, curve='out')
+        tl.key(18, 2, None, s, foot_up=60, leg_raise=1, head_pitch=30, curve='out')
+        tl.hold(18, 2.5)
+        for beat in (3, 3.5, 4):                                           # "Wave it high"
+            tl.key(18, beat, 'Wave it high' if beat == 3 else None, s, foot_up=60, leg_raise=1,
                    leg_wave=-35 if beat % 1 == 0 else 0, head_pitch=35, curve='pop')
-        tl.key(18, 3.5, 'Leg down', s, foot_up=60, curve='out')
-        tl.key(18, 4, None, s)                                             # down before the weight goes back
-        tl.key(18, 4.5, None, up=-25)
-        tl.key(19, 1, 'STAND', up=0, curve='pop')
-        tl.key(19, 1.5, 'UP', up=20, head_pitch=20, curve='pop')
+        tl.key(18, 4.5, 'Leg down', s, foot_up=60, up=-25)                 # and crouch, for STAND
+        tl.key(19, 1, 'STAND', s, up=10, head_pitch=25, curve='pop')       # the foot down, the weight
+        tl.key(19, 1.5, 'UP', up=20, head_pitch=20, curve='pop')           # back with UP
         tl.key(19, 2, 'TALL', up=40, head_pitch=40, tail_end=60, curve='pop')
         tl.hold(19, 2.5)
 
