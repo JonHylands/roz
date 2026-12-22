@@ -735,7 +735,7 @@ class PoseNavigator(Navigator):
         problems += [j.name + ' at its limit' for leg in robot.legs for j in leg.joints if j.clamped]
         if robot.joint_limits is not None:
             positions = {name: j.servo.desired_position for name, j in robot.joints.items()}
-            problems += ['{} at {} would hit {} (allowed {}-{} there)'.format(joint, at, blocker, lo, hi)
+            problems += ['{} at {} would hit something (with {} where they are, {}-{})'.format(joint, at, blocker, lo, hi)
                          for joint, blocker, at, (lo, hi) in robot.joint_limits.collisions(positions)]
         for problem in problems:
             if (self.label, problem) not in self.warned:
@@ -813,7 +813,7 @@ class RangeSweepNavigator(KeyframeNavigator):
         ('right', 40, -40, 'body right'),
         ('up', 30, -40, 'body up'),
         ('head_yaw', 45, -45, 'head right'),
-        ('head_pitch', 30, -30, 'head up'),
+        ('head_pitch', 30, -20, 'head up'),   # the head tilts only ~24 degrees down (measured 2026-12-22)
         ('tail_base', 45, -45, 'tail right'),
         ('tail_end', 45, -45, 'tail end right'),
     )

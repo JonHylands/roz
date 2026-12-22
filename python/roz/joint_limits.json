@@ -1,0 +1,1360 @@
+{
+ "margin": 10,
+ "joints": {
+  "LF Coxa": {
+   "stops": [
+    311,
+    807
+   ],
+   "measured": "2026-12-22"
+  },
+  "LF Femur": {
+   "stops": [
+    156,
+    864
+   ],
+   "measured": "2026-12-22"
+  },
+  "LF Tibia": {
+   "stops": [
+    232,
+    872
+   ],
+   "measured": "2026-12-22"
+  },
+  "RF Coxa": {
+   "stops": [
+    223,
+    720
+   ],
+   "measured": "2026-12-22"
+  },
+  "RF Femur": {
+   "stops": [
+    167,
+    862
+   ],
+   "measured": "2026-12-22"
+  },
+  "RF Tibia": {
+   "stops": [
+    164,
+    791
+   ],
+   "measured": "2026-12-22"
+  },
+  "LR Coxa": {
+   "stops": [
+    233,
+    705
+   ],
+   "measured": "2026-12-22"
+  },
+  "LR Femur": {
+   "stops": [
+    162,
+    872
+   ],
+   "measured": "2026-12-22"
+  },
+  "LR Tibia": {
+   "stops": [
+    248,
+    866
+   ],
+   "measured": "2026-12-22"
+  },
+  "RR Coxa": {
+   "stops": [
+    312,
+    821
+   ],
+   "measured": "2026-12-22"
+  },
+  "RR Femur": {
+   "stops": [
+    173,
+    864
+   ],
+   "measured": "2026-12-22"
+  },
+  "RR Tibia": {
+   "stops": [
+    162,
+    771
+   ],
+   "measured": "2026-12-22"
+  },
+  "Head Yaw": {
+   "stops": [
+    311,
+    711
+   ],
+   "measured": "2026-12-22"
+  },
+  "Head Pitch": {
+   "stops": [
+    430,
+    973
+   ],
+   "measured": "2026-12-22"
+  },
+  "Tail Base": {
+   "stops": [
+    165,
+    872
+   ],
+   "measured": "2026-12-22"
+  },
+  "Tail End": {
+   "stops": [
+    51,
+    1011
+   ],
+   "measured": "2026-12-22"
+  }
+ },
+ "interference": [
+  {
+   "joint": "Head Yaw",
+   "blockers": [
+    "Head Pitch",
+    "LF Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "Head Pitch": 445,
+      "LF Coxa": 326
+     },
+     "stops": [
+      261,
+      418
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "LF Coxa": 559
+     },
+     "stops": [
+      261,
+      666
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "LF Coxa": 792
+     },
+     "stops": [
+      283,
+      744
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "LF Coxa": 326
+     },
+     "stops": [
+      327,
+      509
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "LF Coxa": 559
+     },
+     "stops": [
+      328,
+      697
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "LF Coxa": 792
+     },
+     "stops": [
+      324,
+      697
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "LF Coxa": 326
+     },
+     "stops": [
+      452,
+      453
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "LF Coxa": 559
+     },
+     "stops": [
+      440,
+      574
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "LF Coxa": 792
+     },
+     "stops": [
+      440,
+      574
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Head Yaw",
+   "blockers": [
+    "Head Pitch",
+    "RF Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "Head Pitch": 445,
+      "RF Coxa": 238
+     },
+     "stops": [
+      285,
+      763
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "RF Coxa": 472
+     },
+     "stops": [
+      362,
+      735
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "RF Coxa": 705
+     },
+     "stops": [
+      628,
+      735
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "RF Coxa": 238
+     },
+     "stops": [
+      333,
+      679
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "RF Coxa": 472
+     },
+     "stops": [
+      332,
+      689
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "RF Coxa": 705
+     },
+     "stops": [
+      537,
+      686
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "RF Coxa": 238
+     },
+     "stops": [
+      441,
+      574
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "RF Coxa": 472
+     },
+     "stops": [
+      441,
+      574
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "RF Coxa": 705
+     },
+     "stops": [
+      520,
+      574
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "LF Coxa",
+   "blockers": [
+    "Head Pitch",
+    "Head Yaw"
+   ],
+   "points": [
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 326
+     },
+     "stops": [
+      311,
+      807
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 511
+     },
+     "stops": [
+      401,
+      806
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 696
+     },
+     "stops": [
+      618,
+      806
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 326
+     },
+     "stops": [
+      309,
+      807
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 511
+     },
+     "stops": [
+      337,
+      806
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 696
+     },
+     "stops": [
+      405,
+      806
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 326
+     },
+     "stops": [
+      318,
+      807
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 511
+     },
+     "stops": [
+      339,
+      807
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 696
+     },
+     "stops": [
+      363,
+      806
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "RF Coxa",
+   "blockers": [
+    "Head Pitch",
+    "Head Yaw"
+   ],
+   "points": [
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 326
+     },
+     "stops": [
+      219,
+      433
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 511
+     },
+     "stops": [
+      219,
+      618
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 445,
+      "Head Yaw": 696
+     },
+     "stops": [
+      217,
+      721
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 326
+     },
+     "stops": [
+      217,
+      607
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 511
+     },
+     "stops": [
+      219,
+      690
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 702,
+      "Head Yaw": 696
+     },
+     "stops": [
+      219,
+      721
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 326
+     },
+     "stops": [
+      220,
+      667
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 511
+     },
+     "stops": [
+      220,
+      690
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 958,
+      "Head Yaw": 696
+     },
+     "stops": [
+      217,
+      702
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Tail Base",
+   "blockers": [
+    "LR Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "LR Coxa": 248
+     },
+     "stops": [
+      164,
+      872
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 358
+     },
+     "stops": [
+      164,
+      872
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 469
+     },
+     "stops": [
+      230,
+      872
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 580
+     },
+     "stops": [
+      325,
+      872
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 690
+     },
+     "stops": [
+      408,
+      872
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Tail Base",
+   "blockers": [
+    "RR Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "RR Coxa": 327
+     },
+     "stops": [
+      162,
+      521
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 447
+     },
+     "stops": [
+      162,
+      703
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 566
+     },
+     "stops": [
+      164,
+      793
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 686
+     },
+     "stops": [
+      164,
+      865
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 806
+     },
+     "stops": [
+      164,
+      869
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "LR Coxa",
+   "blockers": [
+    "Tail Base"
+   ],
+   "points": [
+    {
+     "at": {
+      "Tail Base": 180
+     },
+     "stops": [
+      223,
+      381
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 349
+     },
+     "stops": [
+      223,
+      600
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518
+     },
+     "stops": [
+      223,
+      701
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 688
+     },
+     "stops": [
+      223,
+      701
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857
+     },
+     "stops": [
+      223,
+      701
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "RR Coxa",
+   "blockers": [
+    "Tail Base"
+   ],
+   "points": [
+    {
+     "at": {
+      "Tail Base": 180
+     },
+     "stops": [
+      312,
+      815
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 349
+     },
+     "stops": [
+      312,
+      815
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518
+     },
+     "stops": [
+      334,
+      811
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 688
+     },
+     "stops": [
+      416,
+      811
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857
+     },
+     "stops": [
+      648,
+      821
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Tail End",
+   "blockers": [
+    "Tail Base",
+    "LR Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "Tail Base": 180,
+      "LR Coxa": 248
+     },
+     "stops": [
+      407,
+      1011
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518,
+      "LR Coxa": 248
+     },
+     "stops": [
+      52,
+      1005
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518,
+      "LR Coxa": 469
+     },
+     "stops": [
+      127,
+      1000
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518,
+      "LR Coxa": 690
+     },
+     "stops": [
+      454,
+      1000
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857,
+      "LR Coxa": 248
+     },
+     "stops": [
+      51,
+      640
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857,
+      "LR Coxa": 469
+     },
+     "stops": [
+      51,
+      628
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857,
+      "LR Coxa": 690
+     },
+     "stops": [
+      53,
+      629
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Tail End",
+   "blockers": [
+    "Tail Base",
+    "RR Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "Tail Base": 180,
+      "RR Coxa": 327
+     },
+     "stops": [
+      367,
+      958
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 180,
+      "RR Coxa": 566
+     },
+     "stops": [
+      555,
+      959
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 180,
+      "RR Coxa": 806
+     },
+     "stops": [
+      555,
+      1012
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518,
+      "RR Coxa": 566
+     },
+     "stops": [
+      52,
+      907
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 518,
+      "RR Coxa": 806
+     },
+     "stops": [
+      52,
+      1003
+     ]
+    },
+    {
+     "at": {
+      "Tail Base": 857,
+      "RR Coxa": 806
+     },
+     "stops": [
+      52,
+      875
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "LR Coxa",
+   "blockers": [
+    "LF Coxa",
+    "LF Femur"
+   ],
+   "points": [
+    {
+     "at": {
+      "LF Coxa": 326,
+      "LF Femur": 171
+     },
+     "stops": [
+      223,
+      707
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 326,
+      "LF Femur": 510
+     },
+     "stops": [
+      223,
+      706
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 326,
+      "LF Femur": 849
+     },
+     "stops": [
+      223,
+      706
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 559,
+      "LF Femur": 171
+     },
+     "stops": [
+      223,
+      706
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 559,
+      "LF Femur": 510
+     },
+     "stops": [
+      223,
+      706
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 559,
+      "LF Femur": 849
+     },
+     "stops": [
+      223,
+      707
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 792,
+      "LF Femur": 171
+     },
+     "stops": [
+      223,
+      707
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 792,
+      "LF Femur": 510
+     },
+     "stops": [
+      265,
+      705
+     ]
+    },
+    {
+     "at": {
+      "LF Coxa": 792,
+      "LF Femur": 849
+     },
+     "stops": [
+      223,
+      706
+     ]
+    }
+   ],
+   "held": [
+    "LR Femur"
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "RR Coxa",
+   "blockers": [
+    "RF Coxa",
+    "RF Femur"
+   ],
+   "points": [
+    {
+     "at": {
+      "RF Coxa": 238,
+      "RF Femur": 182
+     },
+     "stops": [
+      312,
+      819
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 238,
+      "RF Femur": 514
+     },
+     "stops": [
+      312,
+      773
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 238,
+      "RF Femur": 847
+     },
+     "stops": [
+      312,
+      818
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 472,
+      "RF Femur": 182
+     },
+     "stops": [
+      312,
+      811
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 472,
+      "RF Femur": 514
+     },
+     "stops": [
+      312,
+      811
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 472,
+      "RF Femur": 847
+     },
+     "stops": [
+      312,
+      815
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 705,
+      "RF Femur": 182
+     },
+     "stops": [
+      312,
+      815
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 705,
+      "RF Femur": 514
+     },
+     "stops": [
+      312,
+      816
+     ]
+    },
+    {
+     "at": {
+      "RF Coxa": 705,
+      "RF Femur": 847
+     },
+     "stops": [
+      312,
+      816
+     ]
+    }
+   ],
+   "held": [
+    "RR Femur"
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "LF Coxa",
+   "blockers": [
+    "LR Coxa",
+    "LR Femur"
+   ],
+   "points": [
+    {
+     "at": {
+      "LR Coxa": 248,
+      "LR Femur": 177
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 248,
+      "LR Femur": 517
+     },
+     "stops": [
+      312,
+      776
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 248,
+      "LR Femur": 857
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 469,
+      "LR Femur": 177
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 469,
+      "LR Femur": 517
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 469,
+      "LR Femur": 857
+     },
+     "stops": [
+      311,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 690,
+      "LR Femur": 177
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 690,
+      "LR Femur": 517
+     },
+     "stops": [
+      312,
+      807
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 690,
+      "LR Femur": 857
+     },
+     "stops": [
+      312,
+      808
+     ]
+    }
+   ],
+   "held": [
+    "LF Femur"
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "RF Coxa",
+   "blockers": [
+    "RR Coxa",
+    "RR Femur"
+   ],
+   "points": [
+    {
+     "at": {
+      "RR Coxa": 327,
+      "RR Femur": 188
+     },
+     "stops": [
+      219,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 327,
+      "RR Femur": 518
+     },
+     "stops": [
+      217,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 327,
+      "RR Femur": 849
+     },
+     "stops": [
+      217,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 566,
+      "RR Femur": 188
+     },
+     "stops": [
+      217,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 566,
+      "RR Femur": 518
+     },
+     "stops": [
+      217,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 566,
+      "RR Femur": 849
+     },
+     "stops": [
+      216,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 806,
+      "RR Femur": 188
+     },
+     "stops": [
+      216,
+      708
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 806,
+      "RR Femur": 518
+     },
+     "stops": [
+      263,
+      707
+     ]
+    },
+    {
+     "at": {
+      "RR Coxa": 806,
+      "RR Femur": 849
+     },
+     "stops": [
+      218,
+      707
+     ]
+    }
+   ],
+   "held": [
+    "RF Femur"
+   ],
+   "measured": "2026-12-22"
+  }
+ ],
+ "retired": [
+  {
+   "joint": "Tail End",
+   "blockers": [
+    "LR Coxa"
+   ],
+   "points": [
+    {
+     "at": {
+      "LR Coxa": 248
+     },
+     "stops": [
+      294,
+      616
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 358
+     },
+     "stops": [
+      294,
+      757
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 469
+     },
+     "stops": [
+      246,
+      757
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 580
+     },
+     "stops": [
+      246,
+      731
+     ]
+    },
+    {
+     "at": {
+      "LR Coxa": 690
+     },
+     "stops": [
+      190,
+      733
+     ]
+    }
+   ],
+   "measured": "2026-12-22"
+  },
+  {
+   "joint": "Tail End",
+   "blockers": [
+    "RR Coxa"
+   ],
+   "points": []
+  }
+ ]
+}

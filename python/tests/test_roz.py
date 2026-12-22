@@ -2013,16 +2013,27 @@ class JointLimitsTests(unittest.TestCase):
     DATA = {'margin': 10,
             'joints': {'LF Coxa': {'stops': [450, 790]}, 'Head Yaw': {'stops': [200, 820]},
                        'Tail End': {'stops': [500, 510]}},   # too narrow to use: ignored
-            'interference': [{'joint': 'Head Yaw', 'blocker': 'LF Coxa',
-                              'points': [{'blocker': 500, 'stops': [200, 820]},
-                                         {'blocker': 700, 'stops': [200, 620]}]}]}
+            'interference': [{'joint': 'Head Yaw', 'blockers': ['LF Coxa'],
+                              'points': [{'at': {'LF Coxa': 500}, 'stops': [200, 820]},
+                                         {'at': {'LF Coxa': 700}, 'stops': [200, 620]}]}]}
 
-    def test_interpolate(self):
+    def test_interpolate_one_blocker(self):
         from roz.limits import interpolate
-        points = [(700, (200, 620)), (500, (200, 820))]
-        self.assertEqual(interpolate(points, 600), (200, 720))
-        self.assertEqual(interpolate(points, 400), (200, 820))   # flat past the ends
-        self.assertEqual(interpolate(points, 900), (200, 620))
+        points = {(700,): (200, 620), (500,): (200, 820)}
+        self.assertEqual(interpolate(points, (600,)), (200, 720))
+        self.assertEqual(interpolate(points, (400,)), (200, 820))   # flat past the ends
+        self.assertEqual(interpolate(points, (900,)), (200, 620))
+
+    def test_interpolate_a_grid_of_two_blockers(self):
+        """Head yaw's stop against head pitch and a front coxa (Jon: it depends on both)."""
+        from roz.limits import interpolate
+        points = {(400, 500): (200, 800), (400, 700): (200, 600),
+                  (600, 500): (200, 900), (600, 700): (200, 700)}
+        self.assertEqual(interpolate(points, (500, 600)), (200, 750))   # the middle of four
+        self.assertEqual(interpolate(points, (400, 600)), (200, 700))   # along an edge
+        self.assertEqual(interpolate(points, (300, 800)), (200, 600))   # past a corner: flat
+        del points[(600, 700)]
+        self.assertEqual(interpolate(points, (590, 690)), (200, 600))   # a hole: the nearest point
 
     def test_measured_stops_replace_the_estimates_with_a_margin(self):
         path = os.path.join(tempfile.mkdtemp(), 'joint_limits.json')
@@ -2045,6 +2056,12 @@ class JointLimitsTests(unittest.TestCase):
         self.assertEqual(limits.collisions({'Head Yaw': 700, 'LF Coxa': 500}), [])
         self.assertEqual(limits.collisions({'Head Yaw': 700, 'LF Coxa': 700}),
                          [('Head Yaw', 'LF Coxa', 700, (210, 610))])
+        two = JointLimits({'interference': [{'joint': 'Head Yaw', 'blockers': ['Head Pitch', 'LF Coxa'], 'points': [
+            {'at': {'Head Pitch': p, 'LF Coxa': c}, 'stops': [200, top]}
+            for p, c, top in ((400, 500, 800), (400, 700, 600), (600, 500, 900), (600, 700, 700))]}]})
+        self.assertEqual(two.collisions({'Head Yaw': 735, 'Head Pitch': 500, 'LF Coxa': 600}), [])   # 750 less the margin
+        self.assertEqual(two.collisions({'Head Yaw': 735, 'Head Pitch': 400, 'LF Coxa': 600}),
+                         [('Head Yaw', 'Head Pitch+LF Coxa', 735, (210, 690))])
         self.assertEqual(limits.collisions({'Head Yaw': 700}), [])   # blocker unknown: no call
 
     def test_no_file_means_the_estimates(self):
@@ -2052,6 +2069,69 @@ class JointLimitsTests(unittest.TestCase):
         self.assertIsNone(JointLimits.load(None))
         self.assertIsNone(JointLimits.load('/nonexistent/joint_limits.json'))
         self.assertIsNone(make_robot().joint_limits)
+
+
+class MeasuredLimitsTests(unittest.TestCase):
+    """Against the measured limits in roz/joint_limits.json (tools/calibrate_limits.py), when there
+    is one: standing, the walking motions and the IK tests stay inside every joint's measured stops
+    (less the margin) and clear of every interference table. A pose or speed change that would
+    press a joint against a stop, or one limb into another, fails here.
+
+    Interference is checked against contact itself, not the margin: at full speed and the hardest
+    steer (0.75) the gait brings a front coxa and the rear one on its side to within a couple of
+    units of touching (the measured tables, 2026-12-22), and the gait is the Smalltalk's."""
+
+    CONTACT_TOLERANCE = 5   # servo units past the interpolated contact point: within the grid's accuracy
+
+    MOTIONS = [(0, 0, 0), (120, 0, 0), (24, 0, 0), (120, 0, 0.75), (120, 0, -0.75), (0, 0, 0.75),
+               (0, 0, -0.75), (0, 60, 0), (0, -60, 0), (-60, 0, 0), (45, 45, 0), (-45, -45, 0)]
+
+    def setUp(self):
+        from roz.limits import LIMITS_FILE, JointLimits
+        self.limits = JointLimits.load(LIMITS_FILE)
+        if self.limits is None:
+            self.skipTest('no measured joint limits yet')
+        self.contact = JointLimits(dict(self.limits.data, margin=-self.CONTACT_TOLERANCE))
+
+    def raw_robot(self):
+        robot = make_robot()   # the estimates (Roz.JOINT_LIMITS_FILE is None in the tests), opened wide:
+        for joint in robot.joints.values():   # where the IK wants each joint, unclamped
+            joint.min, joint.max = 0, 1023
+        return robot
+
+    def problems(self, robot):
+        frame = {name: j.servo.desired_position for name, j in robot.joints.items()}
+        found = set()
+        for name, (lo, hi) in self.limits.stops.items():
+            if not lo + self.limits.margin <= frame[name] <= hi - self.limits.margin:
+                found.add('{} at {} (stops {}-{})'.format(name, frame[name], lo, hi))
+        found.update('{} at {} hits {}'.format(j, p, b) for j, b, p, _ in self.contact.collisions(frame))
+        return found
+
+    def test_walking_motions(self):
+        for fwd, side, rot in self.MOTIONS:
+            robot = self.raw_robot()
+            robot.forward_speed, robot.motion.side_speed, robot.rotation_speed = fwd, side, rot
+            found = set()
+            for _ in range(robot.gait.step_count * 2):
+                robot.update()
+                found |= self.problems(robot)
+            with self.subTest(fwd=fwd, side=side, rot=rot):
+                self.assertEqual(found, set())
+
+    def test_ik_tests(self):
+        from roz.navigators import DancingNavigator, RangeSweepNavigator, StretchingNavigator
+        for cls in (StretchingNavigator, RangeSweepNavigator, DancingNavigator):
+            robot = self.raw_robot()
+            navigator = cls(robot)
+            found = set()
+            with mock.patch('roz.navigators.log'):
+                while not navigator.finished:
+                    robot.update()
+                    found |= {'{}: {}'.format(navigator.label, p) for p in self.problems(robot)}
+                    navigator.update()
+            with self.subTest(cls.__name__):
+                self.assertEqual(found, set())
 
 
 class MissionEndTests(unittest.TestCase):

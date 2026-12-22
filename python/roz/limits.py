@@ -4,15 +4,18 @@ joint_limits.json (beside this file, in git) holds, in servo units:
 
     {"margin": 10,
      "joints": {"LF Coxa": {"stops": [lo, hi], "measured": "2026-12-22"}, ...},
-     "interference": [{"joint": "Head Yaw", "blocker": "LF Coxa",
-                       "points": [{"blocker": 600, "stops": [lo, hi]}, ...], "measured": ...}, ...]}
+     "interference": [{"joint": "Head Yaw", "blockers": ["Head Pitch", "LF Coxa"],
+                       "points": [{"at": {"Head Pitch": 400, "LF Coxa": 600}, "stops": [lo, hi]}, ...],
+                       "measured": ...}, ...]}
 
 "joints" are each joint's own stops with every other joint at the standing pose. They replace the
 estimates in Roz.JOINT_DEFINITIONS, `margin` inside each stop, so the IK clamps short of them.
 
-"interference" is for limits that depend on where another limb is (the tail is more limited with
-a rear leg swung back, the head with a front leg swung forward): the joint's stops measured with
-the blocker held at a few positions, interpolated between them. For now they only warn (the IK
+"interference" is for limits that depend on where other limbs are (the tail is more limited with
+a rear leg swung back; the head's yaw depends on its pitch and on the front leg on that side: Jon):
+the joint's stops measured with its blockers held on a grid of positions (everything else limp, so
+moved out of the way), interpolated between them. The head's left and right stops each come from
+the table for that side's leg; a joint's range is the overlap of its tables. For now they only warn (the IK
 tests log a pose that would collide); nothing is clamped to them.
 
 Not in the Smalltalk, which used the estimates.
@@ -25,19 +28,41 @@ LIMITS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'joint_li
 DEFAULT_MARGIN = 10   # servo units (about 3 degrees) inside a measured stop
 
 
-def interpolate(points, x):
-    """Stops (lo, hi) at blocker position x, linear between the measured points, held flat past
-    the ends. points: [(blocker position, (lo, hi)), ...]."""
-    points = sorted(points)
-    if x <= points[0][0]:
-        return points[0][1]
-    if x >= points[-1][0]:
-        return points[-1][1]
-    for (x0, (lo0, hi0)), (x1, (lo1, hi1)) in zip(points, points[1:]):
-        if x0 <= x <= x1:
-            t = 0.0 if x1 == x0 else (x - x0) / (x1 - x0)
-            return lo0 + (lo1 - lo0) * t, hi0 + (hi1 - hi0) * t
-    return points[-1][1]
+def interpolate(points, at):
+    """Stops (lo, hi) at blocker positions `at` (a tuple, one per blocker), multilinear between
+    the measured grid points and held flat past its edges. points: {positions tuple: (lo, hi)}.
+    Where the grid has a hole around `at`, the nearest measured point's stops."""
+    axes = [sorted({key[i] for key in points}) for i in range(len(at))]
+    brackets = []   # per blocker: (lower grid value, upper grid value, weight of the upper)
+    for values, x in zip(axes, at):
+        if x <= values[0]:
+            brackets.append((values[0], values[0], 0.0))
+        elif x >= values[-1]:
+            brackets.append((values[-1], values[-1], 0.0))
+        else:
+            upper = next(i for i, v in enumerate(values) if v >= x)
+            x0, x1 = values[upper - 1], values[upper]
+            brackets.append((x0, x1, (x - x0) / (x1 - x0)))
+    lo = hi = 0.0
+    for corner in range(2 ** len(at)):
+        key, weight = [], 1.0
+        for i, (x0, x1, t) in enumerate(brackets):
+            if corner >> i & 1:
+                key.append(x1)
+                weight *= t
+            else:
+                key.append(x0)
+                weight *= 1 - t
+        if weight == 0:
+            continue
+        stops = points.get(tuple(key))
+        if stops is None:   # a hole in the grid: the nearest point
+            spans = [(v[-1] - v[0]) or 1 for v in axes]
+            nearest = min(points, key=lambda k: sum(((a - b) / span) ** 2 for a, b, span in zip(k, at, spans)))
+            return points[nearest]
+        lo += stops[0] * weight
+        hi += stops[1] * weight
+    return lo, hi
 
 
 class JointLimits:
@@ -68,21 +93,23 @@ class JointLimits:
             applied.append(name)
         return applied
 
-    def interference_range(self, table, blocker_position):
-        """(lo, hi) for the table's joint with its blocker at blocker_position, margin inside."""
-        points = [(p['blocker'], tuple(p['stops'])) for p in table['points']]
-        lo, hi = interpolate(points, blocker_position)
+    def interference_range(self, table, positions):
+        """(lo, hi) for the table's joint with its blockers where `positions` has them, margin inside."""
+        blockers = table['blockers']
+        points = {tuple(p['at'][b] for b in blockers): tuple(p['stops']) for p in table['points']}
+        lo, hi = interpolate(points, tuple(positions[b] for b in blockers))
         return lo + self.margin, hi - self.margin
 
     def collisions(self, positions):
-        """Each joint whose position is outside its interference range, given where its blockers
-        are. positions: {joint name: servo position}. Returns [(joint, blocker, position, (lo, hi))]."""
+        """Each joint whose position is outside an interference range, given where that table's
+        blockers are. positions: {joint name: servo position}.
+        Returns [(joint, blockers joined with '+', position, (lo, hi))]."""
         found = []
         for table in self.tables:
-            joint, blocker = table['joint'], table['blocker']
-            if joint not in positions or blocker not in positions:
+            joint, blockers = table['joint'], table['blockers']
+            if joint not in positions or any(b not in positions for b in blockers):
                 continue
-            lo, hi = self.interference_range(table, positions[blocker])
+            lo, hi = self.interference_range(table, positions)
             if not lo <= positions[joint] <= hi:
-                found.append((joint, blocker, positions[joint], (round(lo), round(hi))))
+                found.append((joint, '+'.join(blockers), positions[joint], (round(lo), round(hi))))
         return found

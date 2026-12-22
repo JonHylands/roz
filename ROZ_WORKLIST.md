@@ -9,7 +9,7 @@ Background and reasoning live in the planning docs:
 
 ## IK tests and joint limits (2026-12-22)
 
-Done (commits d05e67f, c609704, d361fca):
+Done (commits d05e67f, c609704, d361fca, and the calibration):
 - **IK Tests category:** Stretching, Range Sweep and Dancing pose the body, head and tail with the
   feet planted. All three ran on the robot. Range Sweep confirmed every sign: roll + lowers the
   right side, pitch + raises the nose, yaw + twists right, head pitch + is up, tail base + is right.
@@ -18,16 +18,17 @@ Done (commits d05e67f, c609704, d361fca):
   other socket made no difference; a spare servo (renumbered from 12 to 15) is clean.
 - **Stuck USB2AX:** bus writes time out after 0.2 s; a stuck USB2AX shows "USB2AX stuck" on the
   run screen instead of a silent hang. Fix: shut the Pi down, replug it.
-- **Calibrate Limits tool:** `tools/calibrate_limits.py` (see its docstring). Only LF Coxa is
-  measured so far (393-806); a front leg swung forward hits the head.
+- **Calibrate Limits tool:** `tools/calibrate_limits.py` (see its docstring).
+- **Full calibration (2026-12-22):** all 16 joints' own stops and 14 interference tables, in
+  `python/roz/joint_limits.json`; Roz uses them in place of the estimates. Head yaw depends on
+  head pitch (pitched right up, the brackets allow almost no yaw) as well as the front coxas; the
+  tail end on the tail base; a front leg swung back meets the rear one swung forward, worst with
+  the femurs level. The walking gait and the IK tests stay inside every stop (Range Sweep's head
+  down cut from 30 to 20 degrees: it only tilts ~21 down); full speed with the hardest steer
+  brings a front and rear coxa within a couple of units of touching (left as it is).
 
 Next, in order:
-1. **Full joint calibration (Jon, on the stand):** own stops for all 16 joints, then the
-   interference pairs. Results on the Pi in `~/roz-calibration/joint_limits.json`.
-2. **Bring the limits in:** copy that file to `python/roz/joint_limits.json`; check the measured
-   limits against the walking gait's range (a limit inside a stride would start clamping it);
-   commit and deploy.
-3. **Body IK limits:** with the measured limits, sweep each body axis (roll, pitch, yaw, forward,
+1. **Body IK limits:** with the measured limits, sweep each body axis (roll, pitch, yaw, forward,
    sideways, height) in the IK to where the first joint reaches its limit, a foot goes out of
    reach or an interference table flags a collision, alone and in useful pairs (pitch with height,
    roll with sideways). Done in the sim, no robot needed. Then a Range Sweep to those limits checks

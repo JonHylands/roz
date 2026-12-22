@@ -2,14 +2,15 @@
 
 The limits in Roz.JOINT_DEFINITIONS are estimates. This measures them, in two stages:
 
-  own           Each joint's own stops, with every other joint holding the standing pose. The
-                joint goes limp; you move it to one end of its travel and press Enter, then the
-                other end and Enter. (Its stop may be another limb in the way: that's what the
-                interference stage maps.)
-  interference  For limbs that get in each other's way (PAIRS below), the joint's stops measured
-                with the blocking joint held at five positions across its range, the same way.
-                The blocker only goes where its own stops allowed with this joint standing, so
-                measure every joint's own stops first.
+  own           Each joint's own mechanical stops. Every servo goes limp (Roz is on the stand),
+                so you can move other joints out of the way (fold the foot down to swing the
+                femur up under the body: Jon, 2026-12-22). Move the joint to one end of its
+                travel and press Enter, then the other end and Enter. Then every servo holds
+                where it is and Roz eases back to standing.
+  interference  For limbs that get in each other's way (TABLES below), the joint's stops measured
+                with its blocking joints held on a grid of positions across their own stops (so
+                measure every joint's own stops first), the same way. Everything but the blockers
+                is limp, while they move and while you measure: move other joints out of the way.
 
 After each measurement: Enter to keep it, r to redo, s to skip, q to save and quit. Everything is
 saved after each one, to ~/roz-calibration/joint_limits.json, so you can stop and come back (it
@@ -28,6 +29,7 @@ Stop Roz first (it holds the bus port), and put Roz on the stand:
 """
 import argparse
 import datetime
+import itertools
 import json
 import os
 import select
@@ -38,7 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 
 from roz import interface as bus   # noqa: E402
 from roz.interface import BusError   # noqa: E402
-from roz.limits import LIMITS_FILE   # noqa: E402
+from roz.limits import LIMITS_FILE, JointLimits   # noqa: E402
 from roz.robot import Roz   # noqa: E402
 
 SAVE_FILE = os.path.expanduser('~/roz-calibration/joint_limits.json')
@@ -47,16 +49,23 @@ ORDER = ['LF Coxa', 'LF Femur', 'LF Tibia', 'RF Coxa', 'RF Femur', 'RF Tibia',
          'LR Coxa', 'LR Femur', 'LR Tibia', 'RR Coxa', 'RR Femur', 'RR Tibia',
          'Head Yaw', 'Head Pitch', 'Tail Base', 'Tail End']
 
-# (joint, blocker): the joint's stops depend on where the blocker is. Both ways round for the head
-# and the front legs, and the tail and the rear legs: a front leg swung forward hits the head
-# (Jon, 2026-12-22), so its own forward stop (head centred) is short of where it can go with the
-# head turned away, and the head's range shrinks with the leg forward.
-PAIRS = [('Head Yaw', 'LF Coxa'), ('Head Yaw', 'RF Coxa'),
-         ('LF Coxa', 'Head Yaw'), ('RF Coxa', 'Head Yaw'),
-         ('Tail Base', 'LR Coxa'), ('Tail Base', 'RR Coxa'),
-         ('LR Coxa', 'Tail Base'), ('RR Coxa', 'Tail Base'),
-         ('Tail End', 'LR Coxa'), ('Tail End', 'RR Coxa')]
-BLOCKER_SAMPLES = 5
+# (joint, blockers): the joint's stops depend on where its blockers are. Measured on a grid of
+# blocker positions with everything else limp (Jon moves it out of the way). Head yaw depends on the
+# head's pitch and on the front leg on that side (Jon, 2026-12-22: "more of a 3-way thing"); with
+# the other front leg limp and swung clear, each table maps the stop on its own side. Both ways
+# round for the head and the front legs, and the tail and the rear legs. Where the tail end can go
+# depends on where the tail base has put it, as well as on that side's rear leg (Jon).
+TABLES = [('Head Yaw', ['Head Pitch', 'LF Coxa']), ('Head Yaw', ['Head Pitch', 'RF Coxa']),
+          ('LF Coxa', ['Head Pitch', 'Head Yaw']), ('RF Coxa', ['Head Pitch', 'Head Yaw']),
+          ('Tail Base', ['LR Coxa']), ('Tail Base', ['RR Coxa']),
+          ('LR Coxa', ['Tail Base']), ('RR Coxa', ['Tail Base']),
+          ('Tail End', ['Tail Base', 'LR Coxa']), ('Tail End', ['Tail Base', 'RR Coxa']),
+          # A front leg swung back meets the rear leg on its side swung forward, depending on where
+          # the femurs are too (Jon): the other leg's coxa and femur on a grid, and this leg's own
+          # femur held at standing (where it is through the stance; a swing lifts it clear).
+          ('LF Coxa', ['LR Coxa', 'LR Femur'], ['LF Femur']), ('LR Coxa', ['LF Coxa', 'LF Femur'], ['LR Femur']),
+          ('RF Coxa', ['RR Coxa', 'RR Femur'], ['RF Femur']), ('RR Coxa', ['RF Coxa', 'RF Femur'], ['RR Femur'])]
+SAMPLES = {1: 5, 2: 3}   # positions per blocker, by how many blockers the table has (--samples)
 BLOCKER_INSET = 15   # servo units inside the blocker's own stops for its end samples
 
 HINTS = {
@@ -93,6 +102,15 @@ def load(path):
     data.setdefault('margin', 10)
     data.setdefault('joints', {})
     data.setdefault('interference', [])
+    # Tables from before blocker grids (2026-12-22, one "blocker" each) had no points yet: drop them.
+    data['interference'] = [t for t in data['interference'] if 'blockers' in t]
+    # A table no longer in TABLES (its blockers changed) moves to "retired": kept, but Roz doesn't
+    # use it (2026-12-22: Tail End against LR Coxa alone, measured with the tail base limp).
+    wanted = [(t[0], t[1]) for t in TABLES]
+    for table in [t for t in data['interference'] if (t['joint'], t['blockers']) not in wanted]:
+        print('Retiring {} against {} (no longer measured that way)'.format(table['joint'], ' and '.join(table['blockers'])))
+        data['interference'].remove(table)
+        data.setdefault('retired', []).append(table)
     return data
 
 
@@ -117,6 +135,7 @@ class Calibrator:
         self.data = data
         self.path = path
         self.standing = None
+        self.names_by_servo = {j.servo.id: name for name, j in robot.joints.items()}
 
     # -- the bus --------------------------------------------------------------
 
@@ -147,6 +166,15 @@ class Calibrator:
         servo.desired_position = position
         self.robot.interface.write_u16(servo.id, bus.AX_GOAL_POSITION, position)
         self.robot.interface.write_u8(servo.id, bus.AX_TORQUE_ENABLE, 1)
+
+    def hold_all_here(self):
+        """Every servo's torque back on where it is now: goals first (an AX-12 turns its torque on
+        when it gets a goal position), so nothing jumps."""
+        robot = self.robot
+        robot.update_servo_positions()
+        for servo in robot.servos:
+            servo.desired_position = servo.position
+        robot.interface.sync_write_positions(robot.servos)
 
     def move(self, joint, target):
         """Ease one joint to target, everything else holding."""
@@ -179,35 +207,43 @@ class Calibrator:
             raise Quit()
         return answer
 
-    def measure(self, joint, context=''):
-        """The joint's stops (lo, hi), measured by hand; None if skipped. Leaves it holding where
-        it was, then eases it back to its standing position."""
+    def relax_all_but(self, keep):
+        """Every servo limp except those in keep, which hold where they are."""
+        self.robot.interface.torque_off_all()
+        for servo in keep:
+            self.hold_here(servo)
+
+    def measure(self, joint, context='', keep=()):
+        """The joint's stops (lo, hi), measured by hand with every servo limp except `keep`; None
+        if skipped. Afterwards every servo holds where it was left (the caller moves them on)."""
         servo = joint.servo
         name = joint.name + context
         while True:
-            print('\n== {} (servo {}): {}. Now at {}; estimate {}-{}.'.format(
-                name, servo.id, hint(joint.name), self.present(servo), joint.min, joint.max))
-            self.limp(servo)
+            own = self.data['joints'].get(joint.name)
+            known = 'own stops {}-{}'.format(*own['stops']) if own else 'estimate {}-{}'.format(joint.min, joint.max)
+            print('\n== {} (servo {}): {}. Now at {}; {}.'.format(
+                name, servo.id, hint(joint.name), self.present(servo), known))
+            self.relax_all_but(keep)
+            held = ' except {}'.format(' and '.join(self.names_by_servo[s.id] for s in keep)) if keep else ''
             first = second = None
             try:
                 command, first = self.wait_at_end(
-                    servo, '  Torque off. Move it to one end of its travel, hold it there and press Enter '
-                           '(s skip, q save and quit).')
+                    servo, '  Every servo off{}: move other joints out of its way if they stop it short.\n'
+                           '  Move it to one end of its travel, hold it there and press Enter '
+                           '(s skip, q save and quit).'.format(held))
                 if command != 's':
                     print('\r    one end: {}          '.format(first))
                     command, second = self.wait_at_end(servo, '  Now the other end, and press Enter.')
                 if command != 's':
                     print('\r    other end: {}          '.format(second))
             finally:
-                self.hold_here(servo)
+                self.hold_all_here()
             if second is None:   # skipped
-                self.move(joint, self.standing_position(joint))
                 return None
             lo, hi = sorted((first, second))
             note = '  (it barely moved: redo?)' if hi - lo < 30 else ''
             answer = self.ask('  {}: {}-{} ({} units, {:.0f} degrees).{} Enter to keep, r redo, s skip: '.format(
                 name, lo, hi, hi - lo, (hi - lo) * 300 / 1024, note))
-            self.move(joint, self.standing_position(joint))
             if answer == 's':
                 return None
             if answer != 'r':
@@ -216,50 +252,81 @@ class Calibrator:
     # -- stages -----------------------------------------------------------------
 
     def own(self, names):
-        print('\nOwn stops: each joint with everything else standing.')
+        print('\nOwn stops: each joint\'s mechanical stops, every servo limp while you measure.')
         for name in names:
             joint = self.robot.joints[name]
             stops = self.measure(joint)
+            self.robot.transition_to(self.standing)
             if stops is not None:
                 self.data['joints'][name] = {'stops': list(stops), 'measured': today()}
                 save(self.data, self.path)
 
-    def table_for(self, name, blocker):
+    def table_for(self, name, blockers):
         for table in self.data['interference']:
-            if table['joint'] == name and table['blocker'] == blocker:
+            if table['joint'] == name and table.get('blockers') == blockers:
                 return table
-        table = {'joint': name, 'blocker': blocker, 'points': []}
+        table = {'joint': name, 'blockers': blockers, 'points': []}
         self.data['interference'].append(table)
         return table
 
-    def blocker_samples(self, blocker):
-        lo, hi = self.data['joints'].get(blocker.name, {}).get('stops') or (blocker.min, blocker.max)
-        if hi - lo < 4 * BLOCKER_INSET:   # a measurement that barely moved: use the estimate
-            lo, hi = blocker.min, blocker.max
-        lo, hi = lo + BLOCKER_INSET, hi - BLOCKER_INSET
-        return [round(lo + (hi - lo) * i / (BLOCKER_SAMPLES - 1)) for i in range(BLOCKER_SAMPLES)]
+    def blocker_samples(self, blocker, count):
+        lo, hi = self.data['joints'][blocker.name]['stops']
+        if hi - lo > 2 * BLOCKER_INSET:
+            lo, hi = lo + BLOCKER_INSET, hi - BLOCKER_INSET
+        return [round(lo + (hi - lo) * i / (count - 1)) for i in range(count)]
 
-    def interference(self, pairs):
-        print('\nInterference: each joint\'s stops with another limb held in a few places.')
-        for name, blocker_name in pairs:
-            joint, blocker = self.robot.joints[name], self.robot.joints[blocker_name]
-            if blocker_name not in self.data['joints']:
-                print('\n({} has no measured own stops yet: sampling across its estimate)'.format(blocker_name))
-            table = self.table_for(name, blocker_name)
-            samples = self.blocker_samples(blocker)
-            print('\n### {} with {} at {}'.format(name, blocker_name, ', '.join(map(str, samples))))
-            for position in samples:
-                self.move(joint, self.standing_position(joint))   # clear of the blocker while it moves
-                print('\n  {} to {}'.format(blocker_name, position))
-                self.move(blocker, position)
-                stops = self.measure(joint, ' (with {} at {})'.format(blocker_name, position))
+    def move_blockers(self, blockers, targets):
+        """Ease just the blockers to targets, everything else limp (so a blocker that meets another
+        limb pushes it aside instead of straining against it)."""
+        servos = [b.servo for b in blockers]
+        self.relax_all_but(servos)
+        self.robot.interface.transition(servos, targets, 30, 1500, self.robot._update_positions_once)
+        for servo, target in zip(servos, targets):
+            servo.desired_position = target
+
+    def interference(self, tables, samples, redo=False):
+        print('\nInterference: each joint\'s stops with other limbs held on a grid of positions.')
+        for name, blocker_names, held_names in tables:
+            joint = self.robot.joints[name]
+            blockers = [self.robot.joints[b] for b in blocker_names]
+            held = [self.robot.joints[h] for h in held_names]
+            unmeasured = [b for b in blocker_names if b not in self.data['joints']]
+            if unmeasured:   # its estimate may be past its real stops: it would drive into them
+                print('\n### Skipping {} against {}: measure the own stops of {} first.'.format(
+                    name, ' and '.join(blocker_names), ' and '.join(unmeasured)))
+                continue
+            table = self.table_for(name, blocker_names)
+            if held_names:
+                table['held'] = held_names   # at their standing positions while measured
+            count = samples or SAMPLES.get(len(blockers), 3)
+            grid = itertools.product(*(self.blocker_samples(b, count) for b in blockers))
+            grid = list(grid)
+            print('\n### {} against {}: {} positions'.format(name, ' and '.join(blocker_names), len(grid)))
+            # Blockers both held can't be sent where they'd hit each other (the tail base and a rear
+            # coxa: their own tables say where), so those grid positions are skipped.
+            clash_check = JointLimits({'margin': 0, 'interference': self.data['interference']})
+            clashing = [at for at in grid if clash_check.collisions(dict(zip(blocker_names, at)))]
+            if clashing:
+                grid = [at for at in grid if at not in clashing]
+                print('  Skipping {} where {} would hit each other: {}'.format(
+                    len(clashing), ' and '.join(blocker_names), ', '.join('/'.join(map(str, at)) for at in clashing)))
+            done = [p['at'] for p in table['points']]
+            if done and not redo:
+                grid = [at for at in grid if dict(zip(blocker_names, at)) not in done]
+                print('  ({} already measured: skipping them; --redo measures them again)'.format(len(done)))
+            for at in grid:
+                where = ', '.join('{} {}'.format(b, p) for b, p in zip(blocker_names, at))
+                print('\n  Moving {} (keep clear)'.format(where))
+                self.move_blockers(blockers + held, list(at) + [self.standing_position(h) for h in held])
+                stops = self.measure(joint, ' (with {})'.format(where), keep=[b.servo for b in blockers + held])
                 if stops is not None:
-                    table['points'] = [p for p in table['points'] if p['blocker'] != position]
-                    table['points'].append({'blocker': position, 'stops': list(stops)})
-                    table['points'].sort(key=lambda p: p['blocker'])
+                    at_named = dict(zip(blocker_names, at))
+                    table['points'] = [p for p in table['points'] if p['at'] != at_named]
+                    table['points'].append({'at': at_named, 'stops': list(stops)})
+                    table['points'].sort(key=lambda p: [p['at'][b] for b in blocker_names])
                     table['measured'] = today()
                     save(self.data, self.path)
-            self.move(blocker, self.standing_position(blocker))
+            self.robot.transition_to(self.standing)
 
 
 def show(data, robot):
@@ -271,16 +338,21 @@ def show(data, robot):
         print('{:<12} {:>13} {:>13}  {}'.format(name, '{}-{}'.format(joint.min, joint.max), measured,
                                                entry.get('measured', '') if entry else ''))
     for table in data['interference']:
-        points = ', '.join('{}: {}-{}'.format(p['blocker'], *p['stops']) for p in table['points'])
-        print('{} by {}: {}'.format(table['joint'], table['blocker'], points or '-'))
+        blockers = table.get('blockers', [])
+        points = ', '.join('{}: {}-{}'.format('/'.join(str(p['at'][b]) for b in blockers), *p['stops'])
+                           for p in table['points'])
+        print('{} against {}: {}'.format(table['joint'], ' and '.join(blockers), points or '-'))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--stage', choices=('own', 'interference', 'both'), default='both')
     p.add_argument('--joint', action='append', help='only this joint (repeatable); for interference, '
-                                                    'the pairs it is in')
+                                                    'the tables it is in')
+    p.add_argument('--samples', type=int, help='positions per blocker in the interference grid (default: '
+                                               '5 for one blocker, 3 each for two)')
     p.add_argument('--file', default=SAVE_FILE, help='where to keep the results (default {})'.format(SAVE_FILE))
+    p.add_argument('--redo', action='store_true', help='interference: measure positions already saved again')
     p.add_argument('--list', action='store_true', help='show what is measured so far, then stop')
     p.add_argument('--port', default=None, help='servo bus port (default: the USB2AX, found by name)')
     p.add_argument('--sim', action='store_true', help='a fake bus, to try the tool')
@@ -296,7 +368,8 @@ def main():
         if name not in robot.joints:
             sys.exit('no joint {!r}; joints: {}'.format(name, ', '.join(ORDER)))
     names = [n for n in ORDER if not a.joint or n in a.joint]
-    pairs = [pair for pair in PAIRS if not a.joint or set(pair) & set(a.joint)]
+    tables = [t for t in TABLES if not a.joint or ({t[0]} | set(t[1])) & set(a.joint)]
+    tables = [(t[0], t[1], t[2] if len(t) > 2 else []) for t in tables]
 
     if a.sim:
         from roz.sim import SimInterface
@@ -312,7 +385,7 @@ def main():
         if a.stage in ('own', 'both'):
             calibrator.own(names)
         if a.stage in ('interference', 'both'):
-            calibrator.interference(pairs)
+            calibrator.interference(tables, a.samples, a.redo)
         print('\nDone.')
     except (Quit, KeyboardInterrupt):
         print('\nStopping.')

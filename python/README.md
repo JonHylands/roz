@@ -234,11 +234,17 @@ at the end), with Jon's agreement.
   leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).
   The Smalltalk had no scan.
 - Measured joint limits (new, 2026-12-22): `tools/calibrate_limits.py` guides Jon joint by joint
-  on the stand (each servo limp in turn, moved by hand to both ends). When `roz/joint_limits.json`
-  exists, its stops replace the estimates in `JOINT_DEFINITIONS`, `margin` (10 units) inside, so
-  the IK and the head and tail clamp short of them; with no file, the estimates as before (the
-  tests always use the estimates). Its interference tables (the head against the front coxas, the
-  tail against the rear coxas) only warn for now: the IK tests log a pose that would collide.
+  on the stand (every servo limp, each joint moved by hand to both ends). `roz/joint_limits.json`
+  (measured 2026-12-22) replaces the estimates in `JOINT_DEFINITIONS`, `margin` (10 units) inside,
+  so the IK and the head and tail clamp short of them; with no file, the estimates as before (the
+  kinematics tests always use the estimates). Its interference tables give a joint's stops on a
+  grid of other joints' positions (head yaw against head pitch and a front coxa, the front coxas
+  against the head, tail base and rear coxas, tail end against tail base and a rear coxa, a front
+  coxa against the rear coxa and femur on its side and the reverse), interpolated between them;
+  they only warn for now (the IK tests log a pose that would collide). `MeasuredLimitsTests`
+  checks the walking motions and the IK tests against them. Walking at full speed with the
+  hardest steer (0.75) brings a front coxa and the rear one on its side within a couple of units
+  of touching; the gait is the Smalltalk's, so it is left as it is.
 - Bus writes time out after 0.2 s (`BioloidInterface.WRITE_TIMEOUT_S`; a write normally takes about
   1 ms) and raise `BusError.STUCK`. On 2026-12-22 the USB2AX stopped taking data (even on a freshly
   opened port; a replug with the Pi shut down fixed it) and the first write blocked forever: Roz
