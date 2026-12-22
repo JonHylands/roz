@@ -75,10 +75,12 @@ class RobotJoint:
         self.neutral = self.servo.position_to_angle(neutral_position)
         self.sign = sign
         self.length = 0
+        self.clamped = False   # the last angle_to_position hit a joint limit (the IK tests report it)
 
     def angle_to_position(self, angle):
         """Neutral-relative body angle (radians) to a clamped absolute servo position."""
         servo_position = self.servo.angle_to_position(self.sign * angle + self.neutral)
+        self.clamped = not self.min <= servo_position <= self.max
         return clamp(servo_position, self.min, self.max)
 
     def position_to_angle(self, position):
@@ -124,9 +126,12 @@ class RobotHead(RobotAppendage):
     YAW_DEGREES_PER_UNIT = 300 / 1024
     YAW_SIGN = -1
 
+    PITCH_CENTRE = 511
+
     def __init__(self, name, joints, robot=None):
         super().__init__(name, joints, robot)
         self.yaw_position = self.YAW_CENTRE   # the scan sweeps this; everything else leaves it centred
+        self.pitch_position = self.PITCH_CENTRE   # only the IK tests move it (not in the Smalltalk)
 
     def yaw_degrees(self, position=None):
         """Head yaw from the body's heading, in degrees (positive = right), for a servo position."""
@@ -135,7 +140,7 @@ class RobotHead(RobotAppendage):
 
     def do_ik(self):
         for joint in self.joints:
-            joint.servo.desired_position = self.yaw_position if joint.name == 'Head Yaw' else 511
+            joint.servo.desired_position = self.yaw_position if joint.name == 'Head Yaw' else self.pitch_position
 
 
 class RobotTail(RobotAppendage):
@@ -153,6 +158,8 @@ class RobotTail(RobotAppendage):
         super().__init__(name, joints, robot)
         self.curl = 0.0          # -1 fully curled left .. 0 straight .. 1 fully curled right
         self.curl_target = 0.0
+        self.base_offset = 0     # servo units from 511 for each segment: only the IK tests set them
+        self.end_offset = 0      # (not in the Smalltalk)
 
     def do_ik(self):
         if self.curl_target > self.curl:
@@ -160,10 +167,13 @@ class RobotTail(RobotAppendage):
         elif self.curl_target < self.curl:
             self.curl = max(self.curl_target, self.curl - self.CURL_STEP)
         for joint in self.joints:
-            position = 511
-            if joint.name == 'Tail End' and self.CURL_UNITS:
-                position = int(round(511 + self.CURL_UNITS * self.curl))
-            joint.servo.desired_position = position
+            if joint.name == 'Tail End':
+                position = 511 + self.end_offset
+                if self.CURL_UNITS:
+                    position = int(round(position + self.CURL_UNITS * self.curl))
+            else:
+                position = 511 + self.base_offset
+            joint.servo.desired_position = st_round(clamp(position, joint.min, joint.max))
 
 
 class RozLeg(RobotAppendage):
@@ -176,6 +186,7 @@ class RozLeg(RobotAppendage):
         self.end_position = end_position
         self.gait = None
         self.gait_generator = None
+        self.out_of_reach = False   # the last IK asked for a foot the leg can't reach
 
     @property
     def coxa_joint(self):
@@ -214,6 +225,7 @@ class RozLeg(RobotAppendage):
         q1 = -math.atan2(z, true_x)
         d1 = femur.length ** 2 - tibia.length ** 2 + im ** 2
         d2 = 2 * femur.length * im
+        self.out_of_reach = not -1.0 <= d1 / d2 <= 1.0
         q2 = math.acos(clamp(d1 / d2, -1.0, 1.0))
         answer.femur = femur.angle_to_position(q1 + q2)
 
@@ -1113,6 +1125,9 @@ class Robot:
         if head is not None and head.yaw_position != head.YAW_CENTRE:
             left.append('head yaw {}'.format(head.yaw_position))
             head.yaw_position = head.YAW_CENTRE
+        if head is not None and head.pitch_position != head.PITCH_CENTRE:
+            left.append('head pitch {}'.format(head.pitch_position))
+            head.pitch_position = head.PITCH_CENTRE
         for thing, names in ((o, ('forward_offset', 'side_offset', 'height_offset', 'roll', 'pitch', 'yaw')),
                              (m, ('forward_speed', 'side_speed', 'rotation_speed'))):
             for name in names:
@@ -1123,6 +1138,9 @@ class Robot:
         if tail is not None and (tail.curl or tail.curl_target):
             left.append('tail curl {:.2f}'.format(tail.curl))
             tail.curl = tail.curl_target = 0.0
+        if tail is not None and (tail.base_offset or tail.end_offset):
+            left.append('tail offsets {} {}'.format(tail.base_offset, tail.end_offset))
+            tail.base_offset = tail.end_offset = 0
         if left:
             log('Centred what an unfinished move left: {}'.format(', '.join(left)))
 
@@ -1405,5 +1423,7 @@ class Roz(Robot):
         answer.y = st_round(total_y - (total_x * cos_g * sin_a + total_y * sin_b * sin_g * sin_a
                                        + z * cos_b * sin_g * sin_a + total_y * cos_b * cos_a
                                        - z * sin_b * cos_a) + o.side_offset)
-        answer.z = st_round(z - (-total_x * sin_g + total_y * sin_b * cos_g + z * cos_b * cos_g))
+        # height_offset raises the body (the feet go further down). The Smalltalk had the variable
+        # but never used it; the IK tests are the first to set it.
+        answer.z = st_round(z - (-total_x * sin_g + total_y * sin_b * cos_g + z * cos_b * cos_g)) + o.height_offset
         return answer

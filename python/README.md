@@ -92,7 +92,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `interface.py` | BioloidInterface, BusError (also replaces rPi bus/packet/serial_port) |
 | `robot.py` | Robot, Roz, Servo, RobotJoint, RobotHead/Tail, RozLeg, Gait, GaitGenerator, PoseTransition |
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
-| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration |
+| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Dancing |
 | `fsm.py` | FSMState, FiniteStateMachine |
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`); URCLinks (it and the web URC) |
 | `urc_web.py` | The web URC's server: its files, and the same packets over HTTP (a copy of urc-large/web/urc_web.py) |
@@ -232,3 +232,13 @@ at the end), with Jon's agreement.
   the head yaw and the tail's curl (`Roz.centre_head_and_body`). A mission ended mid-scan used to
   leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).
   The Smalltalk had no scan.
+- The IK Tests category (new, Jon, 2026-12-22): Stretching, Range Sweep and Dancing pose the body,
+  head and tail while standing with the feet planted (`navigators.PoseNavigator`, poses as
+  `BodyPose` in body terms). To do that, the body IK now applies `Orientation.height_offset`
+  (+ raises the body), which the Smalltalk defined but never used; `RobotHead.pitch_position` sets
+  Head Pitch (the Smalltalk held it at 511); `RobotTail.base_offset` and `end_offset` move the tail
+  segments. Head pitch + is up and tail base + is right, like tail end (Range Sweep on video,
+  2026-12-22; the roll, pitch and yaw signs from the IK maths checked out too). All are zero outside the IK tests, so walking is unchanged, and
+  `centre_head_and_body` resets them. `RobotJoint.clamped` and `RozLeg.out_of_reach` record when
+  the last IK hit a joint limit or asked for a foot the leg can't reach; the IK tests log it. The
+  joint limits are still the estimates in `JOINT_DEFINITIONS`.

@@ -7,7 +7,7 @@ from . import fsm
 from .fsm import FiniteStateMachine, State
 from .log import log
 from .stuck import StuckWatch
-from .support import Point, clamp, heading_difference
+from .support import Point, clamp, heading_difference, st_round
 
 
 class Navigator:
@@ -623,6 +623,260 @@ class RozIMUCalibrationNavigator(Navigator):
         self.robot.sensor_manager.imu.start_calibration()
 
 
+# =============================================================================
+#   IK tests (not in the Smalltalk): standing poses with the feet planted
+# =============================================================================
+
+def ease(t):
+    """Slow-in/slow-out from 0 to 1 as t goes from 0 to 1."""
+    return (1 - math.cos(math.pi * clamp(t, 0.0, 1.0))) / 2
+
+
+class BodyPose:
+    """A standing pose for the IK tests, in body terms: forward, right and up move the body (mm);
+    roll (+ lowers the right side), pitch (+ raises the nose) and yaw (+ twists right) are degrees.
+    Head yaw (+ = right), head pitch (+ = up), tail base (+ = right) and tail end (+ = curl right)
+    are degrees. All of these were checked on the robot with the Range Sweep (2026-12-22, on video:
+    the tail base from the video, with the phone moving, so the least certain).
+
+    The body IK's offsets move the feet, so forward and right go in with their signs flipped."""
+    FIELDS = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw', 'head_yaw', 'head_pitch', 'tail_base', 'tail_end')
+    DEGREES_PER_UNIT = 300 / 1024   # AX-12 servo units
+
+    def __init__(self, **values):
+        for name in self.FIELDS:
+            setattr(self, name, values.pop(name, 0))
+        if values:
+            raise TypeError('BodyPose has no {}'.format(', '.join(values)))
+
+    def blend(self, other, t):
+        """The pose a fraction t of the way from this one to other."""
+        return BodyPose(**{n: getattr(self, n) + (getattr(other, n) - getattr(self, n)) * t for n in self.FIELDS})
+
+    def __add__(self, other):
+        return BodyPose(**{n: getattr(self, n) + getattr(other, n) for n in self.FIELDS})
+
+    def scaled(self, k):
+        return BodyPose(**{n: getattr(self, n) * k for n in self.FIELDS})
+
+    def apply(self, robot):
+        o = robot.orientation
+        o.forward_offset = -st_round(self.forward)
+        o.side_offset = -st_round(self.right)
+        o.height_offset = st_round(self.up)
+        o.roll, o.pitch, o.yaw = (math.radians(a) for a in (self.roll, self.pitch, self.yaw))
+        units = self.DEGREES_PER_UNIT
+        head = robot.head
+        head.yaw_position = st_round(head.YAW_CENTRE + head.YAW_SIGN * self.head_yaw / units)
+        head.pitch_position = st_round(head.PITCH_CENTRE + self.head_pitch / units)
+        robot.tail.base_offset = st_round(self.tail_base / units)
+        robot.tail.end_offset = st_round(self.tail_end / units)
+
+    def describe(self):
+        parts = ['{} {:g}'.format(n.replace('_', ' '), round(getattr(self, n), 1))
+                 for n in self.FIELDS if round(getattr(self, n), 1)]
+        return ', '.join(parts) or 'standing'
+
+
+class PoseNavigator(Navigator):
+    """Base for the IK tests: Roz stands with its feet planted and the subclass says the pose for
+    each cycle (`pose_at`: a BodyPose, a label, a short label and the pose being moved to, which
+    the log names when the label changes; or None when done). The body IK runs as usual
+    with the speeds at zero, so the gait adds nothing. A joint at its limit, or a foot out of
+    reach, is logged once per label. Ends back at the standing pose."""
+    uses_ik = True
+    escape_detour_mm = None
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        robot.stop()
+        robot.motion.side_speed = 0
+        self.cycle = 0
+        self.label = 'Start'
+        self.short_label = 'Start'
+        self.warned = set()
+
+    @property
+    def telemetry_description(self):
+        return self.short_label
+
+    @property
+    def state_name(self):
+        return self.label
+
+    def seconds(self, s):
+        """Seconds as navigator cycles."""
+        return max(1, st_round(s * 1000 / self.robot.CYCLE_TIME_MS))
+
+    def pose_at(self, cycle):
+        raise NotImplementedError
+
+    def update(self):
+        robot = self.robot
+        self.check_limits()
+        answer = self.pose_at(self.cycle)
+        if answer is None:
+            BodyPose().apply(robot)
+            log('{}: finished'.format(self.name))
+            self.finished = True
+            return
+        pose, label, short_label, target = answer
+        if label != self.label:
+            self.label, self.short_label = label, short_label
+            log(label if target is None else '{}: {}'.format(label, target.describe()))
+        pose.apply(robot)
+        self.cycle += 1
+
+    def check_limits(self):
+        """What this cycle's IK (the last pose) couldn't do, logged once per label."""
+        robot = self.robot
+        problems = [leg.name + ' out of reach' for leg in robot.legs if leg.out_of_reach]
+        problems += [j.name + ' at its limit' for leg in robot.legs for j in leg.joints if j.clamped]
+        for problem in problems:
+            if (self.label, problem) not in self.warned:
+                self.warned.add((self.label, problem))
+                log('WARNING {}: {}'.format(self.label, problem))
+
+
+class KeyframeNavigator(PoseNavigator):
+    """Moves through KEYFRAMES: (label, short label, pose, seconds to get there, seconds to hold),
+    easing from each pose to the next, then back to standing."""
+    KEYFRAMES = ()
+    RETURN_SECONDS = 1.5
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.schedule = []   # (start cycle, move cycles, hold cycles, from pose, label, short, pose)
+        start, previous = self.seconds(1.0), BodyPose()   # a second standing still first
+        for label, short_label, pose, move, hold in self.keyframes() + [
+                ('Back to standing', 'Stand', BodyPose(), self.RETURN_SECONDS, 0.5)]:
+            move_cycles, hold_cycles = self.seconds(move), self.seconds(hold)
+            self.schedule.append((start, move_cycles, hold_cycles, previous, label, short_label, pose))
+            start += move_cycles + hold_cycles
+            previous = pose
+
+    def keyframes(self):
+        return list(self.KEYFRAMES)
+
+    def pose_at(self, cycle):
+        if cycle < self.schedule[0][0]:
+            return BodyPose(), 'Start', 'Start', None
+        for start, move_cycles, hold_cycles, previous, label, short_label, pose in self.schedule:
+            if cycle < start + move_cycles + hold_cycles:
+                return previous.blend(pose, ease((cycle - start + 1) / move_cycles)), label, short_label, pose
+        return None
+
+
+class StretchingNavigator(KeyframeNavigator):
+    """A slow stretch, like a dog getting up: bow, back stretch, twists, leans, crouch and rise,
+    a nod, and a shake of the tail."""
+    name = 'Stretching Navigator'
+    KEYFRAMES = (
+        ('Play bow', 'Bow', BodyPose(pitch=-12, forward=-25, up=-10, head_pitch=15), 2.0, 2.5),
+        ('Back stretch', 'Back', BodyPose(pitch=10, forward=25, up=-5), 2.5, 2.5),
+        ('Stand', 'Stand', BodyPose(), 1.5, 0.5),
+        ('Twist right', 'TwistR', BodyPose(yaw=14, head_yaw=30, tail_end=-20), 2.0, 2.0),
+        ('Twist left', 'TwistL', BodyPose(yaw=-14, head_yaw=-30, tail_end=20), 3.0, 2.0),
+        ('Stand', 'Stand', BodyPose(), 1.5, 0.5),
+        ('Lean right', 'LeanR', BodyPose(roll=10, right=20, tail_end=-25), 2.0, 2.0),
+        ('Lean left', 'LeanL', BodyPose(roll=-10, right=-20, tail_end=25), 3.0, 2.0),
+        ('Stand', 'Stand', BodyPose(), 1.5, 0.5),
+        ('Crouch', 'Crouch', BodyPose(up=-35), 2.0, 1.5),
+        ('Rise', 'Rise', BodyPose(up=25), 2.5, 1.5),
+        ('Stand', 'Stand', BodyPose(), 1.5, 0.5),
+        ('Nod up', 'Nod', BodyPose(head_pitch=20), 1.0, 0.5),
+        ('Nod down', 'Nod', BodyPose(head_pitch=-20), 1.5, 0.5),
+        ('Stand', 'Stand', BodyPose(), 1.0, 0.3),
+    ) + tuple(('Tail shake', 'Shake', BodyPose(tail_base=20 * side), 0.3, 0.0)
+              for side in (1, -1, 1, -1, 1, -1))
+
+
+class RangeSweepNavigator(KeyframeNavigator):
+    """One axis at a time, to its sweep limit, back, to the other limit, and back, holding at each
+    end: to check each axis's direction and range on the robot. The limits are about 60% of what
+    the IK can reach from the standing pose (from the sim: roll and pitch 20, yaw 26 degrees;
+    forward 94 and back 100, sideways 66, up 48, down 84 mm), clear of the joint limits."""
+    name = 'Range Sweep Navigator'
+    MOVE_SECONDS = 1.5
+    HOLD_SECONDS = 1.5
+    AXES = (
+        # field, + limit, - limit, what + does
+        ('roll', 12, -12, 'right side down'),
+        ('pitch', 12, -12, 'nose up'),
+        ('yaw', 15, -15, 'twist right'),
+        ('forward', 50, -50, 'body forward'),
+        ('right', 40, -40, 'body right'),
+        ('up', 30, -40, 'body up'),
+        ('head_yaw', 45, -45, 'head right'),
+        ('head_pitch', 30, -30, 'head up'),
+        ('tail_base', 45, -45, 'tail right'),
+        ('tail_end', 45, -45, 'tail end right'),
+    )
+
+    def keyframes(self):
+        frames = []
+        for field, high, low, meaning in self.AXES:
+            name = field.replace('_', ' ').capitalize()
+            for value in (high, 0, low, 0):
+                label = ('{} {:+g} ({})'.format(name, value, meaning) if value > 0 else
+                         '{} {:+g}'.format(name, value) if value else '{} back'.format(name))
+                frames.append((label, '{} {:+g}'.format(field[:6], value),
+                               BodyPose(**{field: value}), self.MOVE_SECONDS, self.HOLD_SECONDS if value else 0.5))
+        return frames
+
+
+class DancingNavigator(PoseNavigator):
+    """Dancing to a beat with the feet planted: a bar of standing still (to line up a video), then
+    sections of body, head and tail moves at TEMPO beats a minute. Each move is a wave: (field,
+    amplitude, beats per wave, phase as a fraction of a wave, shape). 'sin' swings both ways;
+    'dip' goes to -amplitude and back once a wave (a bounce on the beat). Each section eases in over
+    its first beat and out over its last, so the moves never jump."""
+    name = 'Dancing Navigator'
+    TEMPO = 100
+    BEATS_PER_BAR = 4
+    SECTIONS = (
+        # label, short label, bars, moves
+        ('Bounce', 'Bounce', 2, (('up', 10, 1, 0, 'dip'), ('head_pitch', 10, 1, 0, 'dip'),
+                                  ('tail_end', 15, 2, 0, 'sin'))),
+        ('Sway', 'Sway', 4, (('right', 15, 2, 0, 'sin'), ('roll', 6, 2, 0, 'sin'),
+                              ('head_yaw', -15, 2, 0, 'sin'), ('tail_end', -30, 2, 0, 'sin'),
+                              ('up', 5, 1, 0, 'dip'))),
+        ('Twist', 'Twist', 4, (('yaw', 10, 2, 0, 'sin'), ('head_yaw', -25, 2, 0, 'sin'),
+                                ('tail_base', 20, 1, 0, 'sin'))),
+        ('Nod and wag', 'Wag', 2, (('head_pitch', 15, 1, 0, 'sin'), ('tail_base', 30, 1, 0, 'sin'),
+                                    ('tail_end', -30, 1, 0.25, 'sin'), ('up', 6, 1, 0, 'dip'))),
+        ('Circles', 'Circle', 4, (('forward', 15, 4, 0.25, 'sin'), ('right', 15, 4, 0, 'sin'),
+                                   ('pitch', 4, 4, 0.25, 'sin'), ('roll', 4, 4, 0, 'sin'),
+                                   ('head_yaw', 15, 4, 0, 'sin'), ('tail_end', -25, 4, 0, 'sin'))),
+        ('Big finish', 'Finish', 4, (('up', 12, 1, 0, 'dip'), ('right', 15, 2, 0, 'sin'),
+                                      ('roll', 6, 2, 0, 'sin'), ('head_pitch', 12, 1, 0, 'dip'),
+                                      ('head_yaw', -20, 2, 0, 'sin'), ('tail_base', 30, 1, 0, 'sin'),
+                                      ('tail_end', -30, 2, 0, 'sin'))),
+    )
+
+    def __init__(self, robot):
+        super().__init__(robot)
+        self.beat_cycles = 60.0 / self.TEMPO * 1000 / robot.CYCLE_TIME_MS
+        self.count_in = st_round(self.beat_cycles * self.BEATS_PER_BAR)
+
+    def pose_at(self, cycle):
+        if cycle < self.count_in:
+            return BodyPose(), 'Count in', 'Count', None
+        beat = (cycle - self.count_in) / self.beat_cycles
+        for label, short_label, bars, moves in self.SECTIONS:
+            beats = bars * self.BEATS_PER_BAR
+            if beat < beats:
+                envelope = ease(beat) * ease(beats - beat)
+                values = {}
+                for field, amplitude, wave_beats, phase, shape in moves:
+                    angle = 2 * math.pi * (beat / wave_beats + phase)
+                    wave = math.sin(angle) if shape == 'sin' else -(1 - math.cos(angle)) / 2
+                    values[field] = values.get(field, 0) + amplitude * wave * envelope
+                return BodyPose(**values), label, short_label, None
+            beat -= beats
+        return None
+
+
 # Mission names sent by the URC in MISSION-STARTED packets.
 MISSIONS = {
     'Wander': RandomWalkNavigator,
@@ -631,6 +885,9 @@ MISSIONS = {
     'Straight': StraightNavigator,
     'Sidestep': SidestepNavigator,
     'Lidar Scan': LidarScanNavigator,
+    'Stretching': StretchingNavigator,
+    'Range Sweep': RangeSweepNavigator,
+    'Dancing': DancingNavigator,
 }
 
 
@@ -645,6 +902,9 @@ MISSION_CATEGORIES = [
     {'name': 'Tests', 'accent': '26A69A',
      'desc': 'Bench tests, for checking the gait, the IMU and the sensors.',
      'missions': ['Straight', 'Simple', 'Sidestep', 'Lidar Scan']},
+    {'name': 'IK Tests', 'accent': 'AB47BC',
+     'desc': 'Standing poses with the feet planted, through the body IK: safe on the bench.',
+     'missions': ['Stretching', 'Range Sweep', 'Dancing']},
 ]
 
 MISSION_DESCRIPTIONS = {
@@ -657,6 +917,12 @@ MISSION_DESCRIPTIONS = {
                 'the body.',
     'Lidar Scan': 'Stands, then shifts the body forward and turns the head to one side, ready to '
                   'scan. Unfinished: it stops once the body has shifted.',
+    'Stretching': 'A slow stretch with the feet planted: bow, back stretch, twists, leans, crouch '
+                  'and rise, a nod, and a tail shake.',
+    'Range Sweep': 'Moves each body, head and tail axis to both ends of its range and back, one at '
+                   'a time, holding at each end.',
+    'Dancing': 'Dances to 100 beats a minute with the feet planted: bounce, sway, twist, wag, '
+               'circles and a big finish.',
 }
 
 

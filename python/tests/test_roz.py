@@ -414,7 +414,8 @@ class URCTests(unittest.TestCase):
         robot = make_robot()
         robot.set_navigator_from('No Such Mission')
         self.assertIs(robot.navigator_class, RandomWalkNavigator)
-        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Sidestep', 'Lidar Scan'})
+        self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Sidestep', 'Lidar Scan',
+                                         'Stretching', 'Range Sweep', 'Dancing'})
 
     def test_telemetry_fits_espnow(self):
         robot = make_robot()
@@ -2018,3 +2019,94 @@ class LowVoltageWatchdogTests(unittest.TestCase):
         robot = Roz(urc_port_name=None)
         robot.interface = mock.Mock(read_data=lambda *a: bytes([120, 90]))
         self.assertEqual(robot.check_voltage_and_temperature(1), 'highTemperature')
+
+
+class IKTestMissionTests(unittest.TestCase):
+    """The IK Tests category: standing poses with the feet planted (not in the Smalltalk)."""
+
+    def run_mission(self, navigator_class):
+        """Every cycle of the mission through the IK, without the 20 ms grid: what went wrong, the
+        labels in order, and the cycle count."""
+        robot = make_robot()
+        navigator = navigator_class(robot)
+        problems, labels, cycles = set(), [], 0
+        with mock.patch('roz.navigators.log'):
+            while not navigator.finished and cycles < 20000:
+                robot.update()
+                for leg in robot.legs:
+                    if leg.out_of_reach:
+                        problems.add((navigator.label, leg.name + ' out of reach'))
+                    problems.update((navigator.label, j.name) for j in leg.joints if j.clamped)
+                navigator.update()
+                if not labels or labels[-1] != navigator.label:
+                    labels.append(navigator.label)
+                cycles += 1
+        self.assertTrue(navigator.finished)
+        return robot, problems, labels, cycles
+
+    def assert_ends_standing(self, robot):
+        robot.update()
+        self.assertEqual([s.desired_position for s in robot.servos], robot.standing_pose())
+
+    def test_each_runs_within_the_joint_limits_and_ends_standing(self):
+        from roz.navigators import DancingNavigator, RangeSweepNavigator, StretchingNavigator
+        for navigator_class in (StretchingNavigator, RangeSweepNavigator, DancingNavigator):
+            with self.subTest(navigator_class.__name__):
+                robot, problems, labels, cycles = self.run_mission(navigator_class)
+                self.assertEqual(problems, set())
+                self.assertEqual(labels[-1], 'Back to standing' if navigator_class is not DancingNavigator else 'Big finish')
+                self.assert_ends_standing(robot)
+
+    def test_poses_never_jump(self):
+        """In one 20 ms cycle no leg servo moves more than 12 units (3.5 degrees), and the head and
+        tail no more than 25 (the tail wag at 100 beats a minute reaches 22)."""
+        from roz.navigators import DancingNavigator, RangeSweepNavigator, StretchingNavigator
+        for navigator_class in (StretchingNavigator, RangeSweepNavigator, DancingNavigator):
+            robot = make_robot()
+            navigator = navigator_class(robot)
+            last, legs, others = robot.standing_pose(), 0, 0
+            with mock.patch('roz.navigators.log'):
+                while not navigator.finished:
+                    robot.update()
+                    now = [s.desired_position for s in robot.servos]
+                    moves = [abs(a - b) for a, b in zip(now, last)]
+                    legs, others = max(legs, *moves[:12]), max(others, *moves[12:])
+                    last = now
+                    navigator.update()
+            with self.subTest(navigator_class.__name__):
+                self.assertLessEqual(legs, 12)
+                self.assertLessEqual(others, 25)
+
+    def test_the_signs_the_poses_are_written_in(self):
+        """Roll + lowers the right side, pitch + raises the nose, yaw + twists right, forward + moves
+        the body forward (the feet back), up + raises the body (the feet further down)."""
+        from roz.navigators import BodyPose
+        robot = make_robot()
+
+        def requests(**pose):
+            BodyPose(**pose).apply(robot)
+            for leg in robot.legs:
+                leg.gait_generator.do_step()
+            return {leg.name: robot.do_body_ik(leg) for leg in robot.legs}
+        self.assertLess(requests(roll=10)['RF'].z, 0)       # the right feet come up: the right side goes down
+        self.assertGreater(requests(pitch=10)['LF'].z, 0)   # the front feet go down: the nose goes up
+        twist = requests(yaw=10)
+        self.assertGreater(twist['RF'].x, 0)                # seen from the body, the feet turn left
+        self.assertLess(twist['LR'].x, 0)
+        self.assertLess(requests(forward=20)['LF'].x, 0)
+        self.assertEqual(requests(up=20)['LR'].z, 20)
+
+    def test_the_ik_tests_category(self):
+        from roz.navigators import MISSION_CATEGORIES, missions_packet
+        self.assertIn('IK Tests', [c['name'] for c in MISSION_CATEGORIES])
+        self.assertEqual([m['name'] for m in missions_packet('IK Tests')['list']],
+                         ['Stretching', 'Range Sweep', 'Dancing'])
+
+    def test_a_mission_ended_early_leaves_nothing_posed(self):
+        from roz.navigators import BodyPose
+        robot = make_robot()
+        with mock.patch('roz.robot.log'):
+            BodyPose(up=20, roll=5, head_pitch=10, tail_base=10, tail_end=-10).apply(robot)
+            robot.centre_head_and_body()
+        robot.update()
+        self.assertEqual([s.desired_position for s in robot.servos], robot.standing_pose())
