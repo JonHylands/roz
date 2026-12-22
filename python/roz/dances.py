@@ -3,7 +3,8 @@ lifted and waved in the breakdown.
 
 The phone plays the song (the web URC, js/song.js and songs/songs.json) from the tap that starts
 the mission, and pauses it with the mission; the dance counts its time the same way, by the
-clock, from that tap. The song's beat (110 a minute, the first downbeat 0.213 s in) and its
+clock, from that tap. To move the song against the dance, songs.json's offset_ms (on the phone's
+side: no restart). The song's beat (110 a minute, the first downbeat 0.213 s in) and its
 sections were found from the recording (its loudness, beat by beat):
 
     bars 0-2    intro: hits at 0.2 and 4.6 s, "Ro-oz! Ro-oz!" between, "ROZ!"
@@ -16,37 +17,67 @@ sections were found from the recording (its loudness, beat by beat):
     bar 25      "...I'm Roz." (55.3 s); the song ends at 59.5
 
 The timing of each line within its bar is a guess from the loudness, to check against the song.
-Not in the Smalltalk.
+
+The first version (run 2026-12-22 15:25) was muted (Jon): small moves, eased in and out. Now the
+moves are about twice the size, the hits accelerate into the pose and stop dead on the beat
+('pop'), and every key pose is fitted to the body's limits (bodylimits: scaled back toward
+standing until clear), so the moves can aim at the edges. Not in the Smalltalk.
 """
 
+import math
 import time
 
-from .navigators import BodyPose, PoseNavigator, ease
+from .navigators import MISSIONS, BodyPose, PoseNavigator, ease
 from .support import st_round
+
+BODY = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw')
+MOVES = ('head_yaw', 'head_pitch', 'tail_base', 'tail_end')
+
+
+def curve(name, t):
+    """How far (0..1) along a move a fraction t of its time is. 'ease' slow in and out; 'pop'
+    accelerates and stops dead (a hit on the beat); 'out' starts fast and settles."""
+    t = min(1.0, max(0.0, t))
+    if name == 'pop':
+        return t ** 1.7
+    if name == 'out':
+        return 1 - (1 - t) ** 2
+    return ease(t)
 
 
 class Timeline:
-    """Poses at times in the song (s), eased from each to the next."""
+    """Poses at times in the song (s), each move from one to the next along its curve. fit, if
+    given, takes each key's pose and returns the one to use (one inside the limits)."""
 
-    def __init__(self, bpm, first_beat_s):
+    def __init__(self, bpm, first_beat_s, fit=None):
         self.beat_s = 60.0 / bpm
         self.first_beat_s = first_beat_s
-        self.keys = [(0.0, BodyPose(), 'Start')]
+        self.fit = fit
+        self.keys = [(0.0, BodyPose(), 'Start', 'ease')]
+        self.fitted = []    # (label, time, how much of the asked-for move was kept)
 
     def at(self, bar, beat=1.0):
         """The time (s) of a beat (1 = the downbeat; 2.5 = halfway through the second) of a bar."""
         return self.first_beat_s + (bar * 4 + beat - 1) * self.beat_s
 
-    def key(self, bar, beat, label, pose=None, **values):
+    def key(self, bar, beat, label, pose=None, curve='ease', **values):
         """A pose to be at by bar.beat: pose plus values, or (without either) the last key's pose.
         label None keeps the last label."""
         t = self.at(bar, beat)
-        last_t, last_pose, last_label = self.keys[-1]
+        last_t, last_pose, last_label, _ = self.keys[-1]
         if t < last_t:
             raise ValueError('key at bar {} beat {} is before the last one'.format(bar, beat))
-        base = pose if pose is not None else (last_pose if not values else BodyPose())
-        self.keys.append((t, base + BodyPose(**values) if values else base, label or last_label))
-        return self.keys[-1][1]
+        if pose is None and not values:
+            target = last_pose
+        else:
+            target = (pose or BodyPose()) + BodyPose(**values)
+            if self.fit:
+                fitted, kept = self.fit(target)
+                if kept < 1:
+                    self.fitted.append((label or last_label, round(t, 2), kept))
+                target = fitted
+        self.keys.append((t, target, label or last_label, curve))
+        return target
 
     def hold(self, bar, beat, label=None):
         """Stay in the last pose until bar.beat."""
@@ -59,10 +90,15 @@ class Timeline:
         """(pose, label) at song time t, or None past the last key."""
         if t > self.end():
             return None
-        for (t0, p0, _), (t1, p1, label) in zip(self.keys, self.keys[1:]):
-            if t <= t1:
-                return p0.blend(p1, ease((t - t0) / (t1 - t0)) if t1 > t0 else 1.0), label
-        return self.keys[-1][1], self.keys[-1][2]
+        keys = self.keys
+        i = getattr(self, 'cursor', 1)   # where the last call was: time mostly moves on a little
+        if not 1 <= i < len(keys) or keys[i - 1][0] > t:
+            i = 1
+        while keys[i][0] < t:
+            i += 1
+        self.cursor = i
+        (t0, p0, _, _), (t1, p1, label, how) = keys[i - 1], keys[i]
+        return p0.blend(p1, curve(how, (t - t0) / (t1 - t0)) if t1 > t0 else 1.0), label
 
 
 class ImRozNavigator(PoseNavigator):
@@ -70,17 +106,17 @@ class ImRozNavigator(PoseNavigator):
     name = "I'm Roz Navigator"
     BPM = 110
     FIRST_BEAT_S = 0.213
-    # Roz's moves this far ahead of the song as the phone plays it (s): the phone's sound comes out
-    # a little after the tap, and Roz hears of the tap a little after it and its servos lag their
-    # goals. To set from a video: + if Roz is late on the beat.
+    # Roz's moves this far ahead of the song as the phone plays it (s). Easier to set on the phone:
+    # songs.json's offset_ms (js/song.js).
     LEAD_S = 0.0
     MAX_STEP_S = 0.05       # a longer gap between updates is the mission paused: it counts as one cycle
 
     # The breakdown's leg lift: the body over the other three feet first (bodylimits checks the
     # balance; LF is BodyPose.FOOT_LEG: about 60 mm inside their triangle), a little low so LF still
     # reaches the floor before it lifts, the tail swung to the right, the head watching the leg.
-    # (A roll toward the right put LF out of reach.)
-    SHIFTED = BodyPose(forward=-50, right=40, up=-10, tail_base=25, head_yaw=-30)
+    # (A roll toward the right put LF out of reach.) Raised (leg_raise), the leg waves back at the
+    # coxa, not forward: forward, it meets the head (the tables) once the head turns toward it.
+    SHIFTED = BodyPose(forward=-50, right=40, up=-10, tail_base=35, head_yaw=-20)
 
     def __init__(self, robot, clock=time.monotonic):
         super().__init__(robot)
@@ -102,91 +138,168 @@ class ImRozNavigator(PoseNavigator):
         if answer is None:
             return None
         pose, label = answer
-        return pose, label, label.split(':')[0][:12], None
+        return self.governed(pose), label, label.split(':')[0][:12], None
 
-    # -- the dance --------------------------------------------------------------------------
+    # Servo units a cycle the governor allows: about 1600 a second for the legs (an AX-12 runs
+    # at most about 2300 unloaded), more for the lighter head and tail.
+    LEG_UNITS_PER_CYCLE = 32
+    OTHER_UNITS_PER_CYCLE = 42
+
+    def governed(self, target):
+        """target, or the pose part of the way to it from the last one, so that no servo moves
+        more than the governor allows this cycle: the hits as fast as the servos can go, every
+        joint keeping pace (a leg servo falling behind the others slides its foot)."""
+        robot, last = self.robot, getattr(self, 'applied', None)
+        if last is None:
+            self.applied = target
+            return target
+        before = [s.desired_position for s in robot.servos]
+
+        def speed(pose):   # the largest step, as a fraction of what's allowed
+            pose.apply(robot)
+            for leg in robot.legs:
+                leg.do_ik()
+            robot.head.do_ik()
+            robot.tail.do_ik()
+            worst = max(abs(s.desired_position - b) / (self.LEG_UNITS_PER_CYCLE if i < 12 else self.OTHER_UNITS_PER_CYCLE)
+                        for i, (s, b) in enumerate(zip(robot.servos, before)))
+            return worst
+
+        pose, fraction = target, 1.0
+        for _ in range(4):   # the pose isn't linear in the joints: check again after each cut
+            worst = speed(pose)
+            if worst <= 1:
+                break
+            fraction *= 0.97 / worst
+            pose = last.blend(target, fraction)
+        for s, position in zip(robot.servos, before):
+            s.desired_position = position
+        self.applied = pose
+        return pose
+
+    # -- fitting the moves to the limits --------------------------------------------------------
+
+    def make_fit(self):
+        """A Timeline fit: the pose as asked if it's clear (roz/bodylimits.py), else its body
+        moves scaled back toward standing (and the head raised if the nose needs it) until clear;
+        if the head or tail is the trouble (a head pitched up has little yaw: the tables), those
+        are scaled back with the body. The foot and leg moves are kept."""
+        from . import bodylimits
+        robot = self.robot
+        limits = robot.joint_limits or bodylimits.estimated_limits(robot)
+
+        def scaled(pose, k, fields):
+            values = {n: getattr(pose, n) * (k if n in fields else 1) for n in BodyPose.FIELDS}
+            return bodylimits.lift_head(BodyPose(**values))
+
+        def bad(pose):
+            return bodylimits.problems(robot, limits, pose)
+
+        def shrink(pose, fields):
+            lo, hi = 0.0, 1.0
+            for _ in range(8):
+                mid = (lo + hi) / 2
+                if bad(scaled(pose, mid, fields)):
+                    hi = mid
+                else:
+                    lo = mid
+            lo *= 0.92   # short of the edge, so the moves between fitted poses stay clear too
+            return scaled(pose, lo, fields), round(lo, 2)
+
+        def fit(pose):
+            with bodylimits.opened(robot):
+                if not bad(scaled(pose, 1, BODY)):
+                    return scaled(pose, 1, BODY), 1.0
+                if not bad(scaled(pose, 0, BODY)):
+                    return shrink(pose, BODY)
+                return shrink(pose, BODY + MOVES)   # the head or tail is the trouble: all of it
+        return fit
+
+    # -- the dance ------------------------------------------------------------------------------
 
     def choreography(self):
-        tl = Timeline(self.BPM, self.FIRST_BEAT_S)
+        tl = Timeline(self.BPM, self.FIRST_BEAT_S, fit=self.make_fit())
         self.intro(tl)
         self.verse(tl)
         self.chorus(tl, first_bar=12, size=1.0)
         self.breakdown(tl)
-        self.chorus(tl, first_bar=19, size=1.25)
+        self.chorus(tl, first_bar=19, size=1.3)
         self.tag(tl)
         self.outro(tl)
         return tl
 
-    TALL = BodyPose(up=18, pitch=4, head_pitch=20)   # "ROZ!"
+    TALL = BodyPose(up=30, pitch=8, head_pitch=35, tail_end=0)   # "ROZ!"
+    LOW = BodyPose(up=-30, head_pitch=-10)
 
     def intro(self, tl):
-        tl.key(0, 1, 'Intro', up=-15, head_pitch=-10)                 # the first hit: a crouch
+        tl.key(0, 1, 'Intro', self.LOW, curve='pop')                        # the first hit
         tl.hold(0, 3)
-        tl.key(1, 1, 'Intro: Ro-oz', up=-10)
-        tl.key(1, 2, None, up=-10, head_yaw=-30, head_pitch=10)       # "Ro-oz!" looking left
-        tl.key(1, 3, None, up=-10)
-        tl.key(1, 4, None, up=-10, head_yaw=30, head_pitch=10)        # "Ro-oz!" right
-        tl.key(1, 4.25, None, up=-12, head_pitch=-5)                  # gathering...
-        tl.key(2, 1, 'Intro: ROZ!', self.TALL)                        # "ROZ!"
+        tl.key(1, 1, 'Intro: Ro-oz', up=-25)
+        tl.key(1, 2, None, up=-20, head_yaw=-55, head_pitch=20, yaw=-12, curve='pop')   # "Ro-oz!" left
+        tl.key(1, 3, None, up=-25)
+        tl.key(1, 4, None, up=-20, head_yaw=55, head_pitch=20, yaw=12, curve='pop')     # "Ro-oz!" right
+        tl.key(1, 4.5, None, self.LOW, up=-5)                              # gathering...
+        tl.key(2, 1, 'Intro: ROZ!', self.TALL, tail_base=40, curve='pop')  # "ROZ!"
         tl.hold(2, 3)
         tl.key(2, 4.5, 'Groove', up=-5)
 
-    def bounce(self, tl, bar, beats, base, label, depth=10, extra=None):
-        """A dip on each beat in beats, back up between."""
+    def bounce(self, tl, bar, beats, base, label, depth=22, extra=None):
+        """A hard dip on each beat in beats, back up between."""
         for i, beat in enumerate(beats):
-            down = base + BodyPose(up=-depth)
-            if extra:
-                down = down + extra(i)
-            tl.key(bar, beat, label if i == 0 else None, down)
-            tl.key(bar, beat + 0.5, None, base + (extra(i).scaled(0.5) if extra else BodyPose()))
+            down = base + BodyPose(up=-depth) + (extra(i) if extra else BodyPose())
+            tl.key(bar, beat, label if i == 0 else None, down, curve='pop')
+            tl.key(bar, beat + 0.5, None, base + (extra(i).scaled(0.5) if extra else BodyPose()), curve='out')
 
     def verse(self, tl):
         base = BodyPose(up=-5)
-        sway = lambda i: BodyPose(tail_end=25 if i % 2 else -25)
+        sway = lambda i: BodyPose(tail_end=50 if i % 2 else -50, head_yaw=15 if i % 2 else -15)
         self.bounce(tl, 3, (1, 2, 3, 4), base, 'Groove', extra=sway)
-        # Four legs, three joints, sixteen servos strong: bounces, then a flex on "strong"
-        self.bounce(tl, 4, (1, 2, 3), base, 'Four legs', extra=lambda i: BodyPose(head_pitch=8))
-        tl.key(4, 4, None, up=10, pitch=4, head_pitch=12)
+        # Four legs, three joints, sixteen servos strong: bounces with a nod, a flex on "strong"
+        self.bounce(tl, 4, (1, 2, 3), base, 'Four legs', extra=lambda i: BodyPose(head_pitch=-15, pitch=-4))
+        tl.key(4, 4, None, up=28, pitch=10, head_pitch=35, curve='pop')
         tl.key(4, 4.5, None, base)
-        # Coxa, femur, tibia, I been steppin' all along: a sway on each
+        # Coxa, femur, tibia, I been steppin' all along: a hit to each side, a body roll on 4
         for beat, side in ((1, 1), (2, -1), (3, 1)):
-            tl.key(5, beat, 'Coxa femur tibia' if beat == 1 else None, base, right=18 * side, roll=6 * side,
-                   tail_end=-20 * side)
-        tl.key(5, 4, None, base)
-        # Head bob left (left!), head bob right (right!)
-        for beat, yaw in ((1, -30), (1.5, -20), (2, -40), (3, 30), (3.5, 20), (4, 40)):
-            tl.key(6, beat, 'Head bob' if beat == 1 else None, base, head_yaw=yaw,
-                   head_pitch=-8 if beat % 1 else 4, yaw=yaw / 6)
-        tl.key(6, 4.75, None, base)
+            tl.key(5, beat, 'Coxa femur tibia' if beat == 1 else None, base, right=40 * side, roll=12 * side,
+                   tail_end=-50 * side, head_yaw=-20 * side, curve='pop')
+        tl.key(5, 3.75, None, base, right=-25, roll=-8, up=-15)
+        tl.key(5, 4.5, None, base, right=-25, roll=-8, up=15, curve='out')
+        # Head bob left (left!), head bob right (right!): the head snaps out, the body twists with it
+        for beat, yaw in ((1, -50), (1.5, -30), (2, -60), (3, 50), (3.5, 30), (4, 60)):
+            tl.key(6, beat, 'Head bob' if beat == 1 else None, base, head_yaw=yaw, yaw=yaw / 3.5,
+                   head_pitch=-15 if beat % 1 else 10, up=-12 if beat % 1 else 0, curve='pop')
+        tl.key(6, 4.6, None, base)
         # Tail wag, tail wag, keep it locked in tight
         for beat, side in ((1, 1), (1.5, -1), (2, 1), (2.5, -1)):
-            tl.key(7, beat, 'Tail wag' if beat == 1 else None, base, tail_base=30 * side)
-        tl.key(7, 3, None, up=-18, tail_end=40)                       # locked in tight
+            tl.key(7, beat, 'Tail wag' if beat == 1 else None, base, tail_base=55 * side, tail_end=-40 * side,
+                   roll=-6 * side, curve='pop')
+        tl.key(7, 3, None, up=-35, tail_end=90, tail_base=-20, head_pitch=-10, curve='pop')   # locked in tight
         tl.hold(7, 4)
         tl.key(7, 4.5, None, base)
         # Step, step, FREEZE, look around, then I go
-        tl.key(8, 1, 'Step step', base, forward=15, pitch=-3)
-        tl.key(8, 2, None, base, forward=30, pitch=-3)
+        tl.key(8, 1, 'Step step', base, forward=35, pitch=-8, up=-10, curve='pop')
+        tl.key(8, 2, None, base, forward=70, pitch=-10, up=-15, curve='pop')
         tl.hold(8, 3, 'FREEZE')                                       # not a twitch
-        tl.key(8, 3.5, 'Look around', base, forward=30, pitch=-3, head_yaw=-45)
-        tl.key(8, 4.25, None, base, forward=30, pitch=-3, head_yaw=45)
-        tl.key(9, 1, 'Then I go', base)
-        # Five laser eyes, yeah, I see you down below: a slow scan, then a look down
-        tl.key(9, 2, 'Laser eyes', base, head_yaw=-40, head_pitch=5)
-        tl.key(9, 3, None, base, head_yaw=40, head_pitch=5)
-        tl.key(9, 4, 'Down below', base, pitch=-6, head_pitch=-4, head_yaw=10)
+        tl.key(8, 3.5, 'Look around', base, forward=70, pitch=-10, up=-15, head_yaw=-60, head_pitch=15, curve='pop')
+        tl.key(8, 4.25, None, base, forward=70, pitch=-10, up=-15, head_yaw=60, head_pitch=15, curve='pop')
+        tl.key(9, 1, 'Then I go', base, forward=-20, curve='out')
+        # Five laser eyes, yeah, I see you down below: a scan, then a look down
+        tl.key(9, 2, 'Laser eyes', base, head_yaw=-55, head_pitch=10, yaw=-15)
+        tl.key(9, 3, None, base, head_yaw=55, head_pitch=10, yaw=15)
+        tl.key(9, 4, 'Down below', base, pitch=-15, forward=30, head_pitch=-5, head_yaw=15, curve='pop')
         tl.hold(9, 4.75)
-        # Plug me in the sun, call it basking, call it fuel: low, face up to the sun, a slow swish
-        bask = BodyPose(up=-20, head_pitch=30, pitch=4)
-        tl.key(10, 1.5, 'Basking', bask, tail_end=30, roll=-4)
-        tl.key(10, 3, None, bask, tail_end=-30, roll=4)
+        # Plug me in the sun, call it basking, call it fuel: flat to the floor, face to the sun (the
+        # body level: nose up, the tail swishing past straight back would reach the floor)
+        bask = BodyPose(up=-35, head_pitch=55)
+        tl.key(10, 1.5, 'Basking', bask, tail_end=60, roll=-10)
+        tl.key(10, 3, None, bask, tail_end=-60, roll=10)
         tl.key(10, 4.5, None, bask)
-        # Little plastic lizard breakin' every rule!: lizard push-ups
+        # Little plastic lizard breakin' every rule!: lizard push-ups, big
         for beat in (1, 2, 3):
-            tl.key(11, beat, 'Lizard push-ups' if beat == 1 else None, up=8, pitch=6, head_pitch=10)
-            tl.key(11, beat + 0.5, None, up=-8, pitch=-2)
-        tl.key(11, 4, None, up=-20, head_pitch=-12, tail_end=20)       # the drop
-        tl.hold(12, 2.5, 'Silence')                                   # two silent beats, frozen
+            tl.key(11, beat, 'Lizard push-ups' if beat == 1 else None, up=25, pitch=14, head_pitch=30, curve='pop')
+            tl.key(11, beat + 0.5, None, up=-25, pitch=-4, head_pitch=0, curve='out')
+        tl.key(11, 4, None, up=-40, head_pitch=-10, tail_end=60, curve='pop')      # the drop
+        tl.hold(12, 2.6, 'Silence')                                                # two silent beats, frozen
 
     def chorus(self, tl, first_bar, size):
         """Four lines, each from beat 3 of its bar: "I'm ROZ!" (a pop up tall, the tail flicked),
@@ -195,57 +308,62 @@ class ImRozNavigator(PoseNavigator):
         flick = (1, -1, 1, -1)
         for line, bar in enumerate(range(first_bar, first_bar + 4)):
             label = "I'm ROZ! {}".format(line + 1)
-            tl.key(bar, 3.0, label, self.TALL, tail_base=20 * flick[line])
+            tl.key(bar, 3.0, label, self.TALL, tail_base=45 * flick[line], head_yaw=-20 * flick[line], curve='pop')
             tl.hold(bar, 4)
             nxt = bar + 1
             if line == 0:      # Sixteen servos turnin': twists
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Servos turnin', yaw=9 * k * side, head_yaw=-25 * k * side, up=5)
+                    tl.key(nxt, beat, 'Servos turnin', yaw=18 * k * side, head_yaw=-45 * side, up=5,
+                           tail_base=-40 * side, curve='pop')
             elif line == 1:    # Feel the battery burnin': a shimmy
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Battery burnin', roll=5 * k * side, right=7 * k * side, tail_end=-20 * side)
+                    tl.key(nxt, beat, 'Battery burnin', roll=12 * k * side, right=25 * k * side,
+                           tail_end=-50 * side, head_yaw=20 * side, curve='pop')
             elif line == 2:    # Cold blood, hot gears!: a shiver low, then up hot
-                tl.key(nxt, 1, 'Cold blood', up=-12, head_pitch=-8, tail_end=15)
-                tl.key(nxt, 1.5, None, up=-12, head_pitch=-8, tail_end=-15)
-                tl.key(nxt, 2, 'Hot gears', up=10 * k, pitch=4, head_pitch=15)
+                tl.key(nxt, 1, 'Cold blood', up=-30, head_pitch=-10, tail_end=40, curve='pop')
+                tl.key(nxt, 1.5, None, up=-30, head_pitch=-10, tail_end=-40, curve='pop')
+                tl.key(nxt, 2, 'Hot gears', up=25 * k, pitch=10, head_pitch=40, curve='pop')
             else:              # Been walkin' this floor for years!: a strut
                 for i, beat in enumerate((1, 1.5, 2)):
                     side = 1 if i % 2 == 0 else -1
-                    tl.key(nxt, beat, 'Walkin this floor', forward=12 * k * side, pitch=-3 * side,
-                           tail_base=20 * side)
-            tl.key(nxt, 2.5, None, up=5)
+                    tl.key(nxt, beat, 'Walkin this floor', forward=35 * k * side, pitch=-8 * side, up=-10,
+                           tail_base=45 * side, head_yaw=-25 * side, curve='pop')
+            tl.key(nxt, 2.5, None, up=-10, curve='out')
 
     def breakdown(self, tl):
-        """Half time from bar 16 beat 3: shift the weight, lift one leg, wave it high, STAND UP TALL."""
+        """Half time from bar 16 beat 3: shift the weight, lift one leg (the foot up, then the whole
+        leg swung up to point almost straight up: Jon), wave it high, STAND UP TALL."""
         s = self.SHIFTED
-        tl.key(17, 1, 'Shift the weight', s)                               # 2 beats to get over
-        tl.hold(17, 3)
-        tl.key(18, 1, 'Lift one leg', s, foot_up=50)
-        tl.key(18, 2, 'Wave it high', s, foot_up=75, foot_forward=25, head_pitch=15)
-        tl.key(18, 2.5, None, s, foot_up=75, foot_forward=-15, head_pitch=15)
-        tl.key(18, 3, None, s, foot_up=75, foot_forward=25, head_pitch=15)
-        tl.key(18, 3.5, None, s, foot_up=60, foot_forward=0, head_pitch=5)
-        tl.key(18, 4.25, 'Foot down', s)                                   # down before the weight goes back
-        tl.key(19, 1, 'STAND', up=10)
-        tl.key(19, 1.5, 'UP', up=25, head_pitch=10)
-        tl.key(19, 2, 'TALL', up=32, head_pitch=25)
+        tl.key(16, 4.5, 'Shift the weight', s)                             # over in 1.5 beats
+        tl.hold(17, 2.5)
+        tl.key(17, 3, 'Lift one leg', s, foot_up=60, curve='out')
+        tl.key(17, 4, None, s, foot_up=60, leg_raise=1, head_pitch=30, curve='out')
+        for beat in (1, 1.5, 2, 2.5, 3):                                   # "Wave it high"
+            tl.key(18, beat, 'Wave it high' if beat == 1 else None, s, foot_up=60, leg_raise=1,
+                   leg_wave=-35 if beat % 1 == 0 else 0, head_pitch=35, curve='pop')
+        tl.key(18, 3.5, 'Leg down', s, foot_up=60, curve='out')
+        tl.key(18, 4, None, s)                                             # down before the weight goes back
+        tl.key(18, 4.5, None, up=-25)
+        tl.key(19, 1, 'STAND', up=0, curve='pop')
+        tl.key(19, 1.5, 'UP', up=20, head_pitch=20, curve='pop')
+        tl.key(19, 2, 'TALL', up=40, head_pitch=40, tail_end=60, curve='pop')
         tl.hold(19, 2.5)
 
     def tag(self, tl):
         """After the second chorus (bar 23 beat 3 to bar 24 beat 3): hits to a final pose."""
-        tl.key(23, 3, "I'm ROZ!", self.TALL)
-        tl.key(23, 4, None, up=-15, head_pitch=-5)
-        tl.key(24, 1, None, self.TALL, yaw=-10, head_yaw=20)
-        tl.key(24, 2, None, self.TALL, yaw=10, head_yaw=-20)
-        tl.key(24, 3, 'Ta-da', up=18, pitch=5, head_pitch=25, head_yaw=15, tail_base=-30, tail_end=40)
+        tl.key(23, 3, "I'm ROZ!", self.TALL, curve='pop')
+        tl.key(23, 4, None, self.LOW, curve='pop')
+        tl.key(24, 1, None, self.TALL, yaw=-18, head_yaw=50, tail_base=40, curve='pop')
+        tl.key(24, 2, None, self.TALL, yaw=18, head_yaw=-50, tail_base=-40, curve='pop')
+        tl.key(24, 3, 'Ta-da', up=30, pitch=10, head_pitch=40, head_yaw=25, tail_base=-45, tail_end=80, curve='pop')
         tl.hold(25, 1.5)
 
     def outro(self, tl):
         """...I'm Roz.: a nod, and back to standing."""
-        tl.key(25, 2.25, "I'm Roz", up=5, head_pitch=-12, head_yaw=10)
-        tl.key(25, 3, None, up=5, head_pitch=5)
+        tl.key(25, 2.25, "I'm Roz", up=5, head_pitch=-15, head_yaw=15, curve='pop')
+        tl.key(25, 3, None, up=5, head_pitch=10)
         tl.key(26, 2, 'Bow out', BodyPose())
         tl.hold(26, 3)
 
@@ -253,3 +371,6 @@ class ImRozNavigator(PoseNavigator):
 def song_seconds(timeline):
     """How long a timeline runs (s), rounded: for the mission's description."""
     return st_round(timeline.end())
+
+
+MISSIONS["I'm Roz"] = ImRozNavigator

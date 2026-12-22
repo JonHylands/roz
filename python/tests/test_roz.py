@@ -2218,71 +2218,100 @@ class BodyLimitsTests(unittest.TestCase):
 
 
 class DanceTests(unittest.TestCase):
-    """roz/dances.py: "I'm Roz", timed by the clock from the tap that starts the song."""
+    """roz/dances.py: "I'm Roz", timed by the clock from the tap that starts the song. Run on the
+    measured limits, as on the robot: the dance fits its moves to the robot's limits."""
 
-    def run_dance(self, robot):
-        import itertools
-        from roz.dances import ImRozNavigator
-        ticks = itertools.count()
-        navigator = ImRozNavigator(robot, clock=lambda: next(ticks) * robot.CYCLE_TIME_MS / 1000)
-        frames = []
-        with mock.patch('roz.navigators.log'):
-            while not navigator.finished:
-                robot.update()
-                frames.append((navigator.label, navigator.song_s, [s.desired_position for s in robot.servos]))
-                navigator.update()
-        return navigator, frames
+    @classmethod
+    def setUpClass(cls):
+        from roz.limits import LIMITS_FILE, JointLimits
+        cls.limits = JointLimits.load(LIMITS_FILE)
+        cls.frames = cls.robot = cls.navigator = None
+
+    def measured_robot(self):
+        if self.limits is None:
+            self.skipTest('no measured joint limits yet')
+        robot = make_robot()
+        robot.joint_limits = self.limits
+        self.limits.apply(robot.joints)
+        return robot
+
+    def run_dance(self):
+        """The dance run once (shared by the tests): [(label, song s, servo goals, pose applied)]."""
+        if DanceTests.frames is None:
+            import itertools
+            from roz.dances import ImRozNavigator
+            robot = self.measured_robot()
+            ticks = itertools.count()
+            navigator = ImRozNavigator(robot, clock=lambda: next(ticks) * robot.CYCLE_TIME_MS / 1000)
+            frames = []
+            with mock.patch('roz.navigators.log'):
+                while not navigator.finished:
+                    robot.update()
+                    frames.append((navigator.label, navigator.song_s, [s.desired_position for s in robot.servos],
+                                   getattr(navigator, 'applied', None)))
+                    navigator.update()
+            DanceTests.frames, DanceTests.robot, DanceTests.navigator = frames, robot, navigator
+        return DanceTests.navigator, DanceTests.frames
 
     def test_the_beat(self):
         from roz.dances import Timeline
         tl = Timeline(110, 0.213)
         self.assertAlmostEqual(tl.at(0), 0.213)
-        self.assertAlmostEqual(tl.at(12, 3), 0.213 + 50 * 60 / 110)   # "I'm ROZ!" after the silence, 27.49 s
-        self.assertAlmostEqual(tl.at(12, 3), 27.49, places=2)
+        self.assertAlmostEqual(tl.at(12, 3), 27.49, places=2)   # "I'm ROZ!" after the silence
 
     def test_it_runs_the_song_and_ends_standing(self):
-        robot = make_robot()
-        navigator, frames = self.run_dance(robot)
+        navigator, frames = self.run_dance()
+        robot = DanceTests.robot
         self.assertGreater(navigator.song_s, 55)
         self.assertLess(navigator.song_s, 59.6)    # the song is 59.5 s
-        labels = [label for label, _, _ in frames]
+        labels = {label for label, _, _, _ in frames}
         for label in ('Head bob', 'Tail wag', 'FREEZE', 'Lizard push-ups', 'Lift one leg', 'Wave it high', 'TALL'):
             self.assertIn(label, labels)
         robot.update()
         self.assertEqual([s.desired_position for s in robot.servos], robot.standing_pose())
-        self.assertTrue(all(not (leg.foot_offset.x or leg.foot_offset.y or leg.foot_offset.z) for leg in robot.legs))
+        self.assertTrue(all(not (leg.foot_offset.x or leg.foot_offset.y or leg.foot_offset.z or leg.raise_amount)
+                            for leg in robot.legs))
 
-    def test_never_jumps(self):
-        """Snappier than the IK tests (the hits): no leg servo more than 20 units in a cycle, head
-        and tail no more than 25."""
-        _, frames = self.run_dance(make_robot())
-        last, legs, others = make_robot().standing_pose(), 0, 0
-        for _, _, now in frames:
+    def test_the_servos_can_keep_up(self):
+        """The governor: no leg servo told to move more than 35 units in a cycle, head and tail 45
+        (an AX-12 runs at most about 47 unloaded)."""
+        _, frames = self.run_dance()
+        last, legs, others = DanceTests.robot.standing_pose(), 0, 0
+        for _, _, now, _ in frames:
             moves = [abs(a - b) for a, b in zip(now, last)]
             legs, others, last = max(legs, *moves[:12]), max(others, *moves[12:]), now
-        self.assertLessEqual(legs, 20)
-        self.assertLessEqual(others, 25)
+        self.assertLessEqual(legs, 35)
+        self.assertLessEqual(others, 45)
 
     def test_within_the_measured_limits_balanced_and_off_the_floor(self):
-        """Every pose clear of the measured stops and tables, the legs' reach, the floor (hips,
-        tail, nose) and, with the foot up, balanced over the other three (roz/bodylimits.py)."""
+        """Every pose Roz was given clear of the measured stops and tables, the legs' reach, the
+        floor (hips, tail, nose) and, with the foot up, balanced over the other three."""
         from roz import bodylimits
-        from roz.limits import LIMITS_FILE, JointLimits
-        limits = JointLimits.load(LIMITS_FILE)
-        if limits is None:
-            self.skipTest('no measured joint limits yet')
-        from roz.dances import ImRozNavigator
-        robot = make_robot()
-        timeline = ImRozNavigator(robot, clock=lambda: 0).timeline
-        found, lifted, t = set(), 0, 0.0
+        _, frames = self.run_dance()
+        robot = self.measured_robot()
+        found, lifted, raised = set(), 0, 0
         with bodylimits.opened(robot):
-            while t <= timeline.end():
-                pose, label = timeline.pose_at(t)
-                found.update('{} at {:.2f} s: {}'.format(label, t, p) for p in bodylimits.problems(robot, limits, pose))
+            for label, t, _, pose in frames:
+                if pose is None:
+                    continue
+                found.update('{}: {}'.format(label, p.split(' (')[0]) for p in bodylimits.problems(robot, self.limits, pose))
                 lifted += pose.foot_up > 0
-                t += 0.02
+                raised += pose.leg_raise > 0.9
         self.assertEqual(found, set())
-        self.assertGreater(lifted, 50)   # the leg is up for over a second
+        self.assertGreater(lifted, 100)   # the leg up for two seconds and more
+        self.assertGreater(raised, 50)    # pointing up for a second and more
+
+    def test_the_leg_raised_points_up(self):
+        robot = self.measured_robot()
+        from roz.navigators import BodyPose
+        from roz.dances import ImRozNavigator
+        (ImRozNavigator.SHIFTED + BodyPose(foot_up=60, leg_raise=1)).apply(robot)
+        leg = robot.leg_named('LF')
+        leg.do_ik()
+        femur = leg.femur_joint.position_to_angle(leg.femur_joint.servo.desired_position)
+        tibia = leg.tibia_joint.position_to_angle(leg.tibia_joint.servo.desired_position)
+        self.assertGreater(math.degrees(femur), 60)                      # well above level
+        self.assertGreater(math.degrees(tibia) + 90, 180)                # the knee open past straight
 
     def test_a_pause_counts_as_one_cycle(self):
         from roz.dances import ImRozNavigator

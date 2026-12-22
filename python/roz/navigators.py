@@ -643,9 +643,10 @@ class BodyPose:
 
     foot_forward, foot_right and foot_up (mm) move one foot, FOOT_LEG's, from where it stands: a
     dance lifts and waves it, the body first shifted over the other three (bodylimits checks the
-    balance). Not in the Smalltalk."""
+    balance). leg_raise (0..1) then swings that leg up to point almost straight up, and leg_wave
+    (degrees) waves it at the coxa (RozLeg.raised). Not in the Smalltalk."""
     FIELDS = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw', 'head_yaw', 'head_pitch', 'tail_base', 'tail_end',
-              'foot_forward', 'foot_right', 'foot_up')
+              'foot_forward', 'foot_right', 'foot_up', 'leg_raise', 'leg_wave')
     FOOT_LEG = 'LF'
     DEGREES_PER_UNIT = 300 / 1024   # AX-12 servo units
 
@@ -681,8 +682,10 @@ class BodyPose:
             foot = leg.foot_offset
             if leg.name == self.FOOT_LEG:
                 foot.x, foot.y, foot.z = self.foot_forward, self.foot_right, -self.foot_up
+                leg.raise_amount, leg.raise_wave = self.leg_raise, self.leg_wave
             else:
                 foot.x = foot.y = foot.z = 0
+                leg.raise_amount = leg.raise_wave = 0.0
 
     def describe(self):
         parts = ['{} {:g}'.format(n.replace('_', ' '), round(getattr(self, n), 1))
@@ -1028,7 +1031,5 @@ def missions_packet(category):
             'list': [{'name': n, 'desc': MISSION_DESCRIPTIONS.get(n, '')} for n in names if n in MISSIONS]}
 
 
-# The dances (roz/dances.py) build on the IK tests' classes above.
-from .dances import ImRozNavigator   # noqa: E402
-
-MISSIONS["I'm Roz"] = ImRozNavigator
+# The dances (roz/dances.py) build on the IK tests' classes above, and add themselves to MISSIONS.
+from . import dances   # noqa: E402,F401

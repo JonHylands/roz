@@ -193,6 +193,12 @@ class RozLeg(RobotAppendage):
         # Moves the foot from where the gait puts it, in the body frame (x forward, y right, z down,
         # mm): only the dances set it, to lift and wave a leg (not in the Smalltalk).
         self.foot_offset = Point3D()
+        # Raising the whole leg (the dances): 0 the IK's leg .. 1 the leg pointing almost straight up,
+        # the femur RAISED_FEMUR_DEG above level and the knee RAISED_KNEE_DEG open (past straight,
+        # so the tibia tips on up), blended joint by joint; raise_wave turns the coxa (degrees, +
+        # swings the foot forward) as it's raised. Jon's idea: flip the tibia up.
+        self.raise_amount = 0.0
+        self.raise_wave = 0.0
 
     @property
     def coxa_joint(self):
@@ -210,9 +216,26 @@ class RozLeg(RobotAppendage):
         self.gait_generator.do_step()
         request = self.robot.do_body_ik(self)
         solution = self.do_leg_ik(request)
+        if self.raise_amount:
+            solution = self.raised(solution)
         self.coxa_joint.set_next_position(solution.coxa)
         self.femur_joint.set_next_position(solution.femur)
         self.tibia_joint.set_next_position(solution.tibia)
+
+    RAISED_FEMUR_DEG = 70
+    RAISED_KNEE_DEG = 190
+
+    def raised(self, solution):
+        """The IK's solution blended raise_amount of the way to the leg raised up."""
+        a = self.raise_amount
+        coxa, femur, tibia = self.coxa_joint, self.femur_joint, self.tibia_joint
+        up = IKSolution(
+            coxa=coxa.angle_to_position(coxa.position_to_angle(solution.coxa) + math.radians(self.raise_wave)),
+            femur=femur.angle_to_position(math.radians(self.RAISED_FEMUR_DEG)),
+            tibia=tibia.angle_to_position(math.radians(self.RAISED_KNEE_DEG) - math.pi / 2))
+        return IKSolution(coxa=solution.coxa + (up.coxa - solution.coxa) * a,
+                          femur=solution.femur + (up.femur - solution.femur) * a,
+                          tibia=solution.tibia + (up.tibia - solution.tibia) * a)
 
     def do_leg_ik(self, request):
         gait_end, foot = self.gait_generator.end_position, self.foot_offset
@@ -1173,6 +1196,9 @@ class Robot:
             if foot.x or foot.y or foot.z:
                 left.append('{} foot {:g} {:g} {:g}'.format(leg.name, foot.x, foot.y, foot.z))
                 foot.x = foot.y = foot.z = 0
+            if leg.raise_amount or leg.raise_wave:
+                left.append('{} raised {:g}'.format(leg.name, leg.raise_amount))
+                leg.raise_amount = leg.raise_wave = 0.0
         if left:
             log('Centred what an unfinished move left: {}'.format(', '.join(left)))
 
