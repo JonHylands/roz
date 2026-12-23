@@ -90,6 +90,7 @@ class SimInterface(BioloidInterface):
             table[2] = 2    # firmware version (2: bus counts at 35-36)
             table[29] = 0   # on battery
             table[31] = 1   # button not pressed
+            table[32] = table[33] = table[34] = 1   # GPIO_A5-A7 pulled up: nothing pressed (the whiskers on A5, A6)
             return bytes(table[address:address + length])
         raise BusError(BusError.TIMEOUT, 'sim: no device {}'.format(dev_id))
 

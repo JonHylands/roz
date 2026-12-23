@@ -34,11 +34,12 @@ import time
 
 from .log import log
 from . import roi
-from .sensors import HEAD_BOARD_ID, RangeSensor
+from .sensors import HEAD_BOARD_ID, POWER_BOARD_ID, RangeSensor
 from .sim import SimInterface, pack_head_version_and_flow_quality
 
 RANGE_NAMES = ['Left', 'FrontLeft', 'Front', 'FrontRight', 'Right']
 RANGE_ANGLES = [-90, -45, 0, 45, 90]   # from the heading; left is -90 (a left turn decreases yaw)
+WHISKER_REGISTERS = (32, 33)           # the power board's GPIO_A5 (left) and GPIO_A6 (right)
 
 
 class SimParams:
@@ -88,6 +89,15 @@ class SimParams:
     flow_bob = 1.0            # the head's pitching sweeps the floor under the flow sensor: head_height x
                               # pitch change (radians) mm of apparent motion, times this (guess)
     flow_noise = 0.5          # counts per 20 ms step, standard deviation (guess)
+    # The whiskers (planned 2026-12-23): an Omron D2F-01L microswitch on each side, its lever in the
+    # pocket between the neck and the front leg, where chair legs hook Roz. Wired ground-signal to
+    # the power board's GPIO_A5 (left, register 32) and GPIO_A6 (right, 33), pressed reads 0. A
+    # lever is pressed when a post or wall reaches it; it isn't part of the footprint (it gives).
+    # Mounted on the side of each front coxa servo (fixed to the body, Jon), the lever reaching
+    # forward and a little out into the pocket. The numbers are a guess, kept clear of the front
+    # leg's swing (its capsule at full forward stride) and the neck.
+    whiskers = (((110, -50), (150, -65)), ((110, 50), (150, 65)))
+    whisker_names = ('left', 'right')
 
 
 def _box(x1, y1, x2, y2):
@@ -314,6 +324,8 @@ class WorldSim:
         self.events = []           # things the sim did, for the log (see WorldSimInterface)
         self.stumble_until = -1.0
         self.travelled = 0.0       # true distance walked, mm
+        self.whiskers_pressed = [False] * len(self.p.whiskers)   # by what, while pressed: see whisker_states
+        self.whisker_since = [None] * len(self.p.whiskers)
 
     def step(self, dt, forward, side, rotation, gait_phase, push_s, max_forward):
         """Advance dt seconds with the commanded speeds: mm and radians per stride, where a stride takes
@@ -450,6 +462,35 @@ class WorldSim:
         wall = clearance({'walls': self.world['walls'], 'posts': []}, self.x, self.y)
         return 'a wall' if wall <= best[0] else best[1]
 
+    def whisker_touch(self, segment):
+        """What presses a whisker lever (a body-frame segment) at the true pose: None, or a description."""
+        a = math.radians(self.yaw)
+        ca, sa = math.cos(a), math.sin(a)
+        (x0, y0), (x1, y1) = ((self.x + bx * ca - by * sa, self.y + bx * sa + by * ca) for bx, by in segment)
+        for i, (px, py, r) in enumerate(self.world['posts']):
+            if _seg_point(x0, y0, x1, y1, px, py) <= r:
+                return 'post {} at {:.0f}, {:.0f}'.format(i, px, py)
+        for wx1, wy1, wx2, wy2 in self.world['walls']:
+            if _seg_seg((x0, y0), (x1, y1), (wx1, wy1), (wx2, wy2)) <= 0.5:
+                return 'a wall'
+        return None
+
+    def whiskers(self):
+        """Each whisker pressed or not, now; a press and its release go in the events."""
+        out = []
+        for i, (name, segment) in enumerate(zip(self.p.whisker_names, self.p.whiskers)):
+            touch = self.whisker_touch(segment)
+            pressed = touch is not None
+            if pressed and not self.whiskers_pressed[i]:
+                self.whisker_since[i] = self.t
+                self.events.append('{} whisker pressed by {}'.format(name, touch))
+            elif self.whiskers_pressed[i] and not pressed:
+                self.events.append('{} whisker released after {:.1f} s'.format(name, self.t - self.whisker_since[i]))
+                self.whisker_since[i] = None
+            self.whiskers_pressed[i] = pressed
+            out.append(pressed)
+        return out
+
     def take_bumped(self):
         bumped, self.bumped = self.bumped, False
         return bumped
@@ -515,6 +556,12 @@ class WorldSimInterface(SimInterface):
         return head.yaw_degrees(self.positions.get(head.joint_named('Head Yaw').servo.id, head.YAW_CENTRE))
 
     def read_data(self, dev_id, address, length, timeout_ms=None):
+        if dev_id == POWER_BOARD_ID:
+            # The whiskers on GPIO_A5 and A6 (pulled up: pressed reads 0), as of the last world step.
+            table = bytearray(super().read_data(POWER_BOARD_ID, 0, 37))
+            for i, pressed in enumerate(self.sim.whiskers_pressed):
+                table[WHISKER_REGISTERS[i]] = 0 if pressed else 1
+            return bytes(table[address:address + length])
         if dev_id != HEAD_BOARD_ID:
             return super().read_data(dev_id, address, length, timeout_ms)
         if address >= roi.ADDRESS:     # only the ROI registers (read once at start-up): no sim step
@@ -523,6 +570,7 @@ class WorldSimInterface(SimInterface):
             return bytes(table[address:address + length])
         self._advance()
         sim = self.sim
+        sim.whiskers()
         for event in sim.events:
             log(event, 'Sim')
         sim.events.clear()
@@ -546,8 +594,11 @@ class WorldSimInterface(SimInterface):
 
     def log_cycle(self):
         """Fields added to each cycle record: `true`, the pose [x, y, yaw] in the world, and `bump`
-        when a step was blocked by a wall or post since the last cycle."""
+        when a step was blocked by a wall or post since the last cycle; `true_whiskers`, [left, right]
+        1 for pressed, while either whisker is."""
         fields = {'true': self.sim.pose()}
+        if any(self.sim.whiskers_pressed):
+            fields['true_whiskers'] = [int(p) for p in self.sim.whiskers_pressed]
         if self.sim.take_bumped():
             fields['bump'] = True
         return fields

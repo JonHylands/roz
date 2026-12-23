@@ -243,6 +243,9 @@ def cycle_record(robot, navigator, n, loop_ms):
     axis = getattr(robot, 'axis_servos', None)
     if axis is not None:
         record['ax'] = [None if axis.get(i) is None else list(axis[i]) for i in robot.AXIS_SERVO_IDS]
+    whiskers = sm.whiskers.log_value() if hasattr(sm, 'whiskers') else None
+    if whiskers is not None:
+        record['wh'] = whiskers
     target = navigator.target_name
     if target != 'None':
         t = navigator.target_location

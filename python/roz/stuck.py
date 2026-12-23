@@ -508,11 +508,15 @@ class Escape:
     SETTLE_MS = 200          # the stop: halted this long before the standing loads count
     STAND_MS = 500           # then standing still this long, averaging the axis servos' loads
     AVOID_SAME_TURN = 40     # degrees: caught again, don't turn within this of a heading turned to before
+    WHISKER_FREE_MM = 60     # a move this far, moving, with the whisker let go, has freed Roz
 
-    def __init__(self, robot, level=0, detour_mm=0, detector=None, avoid_headings=()):
-        """avoid_headings: the headings Roz turned to before at this trap."""
+    def __init__(self, robot, level=0, detour_mm=0, detector=None, avoid_headings=(), whisker=None):
+        """avoid_headings: the headings Roz turned to before at this trap. whisker: 'left', 'right' or
+        'both' if a shoulder whisker called it (task 8a): the moves away from that side go first,
+        and the whisker letting go during a move that is moving frees Roz."""
         self.robot = robot
         self.level = level
+        self.whisker = whisker
         self.avoid_headings = tuple(avoid_headings)
         self.detour_mm = detour_mm * (1 + level)
         self.detector = detector or StuckDetector(robot)
@@ -609,10 +613,17 @@ class Escape:
         wider = 'right' if flanks.get('right', 0) >= flanks.get('left', 0) else 'left'
         narrower = 'left' if wider == 'right' else 'right'
         if len(near) == 1:
-            first = 'sidestep ' + ('right' if near[0] == 'left' else 'left')      # away from the post
+            first = ['sidestep ' + ('right' if near[0] == 'left' else 'left')]      # away from the post
         else:
-            first = 'back up'
-        order = [first, 'sidestep ' + wider, 'sidestep ' + narrower, 'back up', 'back ' + wider,
+            first = ['back up']
+        if self.whisker in ('left', 'right'):
+            away = 'right' if self.whisker == 'left' else 'left'
+            # Away from the touch: backing away first (in the sim's pocket trap a sidestep away walks
+            # the front leg into the post, and backing straight can catch the back of the head).
+            first = ['back ' + away, 'sidestep ' + away, 'back up']
+        elif self.whisker == 'both':
+            first = ['back up']
+        order = first + ['sidestep ' + wider, 'sidestep ' + narrower, 'back up', 'back ' + wider,
                  'back ' + narrower, 'forward', 'forward ' + wider, 'forward ' + narrower]
         moves = list(dict.fromkeys(order))           # no repeats, in that order
         toward = 1 if angle >= 0 else -1
@@ -670,6 +681,9 @@ class Escape:
         just_judged = self.watch.judgements > judged
         travelled = self.watch.moved_mm      # by the flow: dead reckoning counts steps that slip
         far_enough = travelled >= self.limit and self.watch.trusted()
+        if self.whisker and just_judged and not blocked and self.watch.trusted() and \
+                travelled >= self.WHISKER_FREE_MM and not self._whisker_touched(True):
+            return self._freed('{} whisker let go after {:.0f} mm'.format(self.whisker, travelled))
         if blocked:
             if far_enough:
                 return self._freed('blocked after {:.0f} mm, but clear of the trap'.format(travelled))
@@ -682,6 +696,13 @@ class Escape:
                 return self._freed('got {:.0f} mm'.format(travelled))
             log('Escape: {} timed out after {:.0f} mm'.format(self.move, travelled), 'Stuck')
             return self._next_attempt()
+
+    def _whisker_touched(self, even_ignored=False):
+        """Is a whisker touched? even_ignored: pressed counts even while the head's turn hides it."""
+        w = self.robot.sensor_manager.whiskers
+        if even_ignored:
+            return any(w.pressed)
+        return any(w.touched(side) for side in w.SIDES)
 
     def _freed(self, how):
         if self.watch is not None and self.watch.blind:
@@ -929,7 +950,13 @@ class StuckWatch:
         taken this cycle's speeds over."""
         if not active:
             self.veer.reset()
-        if self.detector.update(active):
+        detected = self.detector.update(active)
+        whiskers = getattr(self.robot.sensor_manager, 'whiskers', None)
+        touched = whiskers.touched_side() if whiskers is not None and active else None
+        if touched:
+            # Hooked by the shoulder: a whisker closes only once something has Roz (task 8a).
+            ev = {'kind': 'whisker', 'side': touched}
+        elif detected:
             ev = self.detector.evidence
             # The gait walked in place over the window: dead reckoning counted it, so put Roz back
             # where the window started.
@@ -959,7 +986,10 @@ class StuckWatch:
         self.escape_level = level
         self.spots.append(here)
         self.episodes += 1
-        if ev.get('kind') == 'loop':
+        if ev.get('kind') == 'whisker':
+            log('Stuck (episode {}, level {}): {} whisker{} touched'.format(
+                self.episodes, level, ev['side'], 's' if ev['side'] == 'both' else ''), 'Stuck')
+        elif ev.get('kind') == 'loop':
             log('Stuck (episode {}, level {}): avoidance loop, {} avoidance turns ({} at the front) in {:.0f} s, '
                 'heading within {} degrees, the front {}-{} mm'.format(
                     self.episodes, level, ev['starts'], ev['front_turns'], ev['seconds'], ev['yaw_span'],
@@ -982,7 +1012,8 @@ class StuckWatch:
         if axis:
             log('Stuck (episode {}): {}'.format(self.episodes, axis), 'Stuck')
         self.escape = Escape(self.robot, level, self.detour_mm, self.detector,
-                             avoid_headings=[e['heading'] for e in same if e['heading'] is not None])
+                             avoid_headings=[e['heading'] for e in same if e['heading'] is not None],
+                             whisker=touched)
         self.escape.update()
         return True
 

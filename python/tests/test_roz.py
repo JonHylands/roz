@@ -1051,6 +1051,22 @@ class WorldSimTests(unittest.TestCase):
         self.assertEqual(sim.ranges()[2], RangeSensor.NO_TARGET)
         self.assertGreater(sim.ranges()[0], 550)   # the side sensors don't
 
+    def test_whiskers_feel_the_pocket_by_the_neck(self):
+        world = {'name': 'pocket', 'walls': [], 'posts': [[0, 0, 12]], 'start': [-140, 60, 0]}
+        iface = WorldSimInterface(None, world, seed=1)
+        sim = iface.sim
+        # Facing +x, the post 140 mm ahead and 60 mm to the left (-y is left): in the left pocket.
+        sim.x, sim.y, sim.yaw = -140, 60, 0
+        self.assertEqual(sim.whiskers(), [True, False])
+        self.assertIn('left whisker pressed by post 0', sim.events[-1])
+        self.assertEqual(iface.read_data(132, 32, 2), bytes([0, 1]))   # pulled up: pressed reads 0
+        sim.y = -60                                       # the right pocket
+        self.assertEqual(sim.whiskers(), [False, True])
+        self.assertTrue(any('left whisker released' in e for e in sim.events))
+        sim.x, sim.y = -210, 150                          # at the front left foot: not the pocket
+        self.assertEqual(sim.whiskers(), [False, False])
+        self.assertEqual(iface.read_data(132, 31, 4), bytes([1, 1, 1, 1]))   # button and A5-A7 open
+
     def test_walls_block(self):
         sim = WorldSim('corridor', seed=1)
         sim.yaw = 180

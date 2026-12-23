@@ -231,6 +231,13 @@ at the end), with Jon's agreement.
   40 degrees away from the headings it turned to there before, unless there is nowhere else (Jon,
   2026-12-20: a chair leg caught Roz four times running, backing up each time with the back of the
   head hooked on it).
+- Shoulder whiskers (task 8a, new, for switches not fitted yet): `WhiskerSensor` reads the power
+  board's registers 32-33 (GPIO_A5 left, A6 right; pressed reads 0) every 5 cycles. Two pressed
+  reads in a row while walking is a stuck call on that side at once (`Stuck (...): left whisker
+  touched`), and the escape backs away from that side first; the whisker letting go during a move
+  that moved 60 mm frees Roz. A side is ignored while the head is turned more than 30 degrees
+  toward it, and for 6 reads after. Nothing fitted, the pins read open and this never fires. The
+  sim has a lever on each side (`SimParams.whiskers`) and the cycle log has `wh`.
 - Each mission stands up with every motion variable at rest: the body offsets and angles, the speeds,
   the head yaw and the tail's curl (`Roz.centre_head_and_body`). A mission ended mid-scan used to
   leave the body IK shifted (forward_offset -75) and the head turned for the next one (2026-12-20 19:29).

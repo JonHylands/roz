@@ -231,6 +231,87 @@ class PowerSensor(RobotSensor):
         return 'wall' if self.wall else 'battery'
 
 
+class WhiskerSensor(RobotSensor):
+    """The shoulder whiskers (work list task 8a): a lever microswitch on each front coxa servo, its
+    lever in the pocket between the neck and the front leg, wired ground-signal to the power
+    board's GPIO_A5 (left, register 32) and GPIO_A6 (right, 33), pulled up: pressed reads 0. The
+    board copies the pins every 100 ms; nothing more is needed from it, because a whisker closes only
+    once something has Roz hooked (Jon), and stays closed for seconds.
+
+    Read every READ_EVERY cycles. A side counts as touched after CONFIRM closed reads in a row (a
+    glitch on the long wire can't call Roz stuck), and is ignored while Roz could be pressing it
+    itself (Jon: as people ignore their head touching their shoulder): the head turned more than
+    HEAD_IGNORE degrees toward that side (the escape's scan, the rear look), and for HOLD_READS reads
+    after it turns back, while the servo travels. Without switches fitted the pins read open, so this
+    never fires."""
+    device_id = POWER_BOARD_ID
+    control_table_address = 32
+    SIDES = ('left', 'right')
+    READ_EVERY = 5
+    CONFIRM = 2
+    HEAD_IGNORE = 30
+    HOLD_READS = 6
+    MAX_FAILURES = 3   # reads failed in a row before giving up (an old board, or no board)
+
+    def __init__(self, robot, name):
+        super().__init__(robot, name)
+        self.cycle = 0
+        self.failures = 0
+        self.disabled = False
+        self.pressed = [False, False]   # the switches, as last read
+        self.closed_run = [0, 0]        # closed reads in a row
+        self.ignored = [False, False]   # pressed, but Roz may be doing it itself
+        self.hold = [0, 0]              # reads still to ignore after the head turned back
+
+    def update(self):
+        self.cycle += 1
+        if self.disabled or self.cycle % self.READ_EVERY:
+            return
+        try:
+            data = self.robot.interface.read_data(self.id, self.offset, 2)
+        except BusError as e:
+            self.failures += 1
+            if self.failures >= self.MAX_FAILURES:
+                self.disabled = True
+                log('Whiskers: {} reads failed ({}): not reading them again this run'.format(self.failures, e), 'Sensor')
+            return
+        self.failures = 0
+        self.set_pressed([data[0] == 0, data[1] == 0])
+
+    def set_pressed(self, pressed):
+        head = getattr(self.robot, 'head', None)
+        yaw = head.yaw_degrees() if head is not None else 0.0      # positive: turned right
+        for i, side in enumerate(self.SIDES):
+            toward = -yaw if side == 'left' else yaw
+            if toward > self.HEAD_IGNORE:
+                self.hold[i] = self.HOLD_READS
+            elif self.hold[i]:
+                self.hold[i] -= 1
+            was, was_ignored = self.touched(side), self.ignored[i]
+            self.pressed[i] = pressed[i]
+            self.closed_run[i] = self.closed_run[i] + 1 if pressed[i] else 0
+            self.ignored[i] = pressed[i] and self.hold[i] > 0
+            if self.ignored[i] and not was_ignored:
+                log('Whiskers: {} pressed, ignored: the head is turned that way'.format(side), 'Sensor')
+            elif self.touched(side) != was:
+                log('Whiskers: {} {}'.format(side, 'touched' if not was else 'let go'), 'Sensor')
+
+    def touched(self, side):
+        i = self.SIDES.index(side)
+        return self.closed_run[i] >= self.CONFIRM and not self.ignored[i]
+
+    def touched_side(self):
+        """'left', 'right', 'both' or None."""
+        sides = [side for side in self.SIDES if self.touched(side)]
+        return None if not sides else sides[0] if len(sides) == 1 else 'both'
+
+    def log_value(self):
+        """For the cycle log: [left, right], 0 open, 1 pressed, 2 pressed but ignored; None if neither."""
+        if not any(self.pressed):
+            return None
+        return [2 if self.ignored[i] else int(self.pressed[i]) for i in range(2)]
+
+
 class SensorGroup(RobotSensor):
     """Reads several consecutive sensors on one board with a single bus read.
 
@@ -369,6 +450,7 @@ class SensorManager:
         self.head_bus_counts = HeadBusCountsSensor(robot, 'Head bus counts')
         self.button = ButtonSensor(robot, 'Button')
         self.power = PowerSensor(robot, 'Power')
+        self.whiskers = WhiskerSensor(robot, 'Whiskers')
         self.location_manager = LocationManager(robot)
         self.sensor_group = SensorGroup(robot, 'Range', [
             self.front_range, self.front_left_range, self.front_right_range,
@@ -385,6 +467,7 @@ class SensorManager:
     def update(self):
         self.sensor_group.update()
         self.location_manager.update()
+        self.whiskers.update()
         if self.poll_button_and_power:
             self.button.update()
             self.power.update()
