@@ -186,7 +186,8 @@ at the end), with Jon's agreement.
   cycle (five lines per cycle while turning), which meant about 100 SD card appends a second. The
   same values are in the cycle log (`heading`, `yaw`, `pos`, `tgt_pos`).
 - Telemetry leaves out `rv` until a voltage has been read, because the URC formats it with
-  `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit.
+  `{:.1f}`. Positions are rounded to 0.1 mm to stay well under the 250-byte ESP-NOW limit
+  (which no longer applies: Roz uses only the web URC since 2026-12-22).
 - Headings wrap (task 6a). `average_yaw` averages the last 10 yaw readings as unit vectors, and
   `steer_towards` and Quick Trip's turn-around wrap heading differences into -180..180
   (`support.heading_difference`, `mean_heading`). The Smalltalk used plain numbers, so near north

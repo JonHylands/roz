@@ -224,7 +224,7 @@ Architecture:
 - **Pi:** exposes Roz's live state and commands (a WebSocket for telemetry and events, plain HTTP calls for commands).
 - **Desktop:** hosts the full app and holds the map master, logs, snapshots and heavy processing.
 - **Fallback:** when the desktop is off, the Pi serves a minimal version itself: status, stop, missions and questions.
-- **Access:** home network only, with a simple token; never exposed to the internet. Away from home, use the onboard GUI or the URC.
+- **Access:** home network only, with a simple token; never exposed to the internet. Away from home, use the onboard GUI or the web URC (see below).
 
 | Screen | Phone | Desktop / laptop adds |
 | --- | --- | --- |
@@ -252,31 +252,26 @@ Direct manipulation:
 
 Every edit is a git commit on the desktop's map copy, so undo is cheap. Graph libraries with nested (compound) nodes, such as Cytoscape.js, fit the containment hierarchy.
 
-### URC mirror (away from home)
+### URC (the phone)
 
-The URC Smart Watch talks to Roz over ESP-NOW through the ESP32 on the logic wall, which bridges to the Pi over UART. No WiFi network is needed. It mirrors the subset that suits a watch and a small radio link:
+Roz is driven by the web URC: a phone browser on a page the Pi serves (`roz/urc_web.py`, the files a copy of `urc-large/web`), over WiFi. The handheld URC watch and its ESP-NOW link through an ESP32 bridge are no longer used for Roz (since Dec 22, 2026). The web URC sends the same JSON packets the handheld did (HTTP POSTs to Roz, Server-Sent Events back), and already has screens for missions and their run window, sensors, servos, power, body calibration and a camera pane that records runs. It mirrors the subset that suits a phone in the hand:
 
-- **Stop and torque-off:** the most important function away from home.
+- **Stop and torque-off:** the most important function.
 - **Status:** battery, current room, current behaviour or mission, active faults.
 - **Missions:** start and stop missions from a predefined list.
-- **Questions:** text-only yes/no answers (no snapshots).
+- **Questions:** yes/no answers, with a snapshot when there is one.
 - **Alerts:** the last few warning-level events.
 
-Not mirrored: map editing, log replay, camera.
+Map editing and log replay stay with the full Roz app on the desktop.
 
 Design rules:
 
-- **One command layer:** the web app, the URC and the onboard GUI all use the same status and command messages on the Pi, so a feature is built once and each front end shows what fits it.
-- **Message format:** the existing URC code (github.com/JonHylands/urc) already sends JSON packets over ESP-NOW, and its urc\_peer bridge forwards them to the robot as newline-delimited JSON over a 1 Mbaud UART. Keep that format and use the same JSON message set for the web app's WebSocket, so all three front ends share one schema. Keep each packet within the ESP-NOW frame limit (short keys, as the URC already does: rv, heading, nav, obstacle).
+- **One command layer:** the web URC, the Roz app and the onboard GUI all use the same status and command messages on the Pi (`roz/urc_protocol.schema.json`), so a feature is built once and each front end shows what fits it.
+- **Message format:** the JSON packets the handheld URC used (short keys: rv, heading, nav, obstacle), now over HTTP; the ESP-NOW frame limit no longer applies.
 - **Reliable stop:** stop is idempotent and repeated until acknowledged.
-- **Link loss:** a running mission continues if the watch drops out, but direct remote control stops on link loss.
-- **Security:** pair with the watch's fixed MAC address (already done via secret.py) and add ESP-NOW encryption (a local master key on add\_peer, not set today), so no other device can command Roz.
-
-Existing URC code to build on:
-
-- **Roz screens already exist:** a mission chooser (Quick Trip, Wander) and a run window showing running/paused, timer, obstacles, navigator, target, position, heading, and robot and URC voltage. The run window is rover-style (metric position, waypoint target); for the graph map, show the current room chain, target room, next exit and its bearing and distance instead.
-- **Onboard GUI reuse:** the URC hardware (Waveshare ESP32-S3 1.28" round touch LCD) uses the same GC9A01 display controller as the Seeed round display on Roz, and the first URC version ran on the Seeed display, so the windowing code already supports it. Differences noted in touch\_manager.py: the Seeed touch chip is not a CST816, sits at I2C address 0x2E (Waveshare: 0x15), and its interrupt needs IRQ\_FALLING (Waveshare: IRQ\_RISING). Pin assignments will follow the logic-wall ESP32's wiring.
-- **Bridge:** urc\_peer is the starting point for the logic-wall ESP32 firmware, alongside its display and power-board duties.
+- **Link loss:** a running mission continues if the phone drops out, but direct remote control stops on link loss.
+- **Away from home:** the phone and the Pi have to share a network. Not solved yet (the phone's hotspot is one way).
+- **Security:** the web URC has no token today, so anyone on the network can command Roz. Add one (as the Roz app plans) before using it on any network but the home one.
 
 ## Target missions
 

@@ -532,7 +532,7 @@ These don't depend on the next-gen boards and can run alongside the walking work
 This directly speeds up the walking analysis, and later becomes the log view of the Roz app.
 
 ### 18. Shared JSON message schema
-Write down the status and command messages once, as one definition file: what the URC already sends and receives (`MISSION-STARTED`, `MISSION-STATUS`, `MISSION-ENDED`, telemetry with `heading`, `pos`, `nav`, `obstacle`, `rv`) plus what the web app needs (stop, torque off, servo table, questions). The URC, the Pi and the web app all follow it. Keep telemetry under the 250-byte ESP-NOW limit.
+Write down the status and command messages once, as one definition file: what the URC already sends and receives (`MISSION-STARTED`, `MISSION-STATUS`, `MISSION-ENDED`, telemetry with `heading`, `pos`, `nav`, `obstacle`, `rv`) plus what the web app needs (stop, torque off, servo table, questions). The URC, the Pi and the web app all follow it. Keep telemetry under the 250-byte ESP-NOW limit (no longer needed: since 2026-12-22 Roz uses only the web URC, over HTTP).
 **Status (2026-12-17):** done for the URC (handheld and web): `roz/urc_protocol.schema.json`, a copy of urc-large/protocol (see the note at the top). The web app's own messages join it when task 19 starts.
 
 ### 19. Command layer and minimal Roz web app

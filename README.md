@@ -15,9 +15,10 @@ Raspberry Pi Zero, then Squeak Smalltalk on the Pi. As of December 2026 it runs 
   - 16 AX-12 servos: 4 legs × coxa/femur/tibia, head yaw/pitch, tail base/end
   - the **head board** (id 131, `head/`): five time-of-flight range sensors, IMU, optical flow
   - the **power board** (id 132, `powerBoard/`): power source and the start button
-- **URC**: a handheld remote with a touch screen (separate repo) that talks ESP-NOW to an ESP32
-  bridge on the robot, which connects to the Pi's UART (`/dev/ttyAMA0`). It starts, pauses and
-  ends missions and displays telemetry.
+- **URC**: the web URC (separate repo, `urc-large/web`), a phone browser on a page the Pi serves
+  over WiFi (`python/roz/urc_web.py`). It starts, pauses and ends missions, displays telemetry, and
+  has screens for the sensors, servos, power and calibration. (Until Dec 22, 2026 a handheld URC
+  talked ESP-NOW to an ESP32 bridge on the Pi's UART; Roz no longer uses it.)
 
 ## Repository layout
 
