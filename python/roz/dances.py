@@ -35,6 +35,9 @@ MOVES = ('head_yaw', 'head_pitch', 'tail_base', 'tail_end')
 POP_HOLD = 0.15   # (at 0.3, too many hits were too quick to finish)
 
 
+PATH_CHECKS = (0.25, 0.5, 0.75)   # how far along each move the dance's fit checks it too
+
+
 def curve(name, t):
     """How far (0..1) along a move a fraction t of its time is. 'ease' slow in and out; 'pop' a
     hit and hold: still for the first POP_HOLD of the time (the last pose seen to arrive), then
@@ -52,7 +55,8 @@ def curve(name, t):
 
 class Timeline:
     """Poses at times in the song (s), each move from one to the next along its curve. fit, if
-    given, takes each key's pose and returns the one to use (one inside the limits)."""
+    given, takes each key's pose and the last key's (where the move starts) and returns the one to
+    use (one inside the limits, the move to it too) and how much of the move was kept."""
 
     def __init__(self, bpm, first_beat_s, fit=None):
         self.beat_s = 60.0 / bpm
@@ -77,7 +81,7 @@ class Timeline:
         else:
             target = (pose or BodyPose()) + BodyPose(**values)
             if self.fit:
-                fitted, kept = self.fit(target)
+                fitted, kept = self.fit(target, last_pose)
                 if kept < 1:
                     self.fitted.append((label or last_label, round(t, 2), kept))
                 target = fitted
@@ -218,7 +222,12 @@ class ImRozNavigator(PoseNavigator):
         """A Timeline fit: the pose as asked if it's clear (roz/bodylimits.py), else its body
         moves scaled back toward standing (and the head raised if the nose needs it) until clear;
         if the head or tail is the trouble (a head pitched up has little yaw: the tables), those
-        are scaled back with the body. The foot and leg moves are kept."""
+        are scaled back with the body. The foot and leg moves are kept. The move to it from the
+        last key is checked too (PATH_CHECKS of the way, and where its head pitch crosses a
+        measured Head Pitch row): since the Head Yaw tables were measured
+        near level (2026-12-25), level is the head's tightest pitch (its edge meets the front
+        coxa servo; a little up it goes over), so a head bob from pitched up to down, turned,
+        meets the coxa on the way through."""
         from . import bodylimits
         robot = self.robot
         limits = robot.joint_limits or bodylimits.estimated_limits(robot)
@@ -227,8 +236,21 @@ class ImRozNavigator(PoseNavigator):
             values = {n: getattr(pose, n) * (k if n in fields else 1) for n in BodyPose.FIELDS}
             return bodylimits.lift_head(BodyPose(**values))
 
+        start = [BodyPose()]
+        # The Head Pitch rows of the measured tables, in BodyPose degrees: the tables are linear
+        # between them, so a move is tightest where its head pitch crosses one (checked there).
+        rows = sorted({(p['at']['Head Pitch'] - robot.head.PITCH_CENTRE) * BodyPose.DEGREES_PER_UNIT
+                       for table in getattr(limits, 'tables', []) if 'Head Pitch' in table['blockers']
+                       for p in table['points']})
+
+        def along(a, b):
+            crossings = [(row - a.head_pitch) / (b.head_pitch - a.head_pitch) for row in rows
+                         if min(a.head_pitch, b.head_pitch) < row < max(a.head_pitch, b.head_pitch)]
+            return sorted(set(PATH_CHECKS) | set(crossings))
+
         def bad(pose):
-            return bodylimits.problems(robot, limits, pose)
+            return any(bodylimits.problems(robot, limits, p)
+                       for p in [pose] + [start[0].blend(pose, t) for t in along(start[0], pose)])
 
         def shrink(pose, fields):
             lo, hi = 0.0, 1.0
@@ -241,7 +263,8 @@ class ImRozNavigator(PoseNavigator):
             lo *= 0.92   # short of the edge, so the moves between fitted poses stay clear too
             return scaled(pose, lo, fields), round(lo, 2)
 
-        def fit(pose):
+        def fit(pose, previous=None):
+            start[0] = previous or BodyPose()
             with bodylimits.opened(robot):
                 if not bad(scaled(pose, 1, BODY)):
                     return scaled(pose, 1, BODY), 1.0

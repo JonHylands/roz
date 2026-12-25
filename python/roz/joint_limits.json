@@ -87,10 +87,10 @@
   },
   "Head Yaw": {
    "stops": [
-    311,
-    711
+    250,
+    775
    ],
-   "measured": "2026-12-22"
+   "measured": "2026-12-25"
   },
   "Head Pitch": {
    "stops": [
@@ -128,8 +128,11 @@
       "LF Coxa": 326
      },
      "stops": [
-      261,
-      418
+      283,
+      416
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -138,8 +141,11 @@
       "LF Coxa": 559
      },
      "stops": [
-      261,
-      666
+      283,
+      667
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -149,7 +155,166 @@
      },
      "stops": [
       283,
-      744
+      763
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "LF Coxa": 326
+     },
+     "stops": [
+      250,
+      428
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "LF Coxa": 559
+     },
+     "stops": [
+      248,
+      673
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "LF Coxa": 792
+     },
+     "stops": [
+      248,
+      772
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "LF Coxa": 326
+     },
+     "stops": [
+      250,
+      443
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "LF Coxa": 559
+     },
+     "stops": [
+      248,
+      721
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "LF Coxa": 792
+     },
+     "stops": [
+      246,
+      775
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "LF Coxa": 326
+     },
+     "stops": [
+      248,
+      483
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "LF Coxa": 559
+     },
+     "stops": [
+      248,
+      775
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "LF Coxa": 792
+     },
+     "stops": [
+      250,
+      775
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "LF Coxa": 326
+     },
+     "stops": [
+      258,
+      768
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "LF Coxa": 559
+     },
+     "stops": [
+      264,
+      768
+     ],
+     "held": [
+      "LF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "LF Coxa": 792
+     },
+     "stops": [
+      264,
+      768
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -158,8 +323,11 @@
       "LF Coxa": 326
      },
      "stops": [
-      327,
-      509
+      328,
+      491
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -169,7 +337,10 @@
      },
      "stops": [
       328,
-      697
+      694
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -178,8 +349,11 @@
       "LF Coxa": 792
      },
      "stops": [
-      324,
-      697
+      328,
+      699
+     ],
+     "held": [
+      "LF Femur"
      ]
     },
     {
@@ -213,7 +387,7 @@
      ]
     }
    ],
-   "measured": "2026-12-22"
+   "measured": "2026-12-25"
   },
   {
    "joint": "Head Yaw",
@@ -228,8 +402,11 @@
       "RF Coxa": 238
      },
      "stops": [
-      285,
-      763
+      283,
+      774
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -238,8 +415,11 @@
       "RF Coxa": 472
      },
      "stops": [
-      362,
-      735
+      363,
+      774
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -248,8 +428,167 @@
       "RF Coxa": 705
      },
      "stops": [
-      628,
-      735
+      629,
+      774
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "RF Coxa": 238
+     },
+     "stops": [
+      252,
+      774
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "RF Coxa": 472
+     },
+     "stops": [
+      353,
+      774
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 511,
+      "RF Coxa": 705
+     },
+     "stops": [
+      605,
+      774
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "RF Coxa": 238
+     },
+     "stops": [
+      248,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "RF Coxa": 472
+     },
+     "stops": [
+      299,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 545,
+      "RF Coxa": 705
+     },
+     "stops": [
+      397,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "RF Coxa": 238
+     },
+     "stops": [
+      248,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "RF Coxa": 472
+     },
+     "stops": [
+      248,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 580,
+      "RF Coxa": 705
+     },
+     "stops": [
+      531,
+      775
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "RF Coxa": 238
+     },
+     "stops": [
+      267,
+      764
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "RF Coxa": 472
+     },
+     "stops": [
+      264,
+      763
+     ],
+     "held": [
+      "RF Femur"
+     ]
+    },
+    {
+     "at": {
+      "Head Pitch": 620,
+      "RF Coxa": 705
+     },
+     "stops": [
+      284,
+      769
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -258,8 +597,11 @@
       "RF Coxa": 238
      },
      "stops": [
-      333,
-      679
+      326,
+      692
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -268,8 +610,11 @@
       "RF Coxa": 472
      },
      "stops": [
-      332,
-      689
+      327,
+      693
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -278,8 +623,11 @@
       "RF Coxa": 705
      },
      "stops": [
-      537,
-      686
+      530,
+      692
+     ],
+     "held": [
+      "RF Femur"
      ]
     },
     {
@@ -313,7 +661,7 @@
      ]
     }
    ],
-   "measured": "2026-12-22"
+   "measured": "2026-12-25"
   },
   {
    "joint": "LF Coxa",

@@ -141,7 +141,7 @@ def estimated_limits(robot):
 @contextmanager
 def opened(robot):
     """The robot with every joint opened to 0..1023 (so the IK says where it wants each joint,
-    unclamped), the body, head and tail as they were, and every servo's goal put back after."""
+    unclamped), the body, head, tail and feet as they were, and every servo's goal put back after."""
     joints = list(robot.joints.values())
     saved_ranges = [(j.min, j.max) for j in joints]
     saved_goals = [s.desired_position for s in robot.servos]
@@ -149,6 +149,8 @@ def opened(robot):
     saved_body = (o.roll, o.pitch, o.yaw, o.forward_offset, o.side_offset, o.height_offset,
                   head.yaw_position, head.pitch_position, tail.base_offset, tail.end_offset)
     saved_speeds = (robot.forward_speed, robot.motion.side_speed, robot.rotation_speed)
+    saved_feet = [(leg.foot_offset.x, leg.foot_offset.y, leg.foot_offset.z, leg.raise_amount, leg.raise_wave)
+                  for leg in robot.legs]
     for j in joints:
         j.min, j.max = 0, 1023
     robot.forward_speed, robot.motion.side_speed, robot.rotation_speed = 0, 0, 0
@@ -162,6 +164,9 @@ def opened(robot):
         (o.roll, o.pitch, o.yaw, o.forward_offset, o.side_offset, o.height_offset,
          head.yaw_position, head.pitch_position, tail.base_offset, tail.end_offset) = saved_body
         robot.forward_speed, robot.motion.side_speed, robot.rotation_speed = saved_speeds
+        for leg, (x, y, z, amount, wave) in zip(robot.legs, saved_feet):
+            leg.foot_offset.x, leg.foot_offset.y, leg.foot_offset.z = x, y, z
+            leg.raise_amount, leg.raise_wave = amount, wave
 
 
 def standing_feet(robot):
@@ -176,7 +181,7 @@ def balance_margin(robot, pose):
     if pose.foot_up <= 0:
         return None
     feet = standing_feet(robot)
-    support = [p for name, p in feet.items() if name != pose.FOOT_LEG]
+    support = [p for name, p in feet.items() if name != pose.foot_leg]
     cx, cy = pose.forward + COM_FORWARD_MM, pose.right
     centroid = (sum(p[0] for p in support) / 3, sum(p[1] for p in support) / 3)
     margin = None
@@ -278,6 +283,162 @@ def pair_limits(robot, limits, field, other, other_step=None, extra=None, head=F
     return rows
 
 
+# Looking sideways with the feet planted: the head's yaw and the body's yaw add (both + = right),
+# so the camera looks yaw + head_yaw to the side and the side range sensor on that side (90 degrees
+# from the front one) points 90 further round: at 90 of twist it points straight back. Alone, the
+# head stops at the front coxa on that side (the interference tables) long before its own stops,
+# and twisting the body swings that coxa into the head, so the body is shifted forward too (the
+# feet go back, the front coxas swing back out of the head's way; the Lidar Scan does the same).
+# The search: each shift in LOOK_SHIFTS (forward mm, right mm toward the look), the body yaw in
+# LOOK_BODY_STEP steps, the head as far as it goes (LOOK_HEAD_STEP) at each. (2026-12-25)
+LOOK_SHIFTS = [(forward, right) for forward in range(0, 91, 15) for right in (0, 10)]
+LOOK_BODY_STEP = 2
+LOOK_HEAD_STEP = 1
+LOOK_MOST = 90
+# The head lifted a little rides over the front coxa servo on that side, with that leg's femur about
+# level (Jon, 2026-12-25: 10-15 degrees more): each look also tries the head pitched up by these
+# (degrees). The tables say so only once measured between level and 56 up (calibrate_limits.py
+# --values "Head Pitch=511,545,580,620"): until then level wins.
+LOOK_PITCHES = (0, 10, 20, 30)
+LOOK_LIFT_GAIN = 3   # degrees more a lifted look must reach than a level one (the coarse tables
+                     # give a degree or two for nothing)
+FOOT_LOOK_SHIFTS = [(0, 0)]   # with the new tables (2026-12-25) a shift never helps the foot-back look
+
+
+def head_turn_limit(robot, limits, base, sign, start=0):
+    """The furthest the head turns (sign +1 right, -1 left) from base with nothing wrong, in
+    LOOK_HEAD_STEP steps, searching from start (degrees, a guess: up while good, else down):
+    (degrees, the reasons at the next step). (None, reasons) if base itself has something wrong."""
+    reasons = problems(robot, limits, base)
+    if reasons:
+        return None, reasons
+    turned = lambda h: base + BodyPose(head_yaw=sign * h)
+    h = max(0, min(start, LOOK_MOST))
+    while h > 0 and problems(robot, limits, turned(h)):
+        h -= LOOK_HEAD_STEP
+    while h < LOOK_MOST:
+        reasons = problems(robot, limits, turned(h + LOOK_HEAD_STEP))
+        if reasons:
+            return h, reasons
+        h += LOOK_HEAD_STEP
+    return h, []
+
+
+def look_limit(robot, limits, sign, shift=(0, 0), foot=None, pitch=0):
+    """The furthest Roz can look to one side (sign +1 right, -1 left) with the body shifted by
+    shift (forward mm, right mm toward the look) and the feet planted (foot: a BodyPose with one
+    foot moved, planted there first): (the pose, the reasons the head can't go further), the pose's
+    yaw + head_yaw the furthest over every body yaw (the least body yaw of equals). (None, reasons)
+    if the shift itself has something wrong. pitch: the head lifted (degrees). On an opened() robot."""
+    forward, right = shift
+    base = BodyPose(forward=forward, right=sign * right, head_pitch=pitch) + (foot or BodyPose())
+    best, best_reasons, head = None, None, 0
+    body = 0
+    while body <= LOOK_MOST:
+        pose = base + BodyPose(yaw=sign * body)
+        head, reasons = head_turn_limit(robot, limits, pose, sign, head)
+        if head is None:
+            if best is None:
+                return None, reasons
+            break
+        if best is None or body + head > abs(best.yaw) + abs(best.head_yaw):
+            best, best_reasons = pose + BodyPose(head_yaw=sign * head), reasons
+        body += LOOK_BODY_STEP
+    return best, best_reasons
+
+
+def best_look(robot, limits, sign, foot=None, shifts=None, pitches=(0,)):
+    """look_limit over shifts (LOOK_SHIFTS) and head pitches: the furthest look to one side, the
+    smallest shift (then the least lift) of equals. foot: as look_limit's."""
+    best = None
+    for shift, pitch in [(shift, pitch) for shift in shifts or LOOK_SHIFTS for pitch in pitches]:
+        pose, reasons = look_limit(robot, limits, sign, shift, foot, pitch)
+        if pose is not None and (best is None or look_score(pose) > look_score(best[0])):
+            best = pose, reasons
+    return best
+
+
+# Stepping the front foot on the look side back first (Jon, 2026-12-25): its coxa swings back, out
+# of the head's way (in the tables the head's stop on that side moves with that coxa), so the head
+# turns further, and the body twists further before the coxa comes back round into it. The step:
+# the body shifted over the other three feet (back and away from the foot, the balance checked as
+# with the dance's lifted leg), the foot lifted STEP_LIFT_MM, moved back, put down, the body back
+# to the middle. The furthest back of FOOT_BACKS that the step allows and gives the furthest look.
+LOOK_LEGS = {1: 'RF', -1: 'LF'}
+FOOT_BACKS = (100, 80)
+STEP_LIFT_MM = 30
+STEP_SHIFTS = sorted(((forward, away, up) for forward in range(0, 81, 10) for away in range(0, 81, 10)
+                      for up in (0, -10)), key=lambda s: (math.hypot(s[0], s[1]), -s[2]))
+
+
+def step_poses(leg, back, shift):
+    """The poses of stepping leg's foot back mm back with the body shifted by shift (a BodyPose):
+    [(name, pose)], from standing to the foot planted back with the body in the middle."""
+    lift = BodyPose(foot_leg=leg, foot_up=STEP_LIFT_MM)
+    moved = BodyPose(foot_leg=leg, foot_forward=-back)
+    return [('Shift the weight', shift), ('Lift ' + leg, shift + lift),
+            (leg + ' back', shift + lift + moved), ('Put {} down'.format(leg), shift + moved),
+            ('Weight back', moved)]
+
+
+def step_shift(robot, limits, leg, back):
+    """The smallest body shift (STEP_SHIFTS, back and away from leg) that lets leg's foot step back
+    mm back with nothing wrong at any point of the step (each move checked halfway too), or None.
+    On an opened() robot."""
+    x_sign = 1 if leg[1] == 'F' else -1
+    y_sign = 1 if leg[0] == 'R' else -1
+    for forward, away, up in STEP_SHIFTS:
+        shift = BodyPose(forward=-x_sign * forward, right=-y_sign * away, up=up)
+        poses = [BodyPose()] + [pose for _, pose in step_poses(leg, back, shift)]
+        checks = poses + [a.blend(b, 0.5) for a, b in zip(poses, poses[1:])]
+        if not any(problems(robot, limits, pose) for pose in checks):
+            return shift
+    return None
+
+
+def foot_look(robot, limits, sign, shifts=None, pitches=LOOK_PITCHES):
+    """The furthest look to one side with that side's front foot stepped back first: (the pose
+    (the foot planted back in it), the reasons, the step's body shift), over FOOT_BACKS; None if no
+    step works. On an opened() robot."""
+    leg = LOOK_LEGS[sign]
+    best = None
+    for back in FOOT_BACKS:
+        shift = step_shift(robot, limits, leg, back)
+        if shift is None:
+            continue
+        found = best_look(robot, limits, sign, BodyPose(foot_leg=leg, foot_forward=-back),
+                          shifts or FOOT_LOOK_SHIFTS, pitches)
+        if found and (best is None or look_score(found[0]) > look_score(best[0])):
+            best = found + (shift,)
+    return best
+
+
+def head_look(robot, limits, sign, pitches=LOOK_PITCHES):
+    """The head alone, over head pitches: (the pose, the reasons), the furthest (the least lift of equals)."""
+    best = None
+    for pitch in pitches:
+        head, reasons = head_turn_limit(robot, limits, BodyPose(head_pitch=pitch), sign)
+        pose = BodyPose(head_pitch=pitch, head_yaw=sign * head) if head is not None else None
+        if pose is not None and (best is None or look_score(pose) > look_score(best[0])):
+            best = pose, reasons
+    return best
+
+
+def twist_look(robot, limits, sign, pitches=LOOK_PITCHES):
+    """look_limit with the feet where they stand, over head pitches."""
+    return best_look(robot, limits, sign, shifts=[(0, 0)], pitches=pitches)
+
+
+def look_score(pose):
+    """look_degrees, less LOOK_LIFT_GAIN with the head lifted: what the searches pick by."""
+    return look_degrees(pose) - (LOOK_LIFT_GAIN if pose.head_pitch else 0)
+
+
+def look_degrees(pose):
+    """How far to the side a pose looks: body yaw + head yaw, degrees (+ right, - left: its size)."""
+    return abs(pose.yaw + pose.head_yaw)
+
+
 def sweep_base(field):
     """What the Limit Sweep adds to a sweep of field: the tail curled for pitch and height."""
     return curled_tail() if field in TAIL_CURLED_FOR else BodyPose()
@@ -327,4 +488,23 @@ def report(robot, limits):
                 continue
             lines.append('  {} {:+5g}: {:+6g} .. {:+6g}   - {}   + {}'.format(
                 other, value, low, high, describe_reasons(low_reasons, 1), describe_reasons(high_reasons, 1)))
+    lines += ['', 'Looking sideways (body yaw + head yaw, feet planted; the side sensor points 90 further round):']
+    with opened(robot):
+        for sign, side in ((1, 'right'), (-1, 'left')):
+            head, head_reasons = head_look(robot, limits, sign)
+            lines.append('  {:5} head alone {:g} deg, head pitch {:+g}   ({})'.format(
+                side, abs(head.head_yaw), head.head_pitch, describe_reasons(head_reasons, 1)))
+            for title, (pose, reasons) in (('twisted', twist_look(robot, limits, sign)),
+                                           ('shifted', best_look(robot, limits, sign))):
+                lines.append('  {:5} {} {:g} deg: forward {:g}, right {:+g} mm, body yaw {:+g}, head {:+g}, head pitch {:+g}   ({})'.format(
+                    side, title, look_degrees(pose), pose.forward, pose.right, pose.yaw, pose.head_yaw,
+                    pose.head_pitch, describe_reasons(reasons, 1)))
+            found = foot_look(robot, limits, sign)
+            if found:
+                pose, reasons, shift = found
+                lines.append('  {:5} {} back {:g} deg: foot {:g} mm back (stepped with the body at {}), forward {:g}, '
+                             'right {:+g} mm, body yaw {:+g}, head {:+g}   ({})'.format(
+                                 side, pose.foot_leg, look_degrees(pose), -pose.foot_forward, shift.describe(),
+                                 pose.forward, pose.right, pose.yaw, pose.head_yaw, describe_reasons(reasons, 1))
+                             + ('' if not pose.head_pitch else ', head pitch {:+g}'.format(pose.head_pitch)))
     return '\n'.join(lines) + '\n'

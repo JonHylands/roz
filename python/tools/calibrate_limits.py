@@ -25,6 +25,10 @@ Stop Roz first (it holds the bus port), and put Roz on the stand:
     python3 tools/calibrate_limits.py --stage own --joint "LF Coxa"
     python3 tools/calibrate_limits.py --stage interference
     python3 tools/calibrate_limits.py --list                # what's measured so far
+    python3 tools/calibrate_limits.py --stage interference --table "Head Yaw" --values "Head Pitch=511,545,580,620" \
+        --hold "LF Femur" --hold "RF Femur"                 # extra rows in a table (the head lifted a little
+                                                            # rides over the coxa servo with the femur about
+                                                            # level, as it stands: Jon 2026-12-25)
     sudo systemctl start roz
 """
 import argparse
@@ -284,11 +288,16 @@ class Calibrator:
         for servo, target in zip(servos, targets):
             servo.desired_position = target
 
-    def interference(self, tables, samples, redo=False):
+    def interference(self, tables, samples, redo=False, values=None, hold=()):
         print('\nInterference: each joint\'s stops with other limbs held on a grid of positions.')
         for name, blocker_names, held_names in tables:
             joint = self.robot.joints[name]
             blockers = [self.robot.joints[b] for b in blocker_names]
+            # --hold: more joints held at standing, for the tables they're in a front leg of (a front
+            # femur for the head's yaw against that leg's coxa); saved with each point measured so.
+            extra = [h for h in hold if h not in held_names and h not in blocker_names and h[:2] in
+                     {b[:2] for b in blocker_names}]
+            held_names = list(held_names) + extra
             held = [self.robot.joints[h] for h in held_names]
             unmeasured = [b for b in blocker_names if b not in self.data['joints']]
             if unmeasured:   # its estimate may be past its real stops: it would drive into them
@@ -296,10 +305,11 @@ class Calibrator:
                     name, ' and '.join(blocker_names), ' and '.join(unmeasured)))
                 continue
             table = self.table_for(name, blocker_names)
-            if held_names:
+            if held_names and not extra:
                 table['held'] = held_names   # at their standing positions while measured
             count = samples or SAMPLES.get(len(blockers), 3)
-            grid = itertools.product(*(self.blocker_samples(b, count) for b in blockers))
+            values = values or {}
+            grid = itertools.product(*(values.get(b.name) or self.blocker_samples(b, count) for b in blockers))
             grid = list(grid)
             print('\n### {} against {}: {} positions'.format(name, ' and '.join(blocker_names), len(grid)))
             # Blockers both held can't be sent where they'd hit each other (the tail base and a rear
@@ -311,9 +321,10 @@ class Calibrator:
                 print('  Skipping {} where {} would hit each other: {}'.format(
                     len(clashing), ' and '.join(blocker_names), ', '.join('/'.join(map(str, at)) for at in clashing)))
             done = [p['at'] for p in table['points']]
-            if done and not redo:
-                grid = [at for at in grid if dict(zip(blocker_names, at)) not in done]
-                print('  ({} already measured: skipping them; --redo measures them again)'.format(len(done)))
+            already = [at for at in grid if dict(zip(blocker_names, at)) in done]
+            if already and not redo:
+                grid = [at for at in grid if at not in already]
+                print('  ({} already measured: skipping them; --redo measures them again)'.format(len(already)))
             for at in grid:
                 where = ', '.join('{} {}'.format(b, p) for b, p in zip(blocker_names, at))
                 print('\n  Moving {} (keep clear)'.format(where))
@@ -322,7 +333,10 @@ class Calibrator:
                 if stops is not None:
                     at_named = dict(zip(blocker_names, at))
                     table['points'] = [p for p in table['points'] if p['at'] != at_named]
-                    table['points'].append({'at': at_named, 'stops': list(stops)})
+                    point = {'at': at_named, 'stops': list(stops)}
+                    if extra:
+                        point['held'] = extra   # at standing (the table's own held, if any, are too)
+                    table['points'].append(point)
                     table['points'].sort(key=lambda p: [p['at'][b] for b in blocker_names])
                     table['measured'] = today()
                     save(self.data, self.path)
@@ -351,6 +365,13 @@ def main():
                                                     'the tables it is in')
     p.add_argument('--samples', type=int, help='positions per blocker in the interference grid (default: '
                                                '5 for one blocker, 3 each for two)')
+    p.add_argument('--table', action='append', help='interference: only the tables measuring this joint (repeatable)')
+    p.add_argument('--values', action='append', default=[], metavar='BLOCKER=P1,P2,...',
+                   help='interference: hold this blocker at these positions instead of its usual samples, to '
+                        'add rows to a table (the other blockers keep theirs, so the table stays a full grid)')
+    p.add_argument('--hold', action='append', default=[], metavar='JOINT',
+                   help='interference: also hold this joint at standing (not limp) in the tables with a blocker on '
+                        'the same leg, e.g. "RF Femur" with RF Coxa (repeatable)')
     p.add_argument('--file', default=SAVE_FILE, help='where to keep the results (default {})'.format(SAVE_FILE))
     p.add_argument('--redo', action='store_true', help='interference: measure positions already saved again')
     p.add_argument('--list', action='store_true', help='show what is measured so far, then stop')
@@ -369,7 +390,17 @@ def main():
             sys.exit('no joint {!r}; joints: {}'.format(name, ', '.join(ORDER)))
     names = [n for n in ORDER if not a.joint or n in a.joint]
     tables = [t for t in TABLES if not a.joint or ({t[0]} | set(t[1])) & set(a.joint)]
-    tables = [(t[0], t[1], t[2] if len(t) > 2 else []) for t in tables]
+    tables = [(t[0], t[1], t[2] if len(t) > 2 else []) for t in tables if not a.table or t[0] in a.table]
+    values = {}
+    for item in a.values:
+        name, _, positions = item.partition('=')
+        name = name.strip()
+        if name not in robot.joints or not positions:
+            sys.exit('--values wants BLOCKER=P1,P2,... with a joint name; got {!r}'.format(item))
+        values[name] = [int(v) for v in positions.split(',')]
+    for name in a.hold:
+        if name not in robot.joints:
+            sys.exit('no joint {!r} to --hold'.format(name))
 
     if a.sim:
         from roz.sim import SimInterface
@@ -385,7 +416,7 @@ def main():
         if a.stage in ('own', 'both'):
             calibrator.own(names)
         if a.stage in ('interference', 'both'):
-            calibrator.interference(tables, a.samples, a.redo)
+            calibrator.interference(tables, a.samples, a.redo, values, a.hold)
         print('\nDone.')
     except (Quit, KeyboardInterrupt):
         print('\nStopping.')

@@ -1,6 +1,9 @@
 """Navigators decide what the robot does each cycle, using a state machine."""
 
+import hashlib
+import json
 import math
+import os
 import random
 
 from . import fsm
@@ -644,27 +647,42 @@ class BodyPose:
     foot_forward, foot_right and foot_up (mm) move one foot, FOOT_LEG's, from where it stands: a
     dance lifts and waves it, the body first shifted over the other three (bodylimits checks the
     balance). leg_raise (0..1) then swings that leg up to point almost straight up, and leg_wave
-    (degrees) waves it at the coxa (RozLeg.raised). Not in the Smalltalk."""
+    (degrees) waves it at the coxa (RozLeg.raised). foot_leg names that leg (FOOT_LEG unless
+    given); adding or blending two poses keeps the leg of whichever moves a foot (both moving
+    different feet is an error). Not in the Smalltalk."""
     FIELDS = ('forward', 'right', 'up', 'roll', 'pitch', 'yaw', 'head_yaw', 'head_pitch', 'tail_base', 'tail_end',
               'foot_forward', 'foot_right', 'foot_up', 'leg_raise', 'leg_wave')
     FOOT_LEG = 'LF'
+    FOOT_FIELDS = ('foot_forward', 'foot_right', 'foot_up', 'leg_raise', 'leg_wave')
     DEGREES_PER_UNIT = 300 / 1024   # AX-12 servo units
 
-    def __init__(self, **values):
+    def __init__(self, foot_leg=None, **values):
+        self.foot_leg = foot_leg or self.FOOT_LEG
         for name in self.FIELDS:
             setattr(self, name, values.pop(name, 0))
         if values:
             raise TypeError('BodyPose has no {}'.format(', '.join(values)))
 
+    @property
+    def moves_foot(self):
+        return any(getattr(self, n) for n in self.FOOT_FIELDS)
+
+    def shared_leg(self, other):
+        """The foot leg of a pose made from this one and other."""
+        if self.moves_foot and other.moves_foot and self.foot_leg != other.foot_leg:
+            raise ValueError('poses move different feet: {} and {}'.format(self.foot_leg, other.foot_leg))
+        return self.foot_leg if self.moves_foot or not other.moves_foot else other.foot_leg
+
     def blend(self, other, t):
         """The pose a fraction t of the way from this one to other."""
-        return BodyPose(**{n: getattr(self, n) + (getattr(other, n) - getattr(self, n)) * t for n in self.FIELDS})
+        return BodyPose(foot_leg=self.shared_leg(other),
+                        **{n: getattr(self, n) + (getattr(other, n) - getattr(self, n)) * t for n in self.FIELDS})
 
     def __add__(self, other):
-        return BodyPose(**{n: getattr(self, n) + getattr(other, n) for n in self.FIELDS})
+        return BodyPose(foot_leg=self.shared_leg(other), **{n: getattr(self, n) + getattr(other, n) for n in self.FIELDS})
 
     def scaled(self, k):
-        return BodyPose(**{n: getattr(self, n) * k for n in self.FIELDS})
+        return BodyPose(foot_leg=self.foot_leg, **{n: getattr(self, n) * k for n in self.FIELDS})
 
     def apply(self, robot):
         o = robot.orientation
@@ -680,7 +698,7 @@ class BodyPose:
         robot.tail.end_offset = st_round(self.tail_end / units)
         for leg in robot.legs:
             foot = leg.foot_offset
-            if leg.name == self.FOOT_LEG:
+            if leg.name == self.foot_leg:
                 foot.x, foot.y, foot.z = self.foot_forward, self.foot_right, -self.foot_up
                 leg.raise_amount, leg.raise_wave = self.leg_raise, self.leg_wave
             else:
@@ -690,6 +708,8 @@ class BodyPose:
     def describe(self):
         parts = ['{} {:g}'.format(n.replace('_', ' '), round(getattr(self, n), 1))
                  for n in self.FIELDS if round(getattr(self, n), 1)]
+        if self.moves_foot:
+            parts.insert(0, self.foot_leg)
         return ', '.join(parts) or 'standing'
 
 
@@ -908,6 +928,159 @@ class LimitSweepNavigator(KeyframeNavigator):
                 ('{}{} back'.format(prefix, name).capitalize(), 'Back', base, self.MOVE_SECONDS, 0.5)]
 
 
+class LookLimitsNavigator(KeyframeNavigator):
+    """How far Roz can look to the side with the feet planted, each way (right, then left): for
+    the future front camera, and for pointing a side range sensor (90 degrees round from the front
+    one) back over the shoulder, which takes 90 degrees of twist. Three looks a side, each held:
+    the head alone, the head with the body twisted, and both with the front foot on that side
+    stepped back first (its coxa swings back out of the head's way: Jon, 2026-12-25), then the
+    foot stepped back to where it stands. Each is the furthest the measured limits allow, worked
+    out before Roz stands (prepare; bodylimits.head_turn_limit, look_limit, foot_look), and logged
+    with how far the camera looks, how far short of straight back the side sensor points, and what
+    stops it going further. The head stays level. Slow, like the Limit Sweep: watch for the head
+    touching a front leg, for slipping feet, and for the body tipping while a foot is up. (2026-12-25)"""
+    name = 'Look Limits Navigator'
+    # Quicker than at first (Jon, 2026-12-25: 90 s was too long): moves 1.5 s, the foot's step
+    # moves 1.0 s (each a short way), the looks held 2 s, a short pause after the rest.
+    MOVE_SECONDS = 1.5
+    HOLD_SECONDS = 2.0
+    STEP_SECONDS = 1.0
+    PAUSE_SECONDS = 0.2
+    _plans = {}
+
+    # The plan takes ~10 s on the Pi (it took 20 before the tables were sped up: Jon waited that
+    # long after un-pausing), so it's kept on disk too, under a key from the limits and the code
+    # it comes from: worked out again only when one of them changes.
+    PLAN_CACHE = os.path.expanduser('~/.cache/roz/look_limits_plan.json')
+    PLAN_SOURCES = ('bodylimits.py', 'navigators.py', 'robot.py', 'limits.py')
+
+    @classmethod
+    def prepare(cls, robot):
+        """Work the looks out before Roz stands (Robot.run), unless they're on disk already."""
+        cls.plan(robot)
+
+    @classmethod
+    def plan(cls, robot):
+        key = cls.plan_key(robot)
+        if key not in cls._plans:
+            frames = cls.load_plan(key)
+            if frames is None:
+                frames = cls.make_plan(robot)
+                cls.save_plan(key, frames)
+            cls._plans[key] = frames
+        return cls._plans[key]
+
+    @classmethod
+    def plan_key(cls, robot):
+        digest = hashlib.sha256()
+        limits = robot.joint_limits
+        digest.update(json.dumps(limits.data if limits else None, sort_keys=True).encode())
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name in cls.PLAN_SOURCES:
+            with open(os.path.join(here, name), 'rb') as f:
+                digest.update(f.read())
+        return digest.hexdigest()
+
+    @classmethod
+    def load_plan(cls, key):
+        try:
+            with open(cls.PLAN_CACHE) as f:
+                saved = json.load(f)
+            if saved.get('key') != key:
+                return None
+            return [(label, short, BodyPose(foot_leg=leg, **values), move, hold)
+                    for label, short, leg, values, move, hold in saved['frames']]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    @classmethod
+    def save_plan(cls, key, frames):
+        rows = [(label, short, pose.foot_leg, {n: getattr(pose, n) for n in BodyPose.FIELDS}, move, hold)
+                for label, short, pose, move, hold in frames]
+        try:
+            os.makedirs(os.path.dirname(cls.PLAN_CACHE), exist_ok=True)
+            with open(cls.PLAN_CACHE + '.tmp', 'w') as f:
+                json.dump({'key': key, 'frames': rows}, f)
+            os.replace(cls.PLAN_CACHE + '.tmp', cls.PLAN_CACHE)
+        except OSError as e:
+            log('Look Limits: could not save the plan ({})'.format(e))
+
+    @classmethod
+    def make_plan(cls, robot):
+        from . import bodylimits
+        limits = robot.joint_limits or bodylimits.estimated_limits(robot)
+        frames = []
+        with bodylimits.opened(robot):
+            for sign, side in ((1, 'right'), (-1, 'left')):
+                pose, reasons = bodylimits.head_look(robot, limits, sign)
+                frames += cls.look_frames('Head {}'.format(side), pose, reasons, sign)
+                found = bodylimits.twist_look(robot, limits, sign)
+                if found is not None:
+                    frames += cls.look_frames('Twist {}'.format(side), found[0], found[1], sign)
+                found = bodylimits.foot_look(robot, limits, sign)
+                if found is None:
+                    log('Look Limits: no way to step {} back found'.format(bodylimits.LOOK_LEGS[sign]))
+                    continue
+                pose, reasons, shift = found
+                leg, back = pose.foot_leg, -pose.foot_forward
+                steps = bodylimits.step_poses(leg, back, shift)
+                frames += [(name, 'Step', p, cls.STEP_SECONDS, cls.PAUSE_SECONDS) for name, p in steps]
+                frames += cls.look_frames('{} {:g} mm back, twist {}'.format(leg, back, side), pose, reasons,
+                                          sign, steps[-1][1])
+                frames += [(name, 'Step', p, cls.STEP_SECONDS, cls.PAUSE_SECONDS) for name, p in cls.step_back(steps)]
+        return frames
+
+    @staticmethod
+    def step_back(steps):
+        """step_poses reversed: the foot forward again to where it stands, ending standing."""
+        (_, shift), (_, lifted), (_, moved_up), (_, moved_down), _ = steps
+        leg = lifted.foot_leg
+        return [('Shift the weight', moved_down), ('Lift ' + leg, moved_up), (leg + ' forward', lifted),
+                ('Put {} down'.format(leg), shift), ('Weight back', BodyPose())]
+
+    @classmethod
+    def look_frames(cls, name, pose, reasons, sign, rest=None):
+        """Move to the look from rest (standing, or with a foot planted back), hold, and back:
+        a shift first if the look has one, and the head lifted before it turns (so it goes over
+        the coxa servo, not into it) and lowered after it turns back."""
+        from .bodylimits import look_degrees
+        rest = rest or BodyPose()
+        shift = rest + BodyPose(forward=pose.forward, right=pose.right)
+        lifted = shift + BodyPose(head_pitch=pose.head_pitch)
+        shifted = bool(pose.forward or pose.right)
+        frames = []
+        if shifted:
+            frames.append(('Shift forward {:g}, right {:+g}'.format(pose.forward, pose.right), 'Shift', shift,
+                           cls.MOVE_SECONDS, cls.PAUSE_SECONDS))
+        if pose.head_pitch:
+            frames.append(('Lift the head {:g}'.format(pose.head_pitch), 'Lift', lifted, cls.STEP_SECONDS, cls.PAUSE_SECONDS))
+        frames.append((cls.look_label(name, pose, sign, reasons), 'look {:+g}'.format(sign * look_degrees(pose)),
+                       pose, cls.MOVE_SECONDS, cls.HOLD_SECONDS))
+        frames.append(('Back', 'Back', lifted, cls.MOVE_SECONDS, cls.PAUSE_SECONDS))
+        if pose.head_pitch:
+            frames.append(('Lower the head', 'Lower', shift, cls.STEP_SECONDS, cls.PAUSE_SECONDS))
+        if shifted:
+            frames.append(('Unshift', 'Back', rest, cls.MOVE_SECONDS, cls.PAUSE_SECONDS))
+        return frames
+
+    def keyframes(self):
+        return list(self.plan(self.robot))
+
+    @staticmethod
+    def look_label(name, pose, sign, reasons):
+        from .bodylimits import describe_reasons, look_degrees
+        look = look_degrees(pose)
+        parts = ['body yaw {:+g}'.format(pose.yaw)] if pose.yaw else []
+        parts.append('head {:+g}'.format(pose.head_yaw))
+        if pose.head_pitch:
+            parts.append('head pitch {:+g}'.format(pose.head_pitch))
+        side = 'right' if sign > 0 else 'left'
+        sensor = ('{:g} short of straight back'.format(90 - look) if look < 90 else
+                  '{:g} past straight back'.format(look - 90) if look > 90 else 'straight back')
+        return '{}: {}: camera {:g} {}, {} sensor {} (limit: {})'.format(
+            name, ', '.join(parts), look, side, side, sensor, describe_reasons(reasons, 1))
+
+
 class DancingNavigator(PoseNavigator):
     """Dancing to a beat with the feet planted: a bar of standing still (to line up a video), then
     sections of body, head and tail moves at TEMPO beats a minute. Each move is a wave: (field,
@@ -971,6 +1144,7 @@ MISSIONS = {
     'Stretching': StretchingNavigator,
     'Range Sweep': RangeSweepNavigator,
     'Limit Sweep': LimitSweepNavigator,
+    'Look Limits': LookLimitsNavigator,
     'Dancing': DancingNavigator,
 }
 
@@ -988,7 +1162,7 @@ MISSION_CATEGORIES = [
      'missions': ['Straight', 'Simple', 'Sidestep', 'Lidar Scan']},
     {'name': 'IK Tests', 'accent': 'AB47BC',
      'desc': 'Standing poses with the feet planted, through the body IK: safe on the bench.',
-     'missions': ['Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing']},
+     'missions': ['Stretching', 'Range Sweep', 'Limit Sweep', 'Look Limits', 'Dancing']},
     {'name': 'Dances', 'accent': 'FF7043',
      'desc': 'Dances to songs, which the phone plays (the web URC). Tap the run screen to start the song and the dance together.',
      'missions': ["I'm Roz"]},
@@ -1010,6 +1184,9 @@ MISSION_DESCRIPTIONS = {
                    'a time, holding at each end.',
     'Limit Sweep': 'Moves each body axis all the way to the end of its range in the IK, then a crouch '
                    'with pitch and a shift with roll, holding at each end: slowly, to watch for slips.',
+    'Look Limits': 'How far Roz can look to each side: the head alone, then with the body twisted, then with '
+                   'the front foot on that side stepped back out of the head\'s way and the body twisted, '
+                   'holding at each, for the front camera and for pointing a side sensor back over the shoulder.',
     "I'm Roz": "Dances to Jon's song I'm Roz (about a minute), played by the phone: head bobs, tail wags, lizard "
                'push-ups, and in the breakdown a front leg lifted and waved.',
     'Dancing': 'Dances to 100 beats a minute with the feet planted: bounce, sway, twist, wag, '

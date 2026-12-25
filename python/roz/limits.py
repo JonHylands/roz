@@ -28,11 +28,13 @@ LIMITS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'joint_li
 DEFAULT_MARGIN = 10   # servo units (about 3 degrees) inside a measured stop
 
 
-def interpolate(points, at):
+def interpolate(points, at, axes=None):
     """Stops (lo, hi) at blocker positions `at` (a tuple, one per blocker), multilinear between
     the measured grid points and held flat past its edges. points: {positions tuple: (lo, hi)}.
-    Where the grid has a hole around `at`, the nearest measured point's stops."""
-    axes = [sorted({key[i] for key in points}) for i in range(len(at))]
+    Where the grid has a hole around `at`, the nearest measured point's stops. axes: each
+    blocker's sorted grid values, if already worked out (they're the same for every call)."""
+    if axes is None:
+        axes = grid_axes(points, len(at))
     brackets = []   # per blocker: (lower grid value, upper grid value, weight of the upper)
     for values, x in zip(axes, at):
         if x <= values[0]:
@@ -65,6 +67,10 @@ def interpolate(points, at):
     return lo, hi
 
 
+def grid_axes(points, count):
+    return [sorted({key[i] for key in points}) for i in range(count)]
+
+
 class JointLimits:
 
     def __init__(self, data):
@@ -73,6 +79,7 @@ class JointLimits:
         self.stops = {name: tuple(entry['stops']) for name, entry in data.get('joints', {}).items()
                       if entry.get('stops')}
         self.tables = [table for table in data.get('interference', []) if table.get('points')]
+        self._grids = {}   # id(table): (points, axes), built once: the searches ask thousands of times
 
     @classmethod
     def load(cls, path=LIMITS_FILE):
@@ -96,8 +103,11 @@ class JointLimits:
     def interference_range(self, table, positions):
         """(lo, hi) for the table's joint with its blockers where `positions` has them, margin inside."""
         blockers = table['blockers']
-        points = {tuple(p['at'][b] for b in blockers): tuple(p['stops']) for p in table['points']}
-        lo, hi = interpolate(points, tuple(positions[b] for b in blockers))
+        grid = self._grids.get(id(table))
+        if grid is None:
+            points = {tuple(p['at'][b] for b in blockers): tuple(p['stops']) for p in table['points']}
+            grid = self._grids[id(table)] = (points, grid_axes(points, len(blockers)))
+        lo, hi = interpolate(grid[0], tuple(positions[b] for b in blockers), grid[1])
         return lo + self.margin, hi - self.margin
 
     def collisions(self, positions):

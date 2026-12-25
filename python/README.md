@@ -92,7 +92,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 | `interface.py` | BioloidInterface, BusError (also replaces rPi bus/packet/serial_port) |
 | `robot.py` | Robot, Roz, Servo, RobotJoint, RobotHead/Tail, RozLeg, Gait, GaitGenerator, PoseTransition |
 | `sensors.py` | RangeSensor, IMUSensor, FlowSensor, ButtonSensor, PowerSensor, SensorGroup, SensorManager, LocationManager |
-| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Limit Sweep, Dancing |
+| `navigators.py` | RandomWalk ("Wander"), QuickTrip, Simple (turn in place), Straight (bench test), LidarScan, RozIMUCalibration; (new) the IK Tests: Stretching, Range Sweep, Limit Sweep, Look Limits, Dancing |
 | `dances.py` | (new) dances to songs the phone plays (the web URC's `js/song.js`, `songs/songs.json`): "I'm Roz", a timeline of poses on the song's beats, one leg lifted and waved in the breakdown |
 | `fsm.py` | FSMState, FiniteStateMachine |
 | `urc.py` | URCInterface (JSON lines to the ESP32 bridge in `../urc/urc_peer`); URCLinks (it and the web URC) |
@@ -284,6 +284,36 @@ at the end), with Jon's agreement.
   nose meets the floor long before the legs run out (Jon), so every Limit Sweep pose raises the head
   as far as it needs (`bodylimits.lift_head`; the head's geometry from Jon). It goes
   to each limit, worked out at the start from Roz's own limits, and logs what sets each one.
+- Look Limits (new, 2026-12-25, IK Tests): how far Roz can look to the side with the feet planted,
+  for the future front camera and for pointing a side range sensor back over the shoulder (that
+  takes 90 degrees of body yaw + head yaw). Each side: the head alone, then with the body twisted,
+  then with the body shifted forward first, each the furthest the measured limits allow
+  (`bodylimits.best_look`, worked out at the start) and logged with what stops it. In the maths
+  the head stops at the front coxa on that side (the interference tables), and twisting the body
+  swings that coxa into the head, so the twist alone gains only ~4 degrees (46-47 to 50);
+  shifting the body forward 45-60 mm swings the coxas back and allows 63 right and 65 left (body
+  yaw 16-20, head 43-49): the side sensor about 25 degrees short of straight back. On the robot
+  (Jon, 2026-12-25) that left the body nowhere near its own yaw and shift limits, so the third look
+  now steps that side's front foot 100 mm back first (`bodylimits.foot_look`: the body shifted 40
+  mm back and 20 mm away over the other three feet, the foot lifted 30 mm, moved, put down), which
+  swings its coxa back out of the head's way: 75 right and 76 left (body yaw 24, its own limit
+  near 25, head 51-52), the side sensor 14-15 short of straight back; then the foot steps back.
+  `BodyPose.foot_leg` says which leg the foot fields move (LF, the dance's, unless given). Worked
+  out before Roz stands (`prepare`). `tools/bodylimits.py` prints the same.
+  The head lifted a little rides over that coxa servo with the femur about level (Jon: 10-15
+  degrees more), so each look also tries Head Pitch +10/20/30 (`LOOK_PITCHES`; a lift must gain
+  `LOOK_LIFT_GAIN`, 3 degrees), lifting before the turn and lowering after it. The tables can't
+  show it yet (Head Pitch rows only at 445, 702, 958): re-measure with
+  `tools/calibrate_limits.py --stage interference --table "Head Yaw" --values "Head Pitch=511,545,580,620"
+  --hold "LF Femur" --hold "RF Femur"` (24 positions, the femur held at standing, ~8 degrees below
+  level). Re-measured 2026-12-25 (wires re-routed; Head Yaw's own stops now 250-775): lifted 20-30
+  degrees the head clears the coxa servos almost entirely, and level is its tightest pitch. Looks
+  in the maths: head alone 73 (lifted 20), twisted 83-86 (body 18, lifted 30), front foot back
+  97-98 (body 24, head 73-74, lifted 20): the side sensor 7-8 past straight back.
+  Level being the tightest pitch, the dance's fit now checks each move as well as its end pose
+  (a quarter, half, three quarters of the way and where the head pitch crosses a measured row):
+  the head bob, turned, goes from pitched up to down through level, into the coxa; the third
+  head bob left now turns 38 of its 60.
 
 - Dances (new, 2026-12-22): the Dances category's "I'm Roz" dances to Jon's song, which the phone
   plays (the web URC's `js/song.js`, `songs/songs.json`). The dance (`roz/dances.py`) follows the

@@ -420,7 +420,7 @@ class URCTests(unittest.TestCase):
         robot.set_navigator_from('No Such Mission')
         self.assertIs(robot.navigator_class, RandomWalkNavigator)
         self.assertEqual(set(MISSIONS), {'Wander', 'Quick Trip', 'Simple', 'Straight', 'Sidestep', 'Lidar Scan',
-                                         'Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing', "I'm Roz"})
+                                         'Stretching', 'Range Sweep', 'Limit Sweep', 'Look Limits', 'Dancing', "I'm Roz"})
 
     def test_telemetry_fits_espnow(self):
         robot = make_robot()
@@ -2136,8 +2136,9 @@ class MeasuredLimitsTests(unittest.TestCase):
                 self.assertEqual(found, set())
 
     def test_ik_tests(self):
-        from roz.navigators import DancingNavigator, LimitSweepNavigator, RangeSweepNavigator, StretchingNavigator
-        for cls in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, DancingNavigator):
+        from roz.navigators import (DancingNavigator, LimitSweepNavigator, LookLimitsNavigator, RangeSweepNavigator,
+                                    StretchingNavigator)
+        for cls in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, LookLimitsNavigator, DancingNavigator):
             robot = self.raw_robot()
             robot.joint_limits = self.limits   # so the Limit Sweep goes to the measured limits
             navigator = cls(robot)
@@ -2177,12 +2178,131 @@ class BodyLimitsTests(unittest.TestCase):
                         self.assertEqual(bodylimits.problems(self.robot, self.limits,
                                                              BodyPose(**{field: value + sign * step})), reasons)
 
+    def test_each_look_is_clear_and_the_head_can_go_no_further(self):
+        """The Look Limits' looks: the head alone, twisted, and shifted and twisted, each clear with the
+        next head step not, each looking further than the one before (the shift helps most)."""
+        from roz import bodylimits
+        from roz.navigators import BodyPose
+        with bodylimits.opened(self.robot):
+            for sign in (1, -1):
+                head, head_reasons = bodylimits.head_turn_limit(self.robot, self.limits, BodyPose(), sign)
+                twisted, twisted_reasons = bodylimits.look_limit(self.robot, self.limits, sign)
+                shifted, shifted_reasons = bodylimits.best_look(self.robot, self.limits, sign)
+                looks = [(BodyPose(head_yaw=sign * head), head_reasons), (twisted, twisted_reasons),
+                         (shifted, shifted_reasons)]
+                with self.subTest(sign=sign):
+                    for pose, reasons in looks:
+                        self.assertEqual(bodylimits.problems(self.robot, self.limits, pose), [])
+                        self.assertTrue(reasons)
+                        further = pose + BodyPose(head_yaw=sign * bodylimits.LOOK_HEAD_STEP)
+                        self.assertEqual(bodylimits.problems(self.robot, self.limits, further), reasons)
+                        self.assertGreater(sign * (pose.yaw + pose.head_yaw), 0)
+                    degrees = [bodylimits.look_degrees(pose) for pose, _ in looks]
+                    self.assertLessEqual(degrees[0], degrees[1])
+                    self.assertLess(degrees[1], degrees[2])
+                    self.assertGreater(shifted.forward, 0)
+
+    def test_stepping_the_front_foot_back_lets_roz_look_further(self):
+        """foot_look: that side's front foot planted back, the look clear with the next head step not,
+        further than any look with the feet where they stand; every pose of the step (and halfway
+        between them) clear, the lifted foot's balance checked."""
+        from roz import bodylimits
+        from roz.navigators import BodyPose
+        with bodylimits.opened(self.robot):
+            for sign in (1, -1):
+                with self.subTest(sign=sign):
+                    pose, reasons, shift = bodylimits.foot_look(self.robot, self.limits, sign)
+                    self.assertEqual(pose.foot_leg, bodylimits.LOOK_LEGS[sign])
+                    self.assertLess(pose.foot_forward, 0)
+                    self.assertEqual(bodylimits.problems(self.robot, self.limits, pose), [])
+                    further = pose + BodyPose(head_yaw=sign * bodylimits.LOOK_HEAD_STEP)
+                    self.assertEqual(bodylimits.problems(self.robot, self.limits, further), reasons)
+                    planted, _ = bodylimits.best_look(self.robot, self.limits, sign)
+                    self.assertGreater(bodylimits.look_degrees(pose), bodylimits.look_degrees(planted))
+                    steps = [BodyPose()] + [p for _, p in bodylimits.step_poses(pose.foot_leg, -pose.foot_forward, shift)]
+                    for a, b in zip(steps, steps[1:]):
+                        for p in (b, a.blend(b, 0.5)):
+                            self.assertEqual(bodylimits.problems(self.robot, self.limits, p), [])
+                    lifted = steps[2]
+                    self.assertGreaterEqual(bodylimits.balance_margin(self.robot, lifted), bodylimits.BALANCE_MARGIN_MM)
+                    unshifted = lifted + BodyPose(forward=-shift.forward, right=-shift.right, up=-shift.up)
+                    self.assertLess(bodylimits.balance_margin(self.robot, unshifted), bodylimits.BALANCE_MARGIN_MM)
+
+    def test_a_look_lifts_the_head_when_the_tables_say_it_clears_the_coxa(self):
+        """With the head allowed more yaw lifted a little (made-up Head Pitch 511 and 545 rows), the looks lift
+        it, and the mission lifts it before it turns and lowers it after it turns back."""
+        import copy
+        from roz import bodylimits
+        from roz.limits import JointLimits
+        from roz.navigators import BodyPose, LookLimitsNavigator
+        data = copy.deepcopy(self.limits.data)
+        for table in data['interference']:
+            if table['joint'] == 'Head Yaw':
+                # the rows from before the head was measured near level, then the made-up ones
+                table['points'] = [p for p in table['points'] if p['at']['Head Pitch'] in (445, 702, 958)]
+                for point in [p for p in table['points'] if p['at']['Head Pitch'] == 445]:
+                    for pitch, more in ((511, 0), (545, 40)):   # level as at 445; 10 up, 40 units more
+                        row = copy.deepcopy(point)
+                        row['at']['Head Pitch'], row['stops'] = pitch, [point['stops'][0] - more, point['stops'][1] + more]
+                        table['points'].append(row)
+        limits = JointLimits(data)
+        with bodylimits.opened(self.robot):
+            old = copy.deepcopy(data)
+            for table in old['interference']:
+                if table['joint'] == 'Head Yaw':
+                    table['points'] = [p for p in table['points'] if p['at']['Head Pitch'] in (445, 702, 958)]
+            level = bodylimits.head_look(self.robot, JointLimits(old), 1)[0]
+            lifted = bodylimits.head_look(self.robot, limits, 1)[0]
+            self.assertEqual(level.head_pitch, 0)
+            self.assertGreater(lifted.head_pitch, 0)
+            self.assertGreater(lifted.head_yaw, level.head_yaw)
+        frames = LookLimitsNavigator.look_frames('Head right', lifted, ['x'], 1)
+        self.assertEqual([f[1] for f in frames], ['Lift', 'look +{:g}'.format(lifted.head_yaw), 'Back', 'Lower'])
+        self.assertEqual((frames[0][2].head_pitch, frames[0][2].head_yaw), (lifted.head_pitch, 0))
+        self.assertEqual((frames[2][2].head_pitch, frames[2][2].head_yaw), (lifted.head_pitch, 0))
+        self.assertEqual(frames[3][2].describe(), 'standing')
+
+    def test_the_look_plan_kept_on_disk_comes_back_the_same(self):
+        import tempfile
+        from roz.navigators import LookLimitsNavigator
+        robot = self.robot
+        robot.joint_limits = self.limits
+        describe = lambda frames: [(f[0], f[1], f[2].foot_leg, f[2].describe(), f[3], f[4]) for f in frames]
+        with mock.patch.object(LookLimitsNavigator, 'PLAN_CACHE', tempfile.mkdtemp() + '/plan.json'), \
+                mock.patch.object(LookLimitsNavigator, '_plans', {}):
+            made = LookLimitsNavigator.plan(robot)
+            LookLimitsNavigator._plans.clear()
+            with mock.patch.object(LookLimitsNavigator, 'make_plan', side_effect=AssertionError('not from disk')):
+                loaded = LookLimitsNavigator.plan(robot)
+        self.assertEqual(describe(loaded), describe(made))
+
+    def test_a_pose_keeps_the_leg_of_the_foot_it_moves(self):
+        from roz.navigators import BodyPose
+        rf = BodyPose(foot_leg='RF', foot_forward=-50)
+        self.assertEqual(BodyPose().foot_leg, 'LF')
+        self.assertEqual((rf + BodyPose(yaw=10)).foot_leg, 'RF')
+        self.assertEqual((BodyPose(yaw=10) + rf).foot_leg, 'RF')
+        self.assertEqual(rf.blend(BodyPose(), 0.5).foot_leg, 'RF')
+        self.assertEqual(BodyPose().blend(rf, 0.5).foot_leg, 'RF')
+        self.assertEqual(rf.scaled(2).foot_leg, 'RF')
+        with self.assertRaises(ValueError):
+            rf + BodyPose(foot_up=10)
+        robot = self.robot
+        rf.apply(robot)
+        feet = {leg.name: leg.foot_offset.x for leg in robot.legs}
+        self.assertEqual(feet, {'LF': 0, 'RF': -50, 'LR': 0, 'RR': 0})
+        BodyPose().apply(robot)
+
     def test_the_sweep_leaves_the_robot_as_it_was(self):
         from roz import bodylimits
         robot = self.robot
         robot.orientation.roll, robot.head.yaw_position, robot.forward_speed = 0.1, 600, 50
         before = ([s.desired_position for s in robot.servos], [(j.min, j.max) for j in robot.joints.values()])
         bodylimits.single_limits(robot, self.limits)
+        with bodylimits.opened(robot):
+            bodylimits.foot_look(robot, self.limits, 1)
+        self.assertEqual([(leg.foot_offset.x, leg.foot_offset.y, leg.foot_offset.z, leg.raise_amount)
+                          for leg in robot.legs], [(0, 0, 0, 0)] * 4)
         self.assertEqual(before, ([s.desired_position for s in robot.servos],
                                   [(j.min, j.max) for j in robot.joints.values()]))
         self.assertEqual((robot.orientation.roll, robot.head.yaw_position, robot.forward_speed), (0.1, 600, 50))
@@ -2492,8 +2612,10 @@ class IKTestMissionTests(unittest.TestCase):
         self.assertEqual([s.desired_position for s in robot.servos], robot.standing_pose())
 
     def test_each_runs_within_the_joint_limits_and_ends_standing(self):
-        from roz.navigators import DancingNavigator, LimitSweepNavigator, RangeSweepNavigator, StretchingNavigator
-        for navigator_class in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, DancingNavigator):
+        from roz.navigators import (DancingNavigator, LimitSweepNavigator, LookLimitsNavigator, RangeSweepNavigator,
+                                    StretchingNavigator)
+        for navigator_class in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, LookLimitsNavigator,
+                                DancingNavigator):
             with self.subTest(navigator_class.__name__):
                 robot, problems, labels, cycles = self.run_mission(navigator_class)
                 self.assertEqual(problems, set())
@@ -2503,8 +2625,10 @@ class IKTestMissionTests(unittest.TestCase):
     def test_poses_never_jump(self):
         """In one 20 ms cycle no leg servo moves more than 12 units (3.5 degrees), and the head and
         tail no more than 25 (the tail wag at 100 beats a minute reaches 22)."""
-        from roz.navigators import DancingNavigator, LimitSweepNavigator, RangeSweepNavigator, StretchingNavigator
-        for navigator_class in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, DancingNavigator):
+        from roz.navigators import (DancingNavigator, LimitSweepNavigator, LookLimitsNavigator, RangeSweepNavigator,
+                                    StretchingNavigator)
+        for navigator_class in (StretchingNavigator, RangeSweepNavigator, LimitSweepNavigator, LookLimitsNavigator,
+                                DancingNavigator):
             robot = make_robot()
             navigator = navigator_class(robot)
             last, legs, others = robot.standing_pose(), 0, 0
@@ -2543,7 +2667,7 @@ class IKTestMissionTests(unittest.TestCase):
         from roz.navigators import MISSION_CATEGORIES, missions_packet
         self.assertIn('IK Tests', [c['name'] for c in MISSION_CATEGORIES])
         self.assertEqual([m['name'] for m in missions_packet('IK Tests')['list']],
-                         ['Stretching', 'Range Sweep', 'Limit Sweep', 'Dancing'])
+                         ['Stretching', 'Range Sweep', 'Limit Sweep', 'Look Limits', 'Dancing'])
 
     def test_a_mission_ended_early_leaves_nothing_posed(self):
         from roz.navigators import BodyPose

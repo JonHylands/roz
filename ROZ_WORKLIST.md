@@ -42,6 +42,24 @@ Next, in order:
    for pitch and height and the head raised as needed, logging what sets each end:
    watch for slipping feet, tipping, the body, nose or tail touching. Then the IK tests' poses, and later
    body sway in the gait, stay inside the limits.
+2. **Look Limits: written, not yet run on the robot (2026-12-25).** A new IK Tests mission: how
+   far Roz can look sideways with the feet planted (body yaw + head yaw), for the future front
+   camera and for a side sensor looking over the shoulder (needs 90). In the maths: head alone
+   46-47, twisted 50, shifted forward 45-60 mm and twisted 63-65, each limited by the head meeting
+   the front coxa on that side (the interference tables, a 3x3 grid, so the robot may differ).
+   On the robot: watch for the head touching the front leg and for slipping feet; if the tables
+   are the limit, a finer Head Yaw table around those coxa positions may give more.
+   First run (2026-12-25): the body went nowhere near its yaw or shift limits (the head-coxa
+   tables stop it first). Now the third look steps that side's front foot 100 mm back first,
+   swinging its coxa out of the head's way: 75-76 in the maths (body yaw 24). To run: watch the
+   step (the body tipping with the foot up) and the head against the front leg.
+   Ran well (16:00): 75/76, no warnings. Next: the head lifted a little goes over the coxa
+   servo (Jon). Re-measure the Head Yaw tables with Head Pitch rows 511/545/580/620 and the front
+   femurs held (command in python/README.md, 24 positions on the stand), copy
+   ~/roz-calibration/joint_limits.json into the repo, then run Look Limits again (it tries
+   head pitch +10/20/30 by itself). Re-measured (and Head Yaw's own stops, 250-775) and copied
+   in: 97-98 in the maths with the foot back. To run on the robot. Odd point to re-check: RF at
+   Head Pitch 545 with the coxa forward (705) measured 397, tighter than 580's 531.
 
 ## Away from home: WiFi (2026-12-21): written, to install on the bench
 
