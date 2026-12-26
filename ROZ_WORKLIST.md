@@ -60,6 +60,22 @@ Next, in order:
    head pitch +10/20/30 by itself). Re-measured (and Head Yaw's own stops, 250-775) and copied
    in: 97-98 in the maths with the foot back. To run on the robot. Odd point to re-check: RF at
    Head Pitch 545 with the coxa forward (705) measured 397, tighter than 580's 531.
+   Ran on the robot 2026-12-25 16:42: 97/98, no warnings. 2026-12-26: I'm Roz's "Look around"
+   hit the front leg (the lean raised the femurs past where the tables held them) and "Laser
+   eyes" touched it: the raised-femur rule and the dance's TABLE_GAP (python/README.md), the lunge
+   and the intro "Ro-oz!" reshaped. Ran 07:03: "Laser eyes" fixed; "Look around" left still hits.
+   The femur was near level (432-435, under the rule), the head sent to 716 reached 733 and
+   stopped there (load 560): the table, sampled only at LF Coxa 559 and 792, interpolates the edge
+   at ~764 for the lunge's ~696. Next, when back on it:
+   - Measure the Head Yaw tables at the lunge's coxa positions, all 7 Head Pitch rows, femurs held
+     (14 points): `--stage interference --table "Head Yaw" --values "LF Coxa=700" --values
+     "RF Coxa=322" --hold "LF Femur" --hold "RF Femur"` (check the tool takes two --values first).
+     Copy in, rerun the dance. Until then, maybe trim "Look around" to ~50.
+   - The dance starts 6-7 s late (twice on 2026-12-26): the tap starts the song and the stand-up
+     together, standing takes ~6 s, so Roz skips the intro to catch up. Plan: the dance stands Roz up
+     at mission select (paused), so the tap starts only the moves and the song.
+   - Optional: a raised-femur layer of the Head Yaw tables (the femur a third blocker; the tool would
+     need holding a joint at a given position, not only standing): gives the lunge's pitch back.
 
 ## Away from home: WiFi (2026-12-21): written, to install on the bench
 

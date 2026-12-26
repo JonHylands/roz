@@ -36,6 +36,14 @@ POP_HOLD = 0.15   # (at 0.3, too many hits were too quick to finish)
 
 
 PATH_CHECKS = (0.25, 0.5, 0.75)   # how far along each move the dance's fit checks it too
+# Servo units more than the limits' margin the dance keeps inside the interference tables: its
+# moves are fast pops, with the body turning too, so the joints overshoot where they're sent. (At
+# the tables' margin alone, "Laser eyes" turned the head to 15 units of where it met the LF coxa
+# servo, and touched it: 2026-12-26.)
+TABLE_GAP = 15
+# And it keeps this far (units of femur raise, degrees of head turn) inside the raised-femur rule
+# (bodylimits.held_problems): that rule is a corner, and a move can cut it between PATH_CHECKS.
+HELD_SLACK = (8, 3)
 
 
 def curve(name, t):
@@ -230,7 +238,10 @@ class ImRozNavigator(PoseNavigator):
         meets the coxa on the way through."""
         from . import bodylimits
         robot = self.robot
+        from .limits import JointLimits
         limits = robot.joint_limits or bodylimits.estimated_limits(robot)
+        limits = JointLimits(dict(limits.data, table_margin=limits.table_margin + TABLE_GAP,
+                                  held_slack=HELD_SLACK))
 
         def scaled(pose, k, fields):
             values = {n: getattr(pose, n) * (k if n in fields else 1) for n in BodyPose.FIELDS}
@@ -292,10 +303,12 @@ class ImRozNavigator(PoseNavigator):
     def intro(self, tl):
         tl.key(0, 1, 'Intro', self.LOW, curve='pop')                        # the first hit
         tl.hold(0, 3)
-        tl.key(1, 1, 'Intro: Ro-oz', up=-25)
-        tl.key(1, 2, None, up=-20, head_yaw=-55, head_pitch=20, yaw=-12, curve='pop')   # "Ro-oz!" left
-        tl.key(1, 3, None, up=-25)
-        tl.key(1, 4, None, up=-20, head_yaw=55, head_pitch=20, yaw=12, curve='pop')     # "Ro-oz!" right
+        # Each "Ro-oz!" rises out of a dip into the look: turned while low, the head meets the raised
+        # front femurs (bodylimits.held_problems, 2026-12-26), so it turns as the body comes up.
+        tl.key(1, 1, 'Intro: Ro-oz', up=-15)
+        tl.key(1, 2, None, up=0, head_yaw=-55, head_pitch=20, yaw=-12, curve='pop')     # "Ro-oz!" left
+        tl.key(1, 3, None, up=-15)
+        tl.key(1, 4, None, up=0, head_yaw=55, head_pitch=20, yaw=12, curve='pop')       # "Ro-oz!" right
         tl.key(1, 4.5, None, self.LOW, up=-5)                              # gathering...
         tl.key(2, 1, 'Intro: ROZ!', self.TALL, tail_base=40, curve='pop')  # "ROZ!"
         tl.hold(2, 3)
@@ -335,11 +348,14 @@ class ImRozNavigator(PoseNavigator):
         tl.hold(7, 4)
         tl.key(7, 4.5, None, base)
         # Step, step, FREEZE, look around, then I go
-        tl.key(8, 1, 'Step step', base, forward=35, pitch=-8, up=-10, curve='pop')
-        tl.key(8, 2, None, base, forward=70, pitch=-10, up=-15, curve='pop')
+        # The lunge goes forward more than down: a body pitched nose down or low raises the front
+        # femurs (pitch -10 alone, ~75 units), up into the turned head's path, where the Head Yaw
+        # tables weren't measured (bodylimits.held_problems; forward -10/-15 down hit: 2026-12-26).
+        tl.key(8, 1, 'Step step', base, forward=35, pitch=-2, up=-2, curve='pop')
+        tl.key(8, 2, None, base, forward=70, pitch=-3, up=-3, curve='pop')
         tl.hold(8, 3, 'FREEZE')                                       # not a twitch
-        tl.key(8, 3.5, 'Look around', base, forward=70, pitch=-10, up=-15, head_yaw=-60, head_pitch=15, curve='pop')
-        tl.key(8, 4.25, None, base, forward=70, pitch=-10, up=-15, head_yaw=60, head_pitch=15, curve='pop')
+        tl.key(8, 3.5, 'Look around', base, forward=70, pitch=-3, up=-3, head_yaw=-60, head_pitch=15, curve='pop')
+        tl.key(8, 4.25, None, base, forward=70, pitch=-3, up=-3, head_yaw=60, head_pitch=15, curve='pop')
         tl.key(9, 1, 'Then I go', base, forward=-20, curve='out')
         # Five laser eyes, yeah, I see you down below: a scan, then a look down
         tl.key(9, 2, 'Laser eyes', base, head_yaw=-55, head_pitch=10, yaw=-15)

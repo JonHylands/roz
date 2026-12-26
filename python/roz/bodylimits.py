@@ -194,9 +194,68 @@ def balance_margin(robot, pose):
     return margin
 
 
+# A table measured with joints held at standing (calibrate_limits.py --hold: the Head Yaw tables,
+# the front femurs held, 2026-12-25) doesn't know where those joints go. The body IK moves them: I'm
+# Roz's "Look around" (leaned 70 mm forward and 20 down) raised the front femurs ~80 units, the leg
+# came up into the head's path, and the head, turned 60 degrees, hit it, the tables clear (Jon,
+# 2026-12-26). So past HELD_TOLERANCE units of raise, a table's joint turned more than
+# HELD_TOWARD_DEG toward that table's tight side is outside what was measured: a problem. A femur
+# lowered (the leg down, away from the head) is not.
+HELD_TOLERANCE = 35        # servo units (~10 degrees): the head bob's knees-bent dip raises ~30
+HELD_TOWARD_DEG = 25
+_held_cache = {}           # id(robot): {joint: (standing position, raise sign)}
+
+
+def held_standing(robot):
+    """{joint name: (standing position, +1 or -1 the way a raise moves it)}: where --hold held each
+    joint, and which way a lower body (the femur raised) moves it. Worked out once per robot."""
+    key = id(robot)
+    if key not in _held_cache:
+        found = {}
+        for pose in (BodyPose(), BodyPose(up=-20)):
+            pose.apply(robot)
+            for leg in robot.legs:
+                leg.do_ik()
+            found[pose.up] = {n: j.servo.desired_position for n, j in robot.joints.items()}
+        _held_cache[key] = {n: (p, 1 if found[-20][n] > p else -1) for n, p in found[0].items()
+                            if p is not None and found[-20][n] is not None}
+    return _held_cache[key]
+
+
+def held_problems(robot, limits, positions):
+    """Reasons a pose is outside where a held-joint table was measured (HELD_TOLERANCE above).
+    limits.data's 'held_slack' (units, degrees), if any, tightens both: a search that checks a move
+    at a few points along it (the dance's fit) keeps clear between them too."""
+    found = []
+    slack_units, slack_deg = limits.data.get('held_slack', (0, 0))
+    standing = None
+    for table in limits.tables:
+        held = sorted({h for p in table['points'] for h in p.get('held', [])})
+        if not held or table['joint'] not in positions or table['joint'] not in limits.stops:
+            continue
+        standing = standing or held_standing(robot)
+        lo, hi = limits.stops[table['joint']]
+        # The table's tight side: the stop its blockers pull in the most.
+        tight_hi = sum(hi - p['stops'][1] for p in table['points']) > sum(p['stops'][0] - lo for p in table['points'])
+        centre = (lo + hi) / 2 if table['joint'] != 'Head Yaw' else robot.head.YAW_CENTRE
+        toward = (positions[table['joint']] - centre) * (1 if tight_hi else -1) * robot.head.YAW_DEGREES_PER_UNIT
+        if toward <= HELD_TOWARD_DEG - slack_deg:
+            continue
+        for name in held:
+            if name not in standing or name not in positions:
+                continue
+            at, sign = standing[name]
+            raised = (positions[name] - at) * sign
+            if raised > HELD_TOLERANCE - slack_units:
+                found.append('{} {} with {} raised {} (measured at {})'.format(
+                    table['joint'], positions[table['joint']], name, st_round(raised), at))
+    return found
+
+
 def problems(robot, limits, pose):
     """What's wrong with a BodyPose (standing, feet planted), on an opened() robot: a list of short
     reasons, empty if nothing. limits: a JointLimits."""
+    held_standing(robot)   # (worked out on the robot before the pose goes on it)
     pose.apply(robot)
     for leg in robot.legs:
         leg.do_ik()
@@ -226,6 +285,7 @@ def problems(robot, limits, pose):
             found.append('{} {} (stops {}-{})'.format(name, positions[name], lo, hi))
     found += ['{} {} hits {}'.format(joint, at, blockers)
               for joint, blockers, at, _ in limits.collisions(positions)]
+    found += held_problems(robot, limits, positions)
     return found
 
 

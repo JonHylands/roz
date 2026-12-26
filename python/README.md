@@ -314,6 +314,18 @@ at the end), with Jon's agreement.
   (a quarter, half, three quarters of the way and where the head pitch crosses a measured row):
   the head bob, turned, goes from pitched up to down through level, into the coxa; the third
   head bob left now turns 38 of its 60.
+  The tables were measured with the front femurs held at standing, and the body IK moves them:
+  I'm Roz's "Look around" (leaned 70 mm forward, pitched 10 nose down, 20 down) raised them ~80
+  units, and the head, turned 60, hit the leg with the tables clear (2026-12-26). So
+  `bodylimits.held_problems` counts a joint held for a table (`held` in its points) raised more
+  than `HELD_TOLERANCE` (35 units) past standing, with the table's joint turned more than
+  `HELD_TOWARD_DEG` (25) toward its tight side, as outside the tables: a problem. Pitch nose down
+  raises the front femurs most (pitch -10 alone, ~75 units); leaning forward hardly at all. Measuring
+  a raised-femur layer (the femur a third blocker) would give that room back. The dance's fit also
+  keeps `TABLE_GAP` (15 units) more inside the tables (`JointLimits.table_margin`: its moves are fast
+  pops; "Laser eyes" touched the LF coxa 15 units from the measured edge) and `HELD_SLACK` inside
+  the femur rule. "Step step"/"Look around" now lean forward, barely pitched, and each intro
+  "Ro-oz!" rises out of its dip into the look.
 
 - Dances (new, 2026-12-22): the Dances category's "I'm Roz" dances to Jon's song, which the phone
   plays (the web URC's `js/song.js`, `songs/songs.json`). The dance (`roz/dances.py`) follows the

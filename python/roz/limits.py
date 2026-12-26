@@ -76,6 +76,9 @@ class JointLimits:
     def __init__(self, data):
         self.data = data
         self.margin = data.get('margin', DEFAULT_MARGIN)
+        # inside each interference range: the margin, unless a caller wants more there (the dance:
+        # its moves are fast, so it keeps further from where a limb met another).
+        self.table_margin = data.get('table_margin', self.margin)
         self.stops = {name: tuple(entry['stops']) for name, entry in data.get('joints', {}).items()
                       if entry.get('stops')}
         self.tables = [table for table in data.get('interference', []) if table.get('points')]
@@ -101,14 +104,15 @@ class JointLimits:
         return applied
 
     def interference_range(self, table, positions):
-        """(lo, hi) for the table's joint with its blockers where `positions` has them, margin inside."""
+        """(lo, hi) for the table's joint with its blockers where `positions` has them, table_margin
+        inside."""
         blockers = table['blockers']
         grid = self._grids.get(id(table))
         if grid is None:
             points = {tuple(p['at'][b] for b in blockers): tuple(p['stops']) for p in table['points']}
             grid = self._grids[id(table)] = (points, grid_axes(points, len(blockers)))
         lo, hi = interpolate(grid[0], tuple(positions[b] for b in blockers), grid[1])
-        return lo + self.margin, hi - self.margin
+        return lo + self.table_margin, hi - self.table_margin
 
     def collisions(self, positions):
         """Each joint whose position is outside an interference range, given where that table's

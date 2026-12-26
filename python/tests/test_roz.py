@@ -2228,6 +2228,26 @@ class BodyLimitsTests(unittest.TestCase):
                     unshifted = lifted + BodyPose(forward=-shift.forward, right=-shift.right, up=-shift.up)
                     self.assertLess(bodylimits.balance_margin(self.robot, unshifted), bodylimits.BALANCE_MARGIN_MM)
 
+    def test_a_head_turned_toward_a_raised_femur_is_outside_the_tables(self):
+        """The Head Yaw tables were measured with the front femurs held at standing: a body pitched
+        nose down raises them into the turned head's path (I'm Roz's "Look around", 2026-12-26).
+        Leaning forward without the pitch doesn't, nor does a femur lowered, nor a head turned away."""
+        from roz import bodylimits
+        from roz.navigators import BodyPose
+
+        def held(**values):
+            with bodylimits.opened(self.robot):
+                return [p for p in bodylimits.problems(self.robot, self.limits, BodyPose(**values))
+                        if 'raised' in p]
+        self.assertEqual(held(head_yaw=-60, head_pitch=15), [])
+        found = held(pitch=-10, up=-5, head_yaw=-60, head_pitch=15)
+        self.assertEqual(len(found), 1)
+        self.assertIn('LF Femur raised', found[0])
+        self.assertIn('RF Femur raised', held(pitch=-10, up=-5, head_yaw=60, head_pitch=15)[0])
+        self.assertEqual(held(pitch=-10, up=-5, head_yaw=-15, head_pitch=15), [])   # not toward it enough
+        self.assertEqual(held(forward=70, up=-5, head_yaw=-60, head_pitch=15), [])
+        self.assertEqual(held(up=20, head_yaw=-60, head_pitch=15), [])              # the femurs lowered
+
     def test_a_look_lifts_the_head_when_the_tables_say_it_clears_the_coxa(self):
         """With the head allowed more yaw lifted a little (made-up Head Pitch 511 and 545 rows), the looks lift
         it, and the mission lifts it before it turns and lowers it after it turns back."""
