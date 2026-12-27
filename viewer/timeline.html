@@ -78,6 +78,7 @@
 <header>
   <h1>Roz run timeline</h1>
   <input type="file" id="files" multiple accept=".jsonl,.log,.txt,.json">
+  <select id="rozRuns" style="display:none" title="Roz's runs, on Roz: pick one to load it (and its day's text log)"></select>
   <select id="runSelect" title="Runs in the loaded files"></select>
   <input id="find" placeholder="Find event text (Enter)" title="Jump to the next event whose source or text contains this">
   <span title="Suspected phantom obstacles: front triggers after a sudden range drop (see the run summary)">
@@ -2540,9 +2541,69 @@ document.getElementById('liveBtn').addEventListener('click', () => {
   if (url) startLive(url);
 });
 
+// =============================================================================
+//   Served by Roz (http://roz-pi-zero.local:8080/runs/, python/roz/runs_web.py): Roz's own runs
+// =============================================================================
+
+const onRoz = location.protocol.startsWith('http') && location.pathname.startsWith('/runs');
+const rozLogs = new Set();   // the day text logs already loaded (a day's runs share one)
+
+function fmtBytes(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB'; }
+
+async function rozFile(url, name) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(name + ': ' + res.status + ' ' + res.statusText);
+  return new File([await res.text()], name);
+}
+
+async function loadRozRun(entry) {
+  const status = document.getElementById('status');
+  history.replaceState(null, '', '?run=' + encodeURIComponent(entry.name));
+  if (loaded.files.includes(entry.name)) {   // already here: just show it
+    const r = runs.find(r => r.kind === 'cycle' && r.files.includes(entry.name));
+    if (r) { document.getElementById('runSelect').value = runs.indexOf(r); selectRun(r); }
+    return;
+  }
+  status.textContent = 'Loading ' + entry.name + ' (' + fmtBytes(entry.bytes) + ') from Roz…';
+  try {
+    const files = [await rozFile('/runs/run?name=' + encodeURIComponent(entry.name), entry.name)];
+    if (entry.log && !rozLogs.has(entry.log)) {
+      files.push(await rozFile('/runs/log?name=' + encodeURIComponent(entry.log), entry.log));
+      rozLogs.add(entry.log);
+    }
+    await loadFiles(files);
+  } catch (e) {
+    status.textContent = 'Could not load ' + entry.name + ': ' + e.message;
+  }
+}
+
+async function startRoz() {
+  document.getElementById('liveBtn').style.display = 'none';   // nothing to follow live from here
+  const sel = document.getElementById('rozRuns');
+  sel.style.display = '';
+  let list = [];
+  try { list = (await (await fetch('/runs/list')).json()).runs; }
+  catch (e) { document.getElementById('status').textContent = 'No run list from Roz: ' + e.message; return; }
+  sel.innerHTML = '';
+  const head = document.createElement('option');
+  head.value = ''; head.textContent = "Roz's runs (" + list.length + ')';
+  sel.appendChild(head);
+  list.forEach((entry, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = entry.start.slice(5, 16) + '  ' + entry.mission + '  · ' + fmtBytes(entry.bytes);
+    sel.appendChild(o);
+  });
+  sel.addEventListener('change', () => { const e = list[sel.value]; if (e) loadRozRun(e); });
+  const want = new URLSearchParams(location.search).get('run');
+  const first = list.find(e => e.name === want) || list[0];
+  if (first) { sel.value = list.indexOf(first); loadRozRun(first); }
+}
+
 showDetail();
+if (onRoz) startRoz();
 // Served by the receiver (http://localhost:8765/): go live straight away.
-if (location.protocol.startsWith('http') && !/[?&]nolive\b/.test(location.search)) startLive(location.origin);
+else if (location.protocol.startsWith('http') && !/[?&]nolive\b/.test(location.search)) startLive(location.origin);
 </script>
 </body>
 </html>

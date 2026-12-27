@@ -72,6 +72,14 @@ the part of the run so far, so the trail grows as it plays; stopping brings back
 sets the speed (1×, 2×, 5×, 10×). Space starts and stops it; clicking a row or using the arrow keys
 while it plays jumps it there. It stops at the end of the run.
 
+**On Roz.** Roz serves this viewer itself, with every run it has logged:
+`http://roz-pi-zero.local:8080/runs/` (or ROZ → RUNS in the web URC, which opens it in a new tab).
+The menu beside the file picker lists Roz's runs, newest first; picking one loads it and its day's
+text log straight from the Pi, and `?run=<file name>` in the address picks one (the page keeps it
+there, so a run can be bookmarked or sent). Big runs come over gzipped. Live is hidden there: use
+the receiver below for that. The server side is `python/roz/runs_web.py`; deploying copies this
+page to the Pi's `~/roz-py/viewer/` beside the code.
+
 **Live.** Run the receiver with `--live` and open the page it serves:
 
     cd python && python3 -m roz.receiver --live      # then open http://localhost:8765/

@@ -37,6 +37,11 @@ def configure(log_dir=None, echo=None):
         _echo = echo
 
 
+def log_dir():
+    """The log directory (the text logs; runs/ and videos/ in it)."""
+    return _log_dir
+
+
 def log_filename(today=None):
     today = today or datetime.date.today()
     return os.path.join(_log_dir, '{}-roz.log'.format(today.isoformat()))

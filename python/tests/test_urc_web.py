@@ -90,3 +90,63 @@ class ClockTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RunViewerTests(unittest.TestCase):
+    """Roz's past runs on its own server (roz/runs_web.py, /runs/): the viewer, the run list and the
+    files, and nothing else on the Pi."""
+
+    RUN = '2026-12-26_07-03-00_i-m-roz.jsonl'
+
+    def setUp(self):
+        from roz.runs_web import make_on_get
+        self.dir = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.dir, 'runs'))
+        self.cycles = ('{"k":"run","mission":"I\'m Roz"}\n' + '{"k":"c","ms":1}\n' * 5000).encode()
+        with open(os.path.join(self.dir, 'runs', self.RUN), 'wb') as f:
+            f.write(self.cycles)
+        with open(os.path.join(self.dir, 'runs', 'notes.txt'), 'w') as f:
+            f.write('not a run')
+        with open(os.path.join(self.dir, '2026-12-26-roz.log'), 'wb') as f:
+            f.write(b'\0\0line one\n')
+        self.server = URCWebServer('ROZ', lambda p: None, port=PORT, log=lambda m: None,
+                                   on_get=make_on_get(self.dir)).start()
+
+    def tearDown(self):
+        self.server.close()
+        shutil.rmtree(self.dir)
+
+    def get(self, path, gzip_ok=False):
+        req = urllib.request.Request('http://127.0.0.1:{}{}'.format(PORT, path),
+                                     headers={'Accept-Encoding': 'gzip'} if gzip_ok else {})
+        try:
+            with urllib.request.urlopen(req) as f:
+                body = f.read()
+                if f.headers.get('Content-Encoding') == 'gzip':
+                    import gzip
+                    body = gzip.decompress(body)
+                return f.status, body
+        except urllib.error.HTTPError as e:
+            return e.code, b''
+
+    def test_the_list_the_run_and_its_day_log(self):
+        status, body = self.get('/runs/list')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['runs'], [{'name': self.RUN, 'bytes': len(self.cycles),
+                                                      'start': '2026-12-26 07:03:00', 'mission': "I'm Roz",
+                                                      'log': '2026-12-26-roz.log'}])
+        self.assertEqual(self.get('/runs/run?name=' + self.RUN, gzip_ok=True), (200, self.cycles))
+        self.assertEqual(self.get('/runs/log?name=2026-12-26-roz.log'), (200, b'line one\n'))
+
+    def test_the_viewer_page(self):
+        status, body = self.get('/runs/')
+        self.assertEqual(status, 200)
+        self.assertIn(b'Roz run timeline', body)
+        self.assertIn(b'startRoz', body)
+
+    def test_nothing_else(self):
+        for path in ('/runs/run?name=notes.txt', '/runs/run?name=../../etc/passwd',
+                     '/runs/log?name=..%2F2026-12-26-roz.log', '/runs/run?name=2026-01-01_00-00-00_x.jsonl',
+                     '/runs/elsewhere'):
+            with self.subTest(path):
+                self.assertEqual(self.get(path)[0], 404)

@@ -561,11 +561,13 @@ class Robot:
                 log('ERROR: no URC bridge on {}: {}'.format(self.urc_port_name, e), 'URC')
         if self.urc_web_port:
             from .urc_web import URCWebServer
+            from .runs_web import make_on_get
             try:
                 self.urc_web = URCWebServer('ROZ', self.process_urc_packet, web_dir=self.urc_web_dir or DEFAULT_WEB_DIR,
                                             port=self.urc_web_port, server_name='roz',
                                             log=lambda message: log(message, 'URC'),
-                                            video_dir=self.urc_video_dir, on_clock=self.phone_clock.offer).start()
+                                            video_dir=self.urc_video_dir, on_clock=self.phone_clock.offer,
+                                            on_get=make_on_get()).start()   # /runs/: the run viewer
                 links.append(self.urc_web)
             except OSError as e:
                 log('ERROR: no web URC on port {}: {}'.format(self.urc_web_port, e), 'URC')

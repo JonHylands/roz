@@ -23,6 +23,10 @@ the same JSON packets:
                           details (when each stretch of it was recorded) are
                           the body, kept beside it as N's name with .json
 
+Any other GET goes first to on_get(handler, path, query), if given: it answers
+(with the handler's send_response, wfile and so on) and returns True, or returns
+False to leave it to the static files. (Roz: its run viewer, roz/runs_web.py.)
+
 Recordings (the web URC's camera pane, js/camera.js) go to video_dir; with none
 the video URLs answer 404. Names are letters, digits, "_", "-" and one ".",
 ending .webm or .mp4.
@@ -64,12 +68,13 @@ VIDEO_EXTENSIONS = ('.webm', '.mp4')
 class URCWebServer:
 
     def __init__(self, robot, on_packet, web_dir=None, host='0.0.0.0', port=DEFAULT_PORT,
-                 server_name='urc_web', log=None, video_dir=None, on_clock=None):
+                 server_name='urc_web', log=None, video_dir=None, on_clock=None, on_get=None):
         self.robot = robot
         self.on_packet = on_packet
         self.on_clock = on_clock   # called with the phone's time (ms since the epoch) when a page links
         self.web_dir = os.path.abspath(os.path.expanduser(web_dir)) if web_dir else None
         self.video_dir = os.path.abspath(os.path.expanduser(video_dir)) if video_dir else None
+        self.on_get = on_get
         self.video_lock = threading.Lock()
         self.host = host
         self.port = port
@@ -223,6 +228,18 @@ def make_handler(server):
                 with server.video_lock:
                     self._json(video_status(path))
                 return
+            if server.on_get is not None and not self.path.startswith('/urc/'):
+                from urllib.parse import parse_qs, urlsplit
+                parts = urlsplit(self.path)
+                try:
+                    if server.on_get(self, parts.path, parse_qs(parts.query)):
+                        return
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                except Exception as e:  # the robot's problem, not the page's
+                    server.log('ERROR answering GET {}: {!r}'.format(self.path, e))
+                    self.send_error(500)
+                    return
             if not server.web_dir or not os.path.isdir(server.web_dir):
                 self.send_error(404, 'no web URC here (web dir not set)')
                 return
