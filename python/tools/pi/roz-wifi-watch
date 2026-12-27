@@ -1,6 +1,6 @@
 #!/bin/bash
-# Logs wpa_supplicant's wlan0 events to the journal (tag roz-wifi) and nudges
-# WiFi if it has not connected a while after boot.
+# Logs wpa_supplicant's wlan0 events to the journal (tag roz-wifi), and reloads the WiFi
+# driver whenever WiFi has been down for a while, at boot or later.
 log() { logger -t roz-wifi "$*"; }
 for i in $(seq 60); do [ -S /run/wpa_supplicant/wlan0 ] && break; sleep 1; done
 log "control socket after ${i}s; uptime $(cut -d' ' -f1 /proc/uptime)s"
@@ -8,28 +8,45 @@ log "control socket after ${i}s; uptime $(cut -d' ' -f1 /proc/uptime)s"
 (tail -f /dev/null | script -qfc 'wpa_cli -i wlan0' /dev/null | stdbuf -oL tr -d '\r' \
   | grep --line-buffered -ao '<[0-9]>.*' | logger -t roz-wifi) &
 state() { wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
-nudged=0
-reloads=0
-# Reload the WiFi driver (a fresh chip) when joining keeps failing: every join at a bad power-up
+# Reload the WiFi driver (a fresh chip) when joining keeps failing. At a bad power-up every join
 # times out at authentication, the router never answering, for minutes; asking wpa_supplicant to
-# try again (reassociate/reconfigure) never helped (2026-12-26). A reload that joins straight away
-# says the chip came up bad. At 45 s, then every 60 s, at most 3 times.
+# try again (reassociate/reconfigure) never helped, and a reload joined 6 s later (2026-12-26).
+# The chip also stuck when the Deco restarted its WiFi while Roz was running (2026-12-26), so this
+# watches all the time: down for 45 s (from boot, or from a drop), a reload; then every 60 s, and
+# after 3 in a row every 5 minutes. A normal rejoin takes seconds, so this only acts on a stuck chip.
+DOWN_S=45; RETRY_S=60; SLOW_RETRY_S=300; QUICK_RELOADS=3
+reloads=0
+down_since=0        # uptime (s) when WiFi was last seen not joined; boot counts as a drop at 0
+next_reload=$DOWN_S
 reload_driver() {
   reloads=$((reloads + 1))
-  log "not connected at ${1}s after $(journalctl -b -t roz-wifi --no-pager | grep -c 'timed out') auth timeouts: reloading the WiFi driver (reload $reloads)"
+  log "not connected for $(($1 - down_since))s (uptime ${1}s, state $2): reloading the WiFi driver (reload $reloads)"
   modprobe -r brcmfmac && sleep 2 && modprobe brcmfmac
   log "driver reloaded (reload $reloads)"
 }
+was_up=0
+started=1   # this watcher just started: restarted by hand, or at boot
 while true; do
   s=$(state); up=$(cut -d. -f1 /proc/uptime)
   if [ "$s" = COMPLETED ]; then
-    [ "$reloads" -gt 0 ] && log "connected after reload $reloads at ${up}s"
-    reloads=0; nudged=99; sleep 10; continue
+    if [ "$was_up" -eq 0 ]; then
+      if [ "$started" -eq 1 ] && [ "$up" -gt $((DOWN_S + 30)) ]; then
+        log "watching; WiFi already connected (uptime ${up}s)"
+      else
+        log "connected at uptime ${up}s ($(($up - down_since))s after the drop; $reloads reloads)"
+      fi
+    fi
+    was_up=1; reloads=0; started=0
+    sleep 5; continue
   fi
-  if [ "$nudged" -ne 99 ] && [ "$up" -ge $((45 + 60 * reloads)) ] && [ "$reloads" -lt 3 ]; then
-    reload_driver "$up"
-    sleep 15
-    continue
+  started=0
+  if [ "$was_up" -eq 1 ]; then
+    was_up=0; down_since=$up; next_reload=$((up + DOWN_S))
+    log "WiFi dropped at uptime ${up}s (state $s)"
+  fi
+  if [ "$up" -ge "$next_reload" ]; then
+    reload_driver "$up" "$s"
+    if [ "$reloads" -lt "$QUICK_RELOADS" ]; then next_reload=$((up + RETRY_S)); else next_reload=$((up + SLOW_RETRY_S)); fi
   fi
   sleep 3
 done
