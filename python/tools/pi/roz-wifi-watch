@@ -1,0 +1,35 @@
+#!/bin/bash
+# Logs wpa_supplicant's wlan0 events to the journal (tag roz-wifi) and nudges
+# WiFi if it has not connected a while after boot.
+log() { logger -t roz-wifi "$*"; }
+for i in $(seq 60); do [ -S /run/wpa_supplicant/wlan0 ] && break; sleep 1; done
+log "control socket after ${i}s; uptime $(cut -d' ' -f1 /proc/uptime)s"
+# Every event wpa_supplicant reports (scans, association tries, rejects, timeouts).
+(tail -f /dev/null | script -qfc 'wpa_cli -i wlan0' /dev/null | stdbuf -oL tr -d '\r' \
+  | grep --line-buffered -ao '<[0-9]>.*' | logger -t roz-wifi) &
+state() { wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
+nudged=0
+reloads=0
+# Reload the WiFi driver (a fresh chip) when joining keeps failing: every join at a bad power-up
+# times out at authentication, the router never answering, for minutes; asking wpa_supplicant to
+# try again (reassociate/reconfigure) never helped (2026-12-26). A reload that joins straight away
+# says the chip came up bad. At 45 s, then every 60 s, at most 3 times.
+reload_driver() {
+  reloads=$((reloads + 1))
+  log "not connected at ${1}s after $(journalctl -b -t roz-wifi --no-pager | grep -c 'timed out') auth timeouts: reloading the WiFi driver (reload $reloads)"
+  modprobe -r brcmfmac && sleep 2 && modprobe brcmfmac
+  log "driver reloaded (reload $reloads)"
+}
+while true; do
+  s=$(state); up=$(cut -d. -f1 /proc/uptime)
+  if [ "$s" = COMPLETED ]; then
+    [ "$reloads" -gt 0 ] && log "connected after reload $reloads at ${up}s"
+    reloads=0; nudged=99; sleep 10; continue
+  fi
+  if [ "$nudged" -ne 99 ] && [ "$up" -ge $((45 + 60 * reloads)) ] && [ "$reloads" -lt 3 ]; then
+    reload_driver "$up"
+    sleep 15
+    continue
+  fi
+  sleep 3
+done

@@ -1,0 +1,11 @@
+[Unit]
+Description=Roz WiFi event log and connect nudge
+After=dhcpcd.service
+
+[Service]
+ExecStart=/usr/local/bin/roz-wifi-watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
