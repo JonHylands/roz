@@ -1,9 +1,9 @@
 """What state the USB2AX is in: run it when the bus is stuck, before replugging anything.
 
-The USB2AX sometimes stops taking data, at power-up (2026-12-25, twice on 2026-12-26). Replugging
-its USB end fixed it once and not the next time. Unplugging the servo bus cable did, but the USB2AX
-restarted in the same step, so it's not known whether the bus held it or its own firmware locked
-up at start. This tells them apart:
+The USB2AX stuck at most power-ups from 2026-12-22: its firmware v04 crashes when the first packet
+it gets is one for itself, and Roz's first was a SYNC_READ (roz/interface.py's wake now reads a
+servo first). If it sticks again, this shows the state, and with --watch whether unplugging only
+the bus cable frees it:
 
     python3 tools/usb2ax_check.py              # one look (stops roz for it, then starts it again)
     python3 tools/usb2ax_check.py --watch 90   # a look every second for 90 s: meanwhile unplug
@@ -15,9 +15,11 @@ up. Each look checks, without Roz's bus code (which waits on a stuck port):
 
   - USB: is the USB2AX there (lsusb), and where /dev/usb2ax points
   - unasked: bytes arriving with nothing sent (a quiet bus sends none)
-  - takes data: a read of the USB2AX's own firmware byte (id 253; it doesn't answer PING) leaves
-    the Pi's output queue, or stays queued ("not taking data" is the stuck state)
-  - answers: the USB2AX's firmware version; servo 1's position; the head board (131)
+  - takes data: a read of servo 1 leaves the Pi's output queue, or stays queued ("not taking data"
+    is the stuck state). A servo first: the USB2AX's firmware v04 crashes if its first packet is
+    one for itself (roz/interface.py's wake)
+  - answers: servo 1's position; the USB2AX's own firmware byte (id 253; v04 doesn't answer
+    PING); the head board (131)
 
 Each result goes on the screen and into logs/usb2ax-checks.log. Run it on the Pi, from ~/roz-py.
 """
@@ -93,31 +95,49 @@ def value(reply, length):
     return int.from_bytes(reply[5:5 + length], 'little')
 
 
-def look(port, listen_s=1.0):
-    parts = [usb_state(port)]
+def open_port(port):
+    """The port, raw and non-blocking, or None. Kept open for a whole watch: while a stuck USB2AX
+    leaves data queued, Linux waits up to 30 s for it at each close."""
     try:
         fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-    except OSError as e:
-        return parts + ['cannot open: {}'.format(e)], False
+    except OSError:
+        return None
+    tty.setraw(fd)
+    # 1 Mbps, as Roz's bus code sets it: the USB2AX takes its bus speed from the port's, and a port
+    # freshly plugged in starts slow. (Talked to at that speed, a fresh USB2AX took one packet,
+    # never answered and took no more: this tool did that itself at first, 2026-12-26.)
+    attrs = termios.tcgetattr(fd)
+    attrs[4] = attrs[5] = termios.B1000000
+    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+    termios.tcflush(fd, termios.TCIOFLUSH)
+    return fd
+
+
+def look(port, fd, listen_s=1.0):
+    parts = [usb_state(port)]
+    if fd is None:
+        return parts + ['cannot open {}'.format(port)], False
     try:
-        tty.setraw(fd)
-        termios.tcflush(fd, termios.TCIOFLUSH)
         unasked = collect(fd, listen_s)
         parts.append('unasked: {} bytes in {:g} s{}'.format(
             len(unasked), listen_s, ' ' + unasked[:24].hex() if unasked else ''))
-        taken, reply = ask(fd, USB2AX_ID, 2, 1)
+        # A servo first: the USB2AX's firmware v04 crashes when its first packet after starting is
+        # one for itself (roz/interface.py's wake). This tool's first version read the USB2AX first,
+        # and so stuck every freshly plugged USB2AX itself (2026-12-26).
+        taken, reply = ask(fd, 1, AX_PRESENT_POSITION, 2)
         if not taken:
             parts.append('NOT TAKING DATA ({} bytes still queued)'.format(pending_out(fd)))
             termios.tcflush(fd, termios.TCOFLUSH)
             return parts, False
+        servo = value(reply, 2)
+        _, reply = ask(fd, USB2AX_ID, 2, 1)
         parts.append('takes data; USB2AX firmware {}'.format(value(reply, 1)))
-        _, reply = ask(fd, 1, AX_PRESENT_POSITION, 2)
-        parts.append('servo 1 at {}'.format(value(reply, 2)))
+        parts.append('servo 1 at {}'.format(servo))
         _, reply = ask(fd, HEAD_ID, 0, 1)
         parts.append('head board {}'.format('answers' if value(reply, 1) is not None else 'no answer'))
         return parts, True
-    finally:
-        os.close(fd)
+    except OSError as e:   # the USB2AX unplugged under us
+        return parts + ['port gone: {}'.format(e)], False
 
 
 def main():
@@ -136,11 +156,20 @@ def main():
     lines = ['{} check (Pi up {:.0f} s{})'.format(datetime.datetime.now().isoformat(timespec='seconds'),
                                                   float(uptime), ', watching' if a.watch else '')]
     print(lines[0])
+    fd = None
     try:
         end = time.time() + (a.watch or 0)
         last_ok = None
+        fd = None
         while True:
-            parts, ok = look(port, listen_s=1.0 if not a.watch else 0.3)
+            if fd is None or not os.path.exists(port):
+                if fd is not None:   # replugged: a new device behind the same name
+                    os.close(fd)
+                fd = open_port(port)
+            parts, ok = look(port, fd, listen_s=1.0 if not a.watch else 0.3)
+            if not os.path.exists(port) and fd is not None:
+                os.close(fd)
+                fd = None
             line = '{}  {}'.format(datetime.datetime.now().strftime('%H:%M:%S'), '; '.join(parts))
             if ok != last_ok and last_ok is not None:
                 line += '   <-- {}'.format('NOW TAKING DATA' if ok else 'STUCK AGAIN')
@@ -153,6 +182,10 @@ def main():
     except KeyboardInterrupt:
         lines.append('(stopped)')
     finally:
+        if fd is not None:
+            termios.tcflush(fd, termios.TCOFLUSH)
+            print('(closing the port: up to 30 s if data is still queued)', flush=True)
+            os.close(fd)
         with open(LOG_FILE, 'a') as f:
             f.write('\n'.join(lines) + '\n\n')
         if stopped:

@@ -94,7 +94,23 @@ class BioloidInterface:
         self.default_timeout = timeout_ms / 1000.0
         self.port = serial.Serial(port=port_name, baudrate=baud, timeout=self.default_timeout,
                                   write_timeout=self.WRITE_TIMEOUT_S)
-        self.stuck = False   # a write timed out: only a replug (with the Pi shut down) clears it
+        self.stuck = False   # a write timed out: only a replug clears it
+        self.wake()
+
+    # The USB2AX's firmware v04 (Roz's) crashes when the first packet it gets after it starts is one
+    # for the USB2AX itself (a SYNC_READ, a read of its own registers) instead of one it passes on
+    # to a servo: it takes that packet, never answers, and takes no more data until it's replugged.
+    # (Fixed after v04: github.com/Xevel/usb2ax commit b414efd, "fixed crash upon reading from the
+    # USB2AX before talking to servos".) Since 2026-12-20 Roz's first bus use at a mission start was
+    # a SYNC_READ, and it stuck at most power-ups (2026-12-22 to 26). So a plain servo read goes first,
+    # answered or not; on a USB2AX already running, it costs one read.
+    WAKE_SERVO_ID = 1
+
+    def wake(self):
+        try:
+            self.read_data(self.WAKE_SERVO_ID, AX_PRESENT_POSITION, 2)
+        except BusError:
+            pass
 
     def close(self):
         if self.port is not None:

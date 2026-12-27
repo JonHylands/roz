@@ -77,6 +77,20 @@ Next, in order:
    - Optional: a raised-femur layer of the Head Yaw tables (the femur a third blocker; the tool would
      need holding a joint at a given position, not only standing): gives the lunge's pitch back.
 
+## USB2AX (2026-12-26): the power-up stuck fixed in software; replacements later
+
+The USB2AX stuck at most power-ups from 2026-12-22. Cause: its firmware v04 crashes when the
+first packet it gets after starting is for the USB2AX itself (a SYNC_READ, or a read of id 253)
+instead of one it passes to a servo (fixed upstream after v04: github.com/Xevel/usb2ax commit
+b414efd). Roz's mission start began with a SYNC_READ (added 2026-12-20). Fix: the bus code reads
+servo 1 as soon as it opens the port (`BioloidInterface.wake`). `tools/usb2ax_check.py` shows a
+stuck one's state if it ever happens again.
+
+- Later, a project of its own (Jon): build a few replacement USB2AXes (Roz has only the one; the
+  hardware and firmware are open, github.com/Xevel/usb2ax). Only once there are spares, try
+  firmware versions (v05 RC1 has the fix; v04 enters its bootloader when the port is opened at
+  1200 baud and closed). Not on the only unit.
+
 ## Away from home: WiFi (2026-12-21): written, to install on the bench
 
 Decided with Jon: built on Roz now, no longer waiting for Crawler's shared controller. Known
