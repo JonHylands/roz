@@ -334,4 +334,5 @@ at the end), with Jon's agreement.
   governor keeps every servo within what it can do each cycle, and in the breakdown the LF leg is
   raised in joint space (`RozLeg.raised`) and waved, the body shifted over the other three feet
   (`bodylimits` checks the balance). The whole story, the open sync question and the analysis
-  tools: `docs/dance-notes.md`. The mp3 isn't in git: copy it into `urc-large/web/songs/`.
+  tools: the note "Roz Dance And Look Limits" in Jon's knowledge graph. The mp3 isn't in git: copy
+  it into `urc-large/web/songs/`.

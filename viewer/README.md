@@ -106,8 +106,9 @@ Walk run. The committed one, `viewer/samples/`, is 60 s with its phantom-obstacl
 
 ## The brief
 
-Worklist task 1a (first version), growing into task 17. Read `ROZ_WORKLIST.md` (tasks 1, 1a and 17)
-and `docs/cycle-log-format.md` before starting. This file is the brief for the session that builds it.
+Worklist task 1a (first version), growing into task 17. Read task 17 in the knowledge graph
+("Roz Tasks: Infrastructure And Simulators") and `docs/cycle-log-format.md` before
+starting. This file is the brief for the session that builds it.
 
 ## What it is for
 

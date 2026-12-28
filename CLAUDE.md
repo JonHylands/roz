@@ -15,9 +15,13 @@ two Linux machines that share this folder through Dropbox.
 - Only allow-listed top-level folders are in git (see `.gitignore`). `squeak/`, `oldStuff/`,
   `Cabra/`, `MicroRaptor/`, `monticello/`, `logs/` and `rPiZeroCode/` stay local. Ignore Cabra and
   MicroRaptor unless asked.
-- Work is planned in `ROZ_WORKLIST.md` (top to bottom). The cycle log format is
-  `docs/cycle-log-format.md`; the run timeline viewer is `viewer/` (brief in `viewer/README.md`).
-- The URC remote's code is in `../urc` (its own project). The robot-side bridge is `../urc/urc_peer`.
+- Work is planned in Jon's knowledge graph (personal-knowledge), not in files here: the "Roz Project"
+  note is the way in, "Roz Task List" has every numbered task and "Roz Kanban Board" what comes next.
+  Status, tasks, decisions, designs and lessons go there; don't start new notes files in this repo.
+  Files that describe the code (the READMEs, `docs/cycle-log-format.md`) stay here and change with it.
+- The cycle log format is `docs/cycle-log-format.md`; the run timeline viewer is `viewer/` (brief in
+  `viewer/README.md`).
+- The web URC's code is in `../urc-large/web` (its own project).
 
 ## Checking changes
 
