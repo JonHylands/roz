@@ -171,6 +171,48 @@ class SyncReadTests(unittest.TestCase):
         robot.update_servo_positions()
         self.assertEqual(robot.servos[7].position, 598)
 
+    def positions_said(self, robot, servo_id, *said):
+        """The servo says these positions first, one a read, then where it is."""
+        said = list(said)
+        sync_read = robot.interface.sync_read
+
+        def odd(ids, *a, **k):
+            return [struct.pack('<H', said.pop(0)) if i == servo_id and said else b
+                    for i, b in zip(ids, sync_read(ids, *a, **k))]
+
+        robot.interface.sync_read = odd
+
+    def test_a_wrong_position_for_one_reading_is_not_believed(self):
+        for said in ([1023], [796, 513], [513, 796, 1023]):   # as servo 10 did, 2026-12-29
+            robot = make_robot()
+            robot.interface.positions[10] = 796
+            self.positions_said(robot, 10, *said)
+            robot.update_servo_positions()
+            self.assertEqual(robot.servos[9].position, 796)
+
+    def test_a_move_starts_from_where_the_servo_really_is(self):
+        from roz.robot import PoseTransition
+        robot = make_robot()
+        robot.interface.positions[10] = 796
+        self.positions_said(robot, 10, 1023)
+        self.assertEqual(PoseTransition(robot, [511] * 16, 10).current_pose[9], 796)
+
+    def test_positions_that_never_agree_keep_the_last_one(self):
+        robot = make_robot()
+        robot.servos[9].position = 700
+        self.positions_said(robot, 10, 100, 900, 200, 800, 300, 700, 400)
+        robot._update_positions_once(robot.servos)
+        self.assertEqual(robot.servos[9].position, 700)
+
+    def test_torque_on_for_one_servo_holds_where_it_really_is(self):
+        robot = make_robot()
+        robot.interface.positions[10] = 796
+        said = [1023]
+        read_u16 = robot.interface.read_u16
+        robot.interface.read_u16 = lambda *a, **k: said.pop() if said else read_u16(*a, **k)
+        robot.set_servo_torque(10, True)
+        self.assertEqual(robot.interface.positions[10], 796)
+
     def test_a_failed_sync_read_reads_one_at_a_time(self):
         robot = make_robot()
 

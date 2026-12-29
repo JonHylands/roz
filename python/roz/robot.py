@@ -802,7 +802,42 @@ class Robot:
     def send_ping_to_head(self):
         self.interface.send_ping(HEAD_BOARD_ID)
 
+    # Two readings of a position, about 5 ms apart, agree within this many steps (3.5 degrees; flat
+    # out an AX-12 turns about 6 in that time).
+    POSITION_AGREES = 12
+    POSITION_READS = 5
+
     def _update_positions_once(self, servos):
+        """Read the servos' present positions, believing one only when two readings in a row agree.
+        Servo 10 now and then reports a position 65 to 85 degrees off for a single reading, with a
+        good checksum (2026-12-29), and the slow moves start from these. A servo whose readings
+        never agree, or that doesn't answer, keeps the position it had."""
+        known = {servo.id: servo.position for servo in servos}
+        last = {}
+        doubtful = list(servos)
+        for _ in range(self.POSITION_READS):
+            for servo in doubtful:
+                servo.position = None
+            self._read_positions(doubtful)
+            still = []
+            for servo in doubtful:
+                now, before = servo.position, last.get(servo.id)
+                if now is not None and before is not None and abs(now - before) <= self.POSITION_AGREES:
+                    continue   # believed
+                if now is not None and before is not None:
+                    log('WARNING: servo {} read {} and then {}: reading it again'.format(servo.id, before, now))
+                if now is None and servo.id in last and before is None:
+                    servo.position = known[servo.id]   # no answer twice: not there
+                    continue
+                last[servo.id] = now
+                still.append(servo)
+            doubtful = still
+            if not doubtful or self.bus_stuck:
+                break
+        for servo in doubtful:
+            servo.position = known[servo.id]
+
+    def _read_positions(self, servos):
         """Read the servos' present positions: one Sync Read through the USB2AX (task 15; about
         4.6 ms for 16 servos, against about 40 ms one at a time), then a single read, as before,
         for any servo it missed, or for all of them if the Sync Read itself fails."""
@@ -1113,6 +1148,16 @@ class Robot:
         log('Mission start: restoring servo defaults')
         self.set_torque(True)
 
+    def _confirmed_position(self, servo_id):
+        """One servo's position once two readings in a row agree (see _update_positions_once)."""
+        before = self.interface.read_u16(servo_id, bus.AX_PRESENT_POSITION)
+        for _ in range(self.POSITION_READS):
+            now = self.interface.read_u16(servo_id, bus.AX_PRESENT_POSITION)
+            if abs(now - before) <= self.POSITION_AGREES:
+                return now
+            before = now
+        raise BusError(BusError.TIMEOUT, 'servo {}: no two position readings agree'.format(servo_id))
+
     def set_servo_torque(self, servo_id, on):
         """One servo's torque on or off. On holds it where it is now, as set_torque does."""
         if not on:
@@ -1120,7 +1165,7 @@ class Robot:
             self.interface.write_u8(servo_id, bus.AX_TORQUE_ENABLE, 0)
             return
         log('URC: servo {} torque on, holding its present position'.format(servo_id))
-        position = self.interface.read_u16(servo_id, bus.AX_PRESENT_POSITION)
+        position = self._confirmed_position(servo_id)
         for servo in self.servos:
             if servo.id == servo_id:
                 servo.position = servo.desired_position = position
