@@ -67,10 +67,12 @@ class SimParams:
     # plate 83 mm behind the centre, the pivots 40 and 105 mm on from it, the tip 134 mm past the second: 322 mm behind), and each leg from its coxa pivot (+-84, +-49) to
     # its foot at rest (+-124, +-149, from LEG_DEFINITIONS), as a capsule. So a chair leg can stand
     # between the front and rear legs: walking on, the rear leg hits it; backing up, the front leg
-    # does. The body's and head's widths, the neck, and where on the head the range sensors sit
+    # does. The body's width, the neck, and where on the head the range sensors sit
     # (head_forward, plus the scan's body shift) are guesses.
     body_box = (-110, 110, -60, 60)
-    head_box = (180, 290, -50, 50)
+    # The head, corner to corner round its outside (Jon's CAD sketch and calipers, 2026-12-29): a 60 mm circle with three
+    # slices out of it, 117.75 mm across at the ears and 100.5 front to back, but only 42 across the nose.
+    head_outline = ((189.5, -44.3), (218.4, -58.875), (290, -19), (290, 19), (218.4, 58.875), (189.5, 44.3))
     neck = ((110, 0), (180, 0))
     tail = ((-83, 0), (-188, 0), (-322, 0))    # mounting plate, the Tail End pivot, tip (Jon; Tail Base
                                                # pivots at -123, and stays centred)
@@ -251,9 +253,10 @@ def footprint_parts(p, x, y, yaw, feet=None, tail_curl=0.0):
         return (x + bx * ca - by * sa, y + bx * sa + by * ca)
 
     parts = []
-    for name, (x0, x1, y0, y1) in (('body', p.body_box), ('head', p.head_box)):
-        c = [w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1)]
-        parts.append((name, [(c[i], c[(i + 1) % 4]) for i in range(4)], 0.0))
+    x0, x1, y0, y1 = p.body_box
+    for name, corners in (('body', ((x0, y0), (x1, y0), (x1, y1), (x0, y1))), ('head', p.head_outline)):
+        c = [w(*corner) for corner in corners]
+        parts.append((name, [(c[i], c[(i + 1) % len(c)]) for i in range(len(c))], 0.0))
     parts.append(('neck', [(w(*p.neck[0]), w(*p.neck[1]))], 20))
     base, joint, tip = p.tail
     # The last segment bends sideways at Tail End, toward the inside of a turn in place: tail_curl
@@ -270,7 +273,7 @@ def footprint_parts(p, x, y, yaw, feet=None, tail_curl=0.0):
 
 
 def _inside(segments, px, py):
-    """Is the point inside the closed outline (a convex quad given as its edges)?"""
+    """Is the point inside the closed outline (convex, given as its edges)?"""
     signs = [((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) > 0 for a, b in segments]
     return all(signs) or not any(signs)
 
