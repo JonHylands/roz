@@ -1061,14 +1061,22 @@ class WorldSimTests(unittest.TestCase):
 
     def test_sensors_see_the_walls(self):
         sim = WorldSim('corridor', seed=1)   # 500 mm from the end wall, in the middle of a 1.2 m corridor
-        sim.yaw = 180                          # facing the end wall; the sensors are on the head, 270 mm on
+        sim.yaw = 180                          # facing the end wall; the front sensor is 278 mm on, the side ones 23 mm out
         left, front_left, front, front_right, right = sim.ranges()
-        self.assertAlmostEqual(front, 500 - sim.p.head_forward, delta=25)
-        self.assertAlmostEqual(left, 600, delta=25)
-        self.assertAlmostEqual(right, 600, delta=25)
+        self.assertAlmostEqual(front, 500 - 278, delta=25)
+        self.assertAlmostEqual(left, 600 - 22.9, delta=25)
+        self.assertAlmostEqual(right, 600 - 22.9, delta=25)
         self.assertLess(front_left, 330)         # the 45 degree cones reach the corner first
         sim.yaw = 0                              # 5.7 m of corridor ahead: out of range
         self.assertEqual(sim.ranges()[2], RangeSensor.NO_TARGET)
+
+    def test_sensors_swing_with_the_head(self):
+        sim = WorldSim('corridor', seed=1)
+        sim.x, sim.y, sim.yaw = 1000, 600, 0
+        for place, yaw, x, y in ((2, 0, 278, 0), (4, 0, 234, 22.9), (2, 90, 110, 168), (0, 90, 132.9, 124)):
+            at = sim.sensor_position(sim.p.sensor_places[place], yaw)
+            self.assertAlmostEqual(at[0], 1000 + x, places=6)
+            self.assertAlmostEqual(at[1], 600 + y, places=6)
 
     def test_speed_scale_follows_the_gait(self):
         sim = WorldSim('corridor', seed=1)
@@ -1429,12 +1437,12 @@ class StuckTests(unittest.TestCase):
 
     @staticmethod
     def hooked_world():
-        """A chair leg inside the right front leg, between it and the head, a post 470 mm straight
-        ahead and one 260 mm out at -70 degrees from the head: the front turn left and the front-left
+        """A chair leg inside the right front leg, between it and the head, a post 200 mm ahead
+        of the front sensor and one 260 mm out at -70 degrees from the front left one: the front turn left and the front-left
         avoidance turn right take turns, and Roz can't walk on (floor run 2026-12-19, in the sim)."""
         x0, y0 = 2000, 2000
-        b = (270 + 260 * math.cos(math.radians(-70)), 260 * math.sin(math.radians(-70)))
-        posts = [[x0 + 160, y0 + 95, 15], [x0 + 470, y0, 15], [x0 + b[0], y0 + b[1], 15]]
+        b = (253.7 + 260 * math.cos(math.radians(-70)), -12.5 + 260 * math.sin(math.radians(-70)))
+        posts = [[x0 + 160, y0 + 95, 15], [x0 + 478, y0, 15], [x0 + b[0], y0 + b[1], 15]]
         walls = [[0, 0, 4000, 0], [4000, 0, 4000, 4000], [4000, 4000, 0, 4000], [0, 4000, 0, 0]]
         return {'name': 'hooked', 'walls': walls, 'posts': posts, 'start': [x0, y0, 0]}
 

@@ -68,7 +68,7 @@ class SimParams:
     # its foot at rest (+-124, +-149, from LEG_DEFINITIONS), as a capsule. So a chair leg can stand
     # between the front and rear legs: walking on, the rear leg hits it; backing up, the front leg
     # does. The body's width, the neck, and where on the head the range sensors sit
-    # (head_forward, plus the scan's body shift) are guesses.
+    # (head_forward, for the flow sensor and IMU) are guesses.
     body_box = (-110, 110, -60, 60)
     # The head, corner to corner round its outside (Jon's CAD sketch and calipers, 2026-12-29): a 60 mm circle with three
     # slices out of it, 117.75 mm across at the ears and 100.5 front to back, but only 42 across the nose.
@@ -86,7 +86,12 @@ class SimParams:
     leg_radius = 14
     snag = 0.3                # touching something, a move must take that part away by this much of its
                               # length; sliding along it (or into it) is blocked: legs snag on posts
-    head_forward = 270        # mm ahead of the body centre: the range sensors (and the head IMU)
+    head_forward = 270        # mm ahead of the body centre: the head's flow sensor and IMU
+    # Where the range sensors are (Jon's CAD drawing, 2026-12-29): L, FL, F, FR, R, mm ahead and right of the middle of the
+    # head, which is head_middle ahead of the point it turns about, which is head_pivot ahead of the body's centre.
+    sensor_places = ((9.0, -22.9), (28.7, -12.5), (53.0, 0.0), (28.7, 12.5), (9.0, 22.9))
+    head_pivot = 110
+    head_middle = 115
     flow_counts_per_mm = 1.0  # guess; task 7
     flow_bob = 1.0            # the head's pitching sweeps the floor under the flow sensor: head_height x
                               # pitch change (radians) mm of apparent motion, times this (guess)
@@ -397,15 +402,16 @@ class WorldSim:
         bob = p.head_height * math.radians(self.pitch - last_pitch) * p.flow_bob
         self.flow[0] += (bob + self.rng.gauss(0, p.flow_noise)) * p.flow_counts_per_mm if moving else 0
 
-    def cone_distance(self, angle):
+    def cone_distance(self, angle, place, head_yaw=0.0):
         """Nearest thing in a sensor's cone, in the world: walls by casting rays across the cone (the
         nearest hit wins), posts by their angular extent, so a chair leg anywhere in the cone is seen
-        (a thin post can slip between rays, which a real sensor's cone doesn't let happen)."""
+        (a thin post can slip between rays, which a real sensor's cone doesn't let happen). angle: from the
+        body's heading; place: the sensor's, in sensor_places."""
         p = self.p
         n = max(1, p.cone_rays)
         walls = self._walls_only
         best = math.inf
-        hx, hy = self.head_position()
+        hx, hy = self.sensor_position(place, head_yaw)
         for i in range(n):
             off = 0 if n == 1 else -p.cone / 2 + p.cone * i / (n - 1)
             best = min(best, ray_distance(walls, hx, hy, self.yaw + angle + off))
@@ -420,11 +426,15 @@ class WorldSim:
                 best = d - r
         return best
 
-    def head_position(self):
-        """Where the range sensors are: head_forward ahead of the body centre, plus the body shift."""
+    def sensor_position(self, place, head_yaw=0.0):
+        """Where a range sensor is in the world: it swings round with the head, and the body shift moves it too."""
+        p = self.p
+        b = math.radians(head_yaw)
+        ahead = place[0] + p.head_middle
+        bx = p.head_pivot + self.body_shift + ahead * math.cos(b) - place[1] * math.sin(b)
+        by = ahead * math.sin(b) + place[1] * math.cos(b)
         a = math.radians(self.yaw)
-        d = self.p.head_forward + self.body_shift
-        return self.x + d * math.cos(a), self.y + d * math.sin(a)
+        return self.x + bx * math.cos(a) - by * math.sin(a), self.y + bx * math.sin(a) + by * math.cos(a)
 
     def floor_distance(self):
         """Where the front cones' lower edge meets the floor, or inf if it points above it."""
@@ -440,8 +450,8 @@ class WorldSim:
         p = self.p
         floor = self.floor_distance()
         out = []
-        for name, angle in zip(RANGE_NAMES, RANGE_ANGLES):
-            d = self.cone_distance(angle + head_yaw)
+        for angle, place in zip(RANGE_ANGLES, p.sensor_places):
+            d = self.cone_distance(angle + head_yaw, place, head_yaw)
             if abs(angle) < 90:
                 d = min(d, floor)
             if d > p.max_range:
