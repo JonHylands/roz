@@ -1,7 +1,9 @@
 """The shoulder whiskers (work list task 8a): the sensor's reading and filtering, the pocket trap in
 the sim, and the stuck call and escape they drive."""
 
+import atexit
 import math
+import shutil
 import tempfile
 import unittest
 from types import SimpleNamespace as NS
@@ -15,7 +17,9 @@ from roz.sensors import WhiskerSensor
 from roz.sim import SimInterface
 from roz.world import WorldSimInterface
 
-log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
+LOG_DIR = tempfile.mkdtemp(prefix='roz-test-logs-')
+atexit.register(shutil.rmtree, LOG_DIR, ignore_errors=True)
+log.configure(log_dir=LOG_DIR)
 Roz.JOINT_LIMITS_FILE = None   # as test_roz: the Smalltalk's estimated limits
 
 

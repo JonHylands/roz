@@ -1,5 +1,7 @@
+import atexit
 import json
 import os
+import shutil
 import sys
 import math
 import random
@@ -26,12 +28,21 @@ from roz.sim import SimInterface
 from roz.world import WorldSim, WorldSimInterface, clearance, footprint_hit, load_world
 from roz.support import Point, heading_difference, mean_heading, s_curve_factors, st_round
 
-log.configure(log_dir=tempfile.mkdtemp(prefix='roz-test-logs-'))
+LOG_DIR = tempfile.mkdtemp(prefix='roz-test-logs-')
+atexit.register(shutil.rmtree, LOG_DIR, ignore_errors=True)
+log.configure(log_dir=LOG_DIR)
 
 # The tests use the estimated joint limits in Roz.JOINT_DEFINITIONS, not the measured ones in
 # roz/joint_limits.json, so the kinematics stay exactly the Smalltalk's. (Set here, at import: every
 # test module is imported before any test runs, so this covers them all.)
 Roz.JOINT_LIMITS_FILE = None
+
+
+def temp_dir(test, name):
+    """A temporary folder, deleted when the test ends (pass or fail)."""
+    path = tempfile.mkdtemp(prefix='roz-test-{}-'.format(name))
+    test.addCleanup(shutil.rmtree, path, ignore_errors=True)
+    return path
 
 
 def make_robot():
@@ -636,7 +647,7 @@ class CycleLogTests(unittest.TestCase):
         self.assertEqual(publisher.dropped, 3)
 
     def test_logger_writes_and_serves_a_run(self):
-        runs = tempfile.mkdtemp(prefix='roz-test-runs-')
+        runs = temp_dir(self, 'runs')
         server = cyclelog.LoggerServer(runs, 0)
         server.open()
         port = server.server.getsockname()[1]
@@ -662,7 +673,7 @@ class CycleLogTests(unittest.TestCase):
         self.assertEqual([json.loads(line)['k'] for line in written.splitlines()], ['run', 'ev', 'c', 'end'])
 
         # The receiver writes the same file, and appends (without a second header) on a rejoin.
-        out = tempfile.mkdtemp(prefix='roz-test-recv-')
+        out = temp_dir(self, 'recv')
         for _ in range(2):
             writer = RunWriter(out, quiet=True)
             for line in written.splitlines():
@@ -747,7 +758,7 @@ class CycleLogTests(unittest.TestCase):
     def run_logger(self, q, port, ppids):
         """Run logger_main here (it ignores Ctrl-C: not for the test process), with os.getppid
         answering from ppids, and the checks due every pass. Returns how long it ran."""
-        runs = tempfile.mkdtemp(prefix='roz-test-runs-')
+        runs = temp_dir(self, 'runs')
         started = time.monotonic()
         with mock.patch.object(cyclelog.signal, 'signal'), \
                 mock.patch.object(cyclelog.os, 'getppid', side_effect=ppids), \
@@ -902,7 +913,7 @@ class AnalyseTests(unittest.TestCase):
 
     def test_a_pause_is_not_a_gap(self):
         """Paused, the loop logs no cycles; that interval isn't a stall, but a stall elsewhere still is."""
-        d = tempfile.mkdtemp(prefix='roz-test-analyse-')
+        d = temp_dir(self, 'analyse')
         path = os.path.join(d, 'run.jsonl')
 
         def write(stall):
@@ -927,7 +938,7 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(m['health']['cycle interval mean / max'], (analyse.BAD, 'a 320 ms gap'))
 
     def test_notes_and_markdown(self):
-        d = tempfile.mkdtemp(prefix='roz-test-analyse-')
+        d = temp_dir(self, 'analyse')
         path = os.path.join(d, 'run.jsonl')
         with open(self.SAMPLE, 'rb') as src, open(path, 'wb') as dst:
             dst.write(src.read())
@@ -2102,7 +2113,7 @@ class JointLimitsTests(unittest.TestCase):
         self.assertEqual(interpolate(points, (590, 690)), (200, 600))   # a hole: the nearest point
 
     def test_measured_stops_replace_the_estimates_with_a_margin(self):
-        path = os.path.join(tempfile.mkdtemp(), 'joint_limits.json')
+        path = os.path.join(temp_dir(self, 'limits'), 'joint_limits.json')
         with open(path, 'w') as f:
             json.dump(self.DATA, f)
         with mock.patch.object(Roz, 'JOINT_LIMITS_FILE', path):
@@ -2333,12 +2344,11 @@ class BodyLimitsTests(unittest.TestCase):
         self.assertEqual(frames[3][2].describe(), 'standing')
 
     def test_the_look_plan_kept_on_disk_comes_back_the_same(self):
-        import tempfile
         from roz.navigators import LookLimitsNavigator
         robot = self.robot
         robot.joint_limits = self.limits
         describe = lambda frames: [(f[0], f[1], f[2].foot_leg, f[2].describe(), f[3], f[4]) for f in frames]
-        with mock.patch.object(LookLimitsNavigator, 'PLAN_CACHE', tempfile.mkdtemp() + '/plan.json'), \
+        with mock.patch.object(LookLimitsNavigator, 'PLAN_CACHE', temp_dir(self, 'plan') + '/plan.json'), \
                 mock.patch.object(LookLimitsNavigator, '_plans', {}):
             made = LookLimitsNavigator.plan(robot)
             LookLimitsNavigator._plans.clear()
