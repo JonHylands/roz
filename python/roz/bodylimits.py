@@ -268,8 +268,9 @@ def problems(robot, limits, pose):
     longest = robot.FEMUR_LENGTH + robot.TIBIA_LENGTH - REACH_MARGIN_MM
     shortest = abs(robot.FEMUR_LENGTH - robot.TIBIA_LENGTH) + REACH_MARGIN_MM
     for leg in robot.legs:
-        if leg.out_of_reach or not shortest <= leg.reach <= longest:
-            found.append('{} reach {} mm'.format(leg.name, leg.reach))
+        reach = st_round(leg.reach)   # the margin is in whole mm
+        if leg.out_of_reach or not shortest <= reach <= longest:
+            found.append('{} reach {} mm'.format(leg.name, reach))
     found += ['{} hip {} mm up'.format(name, st_round(h)) for name, h in hip_heights(robot, pose).items()
               if h < HIP_CLEARANCE_MM]
     for name, (x, y) in zip(('tail joint', 'tail tip'), tail_points(pose)):

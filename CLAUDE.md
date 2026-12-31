@@ -25,8 +25,11 @@ two Linux machines that share this folder through Dropbox.
 
 ## Checking changes
 
-- `cd python && python3 -m unittest discover -s tests`. The kinematics test holds goal positions
-  dumped from the Smalltalk image; the Python must match them exactly.
+- `cd python && python3 -m unittest discover -s tests`. The kinematics tests hold goal positions
+  dumped from the Smalltalk image, and the same poses as they are now. Since 2026-12-30 the foot
+  path and the rounding differ from the image on purpose (`python/README.md`, Deliberate
+  differences), so on the old foot path the Python has to be within 3 units of the image, and match
+  the new ones exactly. The Cuis code in `../cuis-trial` has the same change.
 - `python3 -m roz --sim --mission "Quick Trip" --echo` runs everything on a fake bus.
 - To get new reference values from the Smalltalk, run a **copy** of
   `squeak/shared/Roz-64bit.image` (never the original) headless:

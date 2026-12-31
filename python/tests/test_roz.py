@@ -248,9 +248,21 @@ class GaitAndIKTests(unittest.TestCase):
         robot = make_robot()
         for generator in robot.gait.generators.values():
             self.assertEqual(len(generator.generated_steps), robot.gait.step_count)
-        steps = generate_step_positions(2.0, 1.0, 20)
-        self.assertEqual(steps[0], (-1.0, 0.0))
-        self.assertTrue(0.95 < max(y for _, y in steps) <= 1.0)  # no explicit apex point
+
+    def test_the_foot_path_is_even(self):
+        for count in (10, 15, 19, 20, 21, 25):
+            with self.subTest(count):
+                steps = generate_step_positions(count)
+                self.assertEqual(len(steps), 2 * count)
+                self.assertEqual((steps[count - 1], steps[-1]), ((1.0, 0.0), (-1.0, 0.0)))   # put down, and back
+                xs = [x for x, _ in steps]
+                moves = [xs[i] - xs[i - 1] for i in range(2 * count)]
+                for i in range(count):      # in the air: always ahead, never two steps at once
+                    self.assertTrue(0 < moves[i] <= math.pi / count, (i, moves[i]))
+                for move in moves[count:]:  # on the ground: always the same, or one pair would drag the other
+                    self.assertAlmostEqual(move, -2 / count)
+                self.assertTrue(all(y > 0 for _, y in steps[:count - 1]))
+                self.assertTrue(all(y == 0 for _, y in steps[count - 1:]))
 
     def test_neutral_stance_ik(self):
         robot = make_robot()
@@ -266,7 +278,8 @@ class GaitAndIKTests(unittest.TestCase):
     # Goal positions for servos 1..16 produced by the Smalltalk image (Roz build, then
     # legs/head/tail doIK) for (forward, side, rotation, gait step, forward offset), with the
     # committed Roz-Jon.105 tibia formula (plus the acos clamp) filed in. The Nov 2025 tibia
-    # edit was wrong on the real robot.
+    # edit was wrong on the real robot. Since 2026-12-30 the foot path is even and the IK rounds only
+    # at the servo (python/README.md), so these are no longer exactly what is sent.
     SMALLTALK_REFERENCE = [
         ((0, 0, 0, 0, 0), '598 424 456 565 429 592 424 598 456 565 429 592 511 511 511 511'),
         ((120, 0, 0, 5, 0), '561 346 453 611 451 658 484 642 405 563 429 607 511 511 511 511'),
@@ -274,6 +287,16 @@ class GaitAndIKTests(unittest.TestCase):
         ((0, 0, 0.75, 27, 0), '540 451 392 565 360 600 451 540 456 629 421 661 511 511 511 511'),
         ((120, 0, 0.3, 33, -40), '633 289 396 564 383 589 487 616 469 627 538 631 511 511 511 511'),
         ((80, 30, -0.4, 21, 10), '700 426 449 545 494 461 307 599 457 578 425 562 511 511 511 511'),
+    ]
+
+    # The same poses since then. The Cuis Smalltalk's tests have these too (Tests-Roz-Kinematics).
+    REFERENCE = [
+        ((0, 0, 0, 0, 0), '599 424 456 566 428 594 424 599 456 566 428 594 511 511 511 511'),
+        ((120, 0, 0, 5, 0), '562 359 454 620 452 666 476 642 396 562 411 605 511 511 511 511'),
+        ((60, 0, 0.5, 13, 0), '585 504 461 626 414 637 445 544 405 566 351 588 511 511 511 511'),
+        ((0, 0, 0.75, 27, 0), '558 451 389 564 355 599 451 558 458 633 423 667 511 511 511 511'),
+        ((120, 0, 0.3, 33, -40), '634 290 396 566 383 591 488 618 468 626 537 632 511 511 511 511'),
+        ((80, 30, -0.4, 21, 10), '698 427 437 547 476 463 307 601 458 590 424 577 511 511 511 511'),
     ]
 
     def test_standing_pose_is_first_gait_frame(self):
@@ -289,21 +312,49 @@ class GaitAndIKTests(unittest.TestCase):
         robot.orientation.forward_offset = 0
         robot.do_ik()
         self.assertEqual(standing, [s.desired_position for s in robot.servos])
-        self.assertEqual(standing, [598, 424, 456, 565, 429, 592, 424, 598, 456, 565, 429, 592,
+        self.assertEqual(standing, [599, 424, 456, 566, 428, 594, 424, 599, 456, 566, 428, 594,
                                     511, 511, 511, 511])
 
+    def goal_positions(self, robot, pose):
+        robot.forward_speed, robot.motion.side_speed, robot.rotation_speed, robot.gait.step = pose[:4]
+        robot.orientation.forward_offset = pose[4]
+        for part in [*robot.legs, robot.head, robot.tail]:
+            part.do_ik()
+        return [servo.desired_position for servo in robot.servos]
+
     def test_matches_smalltalk_kinematics(self):
+        """On the old foot path, the IK's goals are the Smalltalk's but for its rounding (3 units)."""
         robot = make_robot()
-        for (forward, side, rotation, step, offset), expected in self.SMALLTALK_REFERENCE:
-            robot.forward_speed, robot.motion.side_speed, robot.rotation_speed = forward, side, rotation
-            robot.gait.step = step
-            robot.orientation.forward_offset = offset
-            for leg in robot.legs:
-                leg.do_ik()
-            robot.head.do_ik()
-            robot.tail.do_ik()
-            actual = ' '.join(str(servo.desired_position) for servo in robot.servos)
-            self.assertEqual(actual, expected)
+        up = [(1, 0), (0.99, 0.16), (0.95, 0.31), (0.89, 0.46), (0.8, 0.6), (0.7, 0.71), (0.58, 0.81),
+              (0.44, 0.9), (0.3, 0.96), (0.14, 0.99)]
+        for generator in robot.gait.generators.values():
+            generator.generated_steps = [(-x, y) for x, y in up] + up[::-1] + [(0.9 - i / 10, 0) for i in range(20)]
+        for pose, expected in self.SMALLTALK_REFERENCE:
+            for goal, old in zip(self.goal_positions(robot, pose), map(int, expected.split())):
+                self.assertLessEqual(abs(goal - old), 3, pose)
+
+    def test_goal_positions(self):
+        robot = make_robot()
+        for pose, expected in self.REFERENCE:
+            self.assertEqual(' '.join(map(str, self.goal_positions(robot, pose))), expected)
+
+    def test_the_feet_go_where_the_gait_wants_them(self):
+        """Worked back from the goals: within the servos' own steps, half a millimetre (it was 1.2)."""
+        robot = make_robot()
+        for speed in (24, 60, 120):
+            robot.forward_speed = speed
+            for step in range(robot.gait.step_count):
+                robot.gait.step = step
+                for leg in robot.legs:
+                    leg.do_ik()
+                    coxa, femur, tibia = (j.position_to_angle(j.servo.desired_position) for j in leg.joints)
+                    shin = femur + tibia - math.pi / 2
+                    out = leg.coxa_joint.length + leg.femur_joint.length * math.cos(femur) + leg.tibia_joint.length * math.cos(shin)
+                    down = -leg.femur_joint.length * math.sin(femur) - leg.tibia_joint.length * math.sin(shin)
+                    at, end = leg.end_position, leg.gait_generator.end_position
+                    off = math.dist((leg.x_sign * out * math.sin(coxa), leg.y_sign * out * math.cos(coxa), down),
+                                    (at.x + end.x, at.y + end.y, at.z + end.z))
+                    self.assertLess(off, 0.6, (speed, step, leg.name))
 
 
 class URCTests(unittest.TestCase):

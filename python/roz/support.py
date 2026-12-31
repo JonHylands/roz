@@ -10,11 +10,6 @@ def st_round(x):
     return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
 
 
-def round_to(x, quantum):
-    """Squeak's Number>>roundTo:."""
-    return st_round(x / quantum) * quantum
-
-
 def heading_difference(a, b):
     """a - b for headings in degrees, wrapped into [-180, 180): 359 - 1 is -2, not 358."""
     return (a - b + 180) % 360 - 180

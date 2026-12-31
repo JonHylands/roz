@@ -135,7 +135,7 @@ Tests, which include goal positions dumped from the Smalltalk image:
 - No servo interpolation. IK goal positions are sync-written every cycle.
 - Gait: lift height is 25, the step table has a different shape, and diagonal leg pairs are
   half a cycle apart.
-- IK: Smalltalk rounding, a clamped `acos`, and the committed (Roz-Jon.105) tibia formula. The
+- IK: a clamped `acos`, and the committed (Roz-Jon.105) tibia formula. The
   Nov 2025 image edit changed the tibia to `q2 - pi/2`, which put every tibia about 150 units out
   on the real robot (seen on the stand, 14 Dec 2026). That edit never ran on the robot: every
   package on the Pi uses the committed formula. So it was dropped.
@@ -148,9 +148,17 @@ Tests, which include goal positions dumped from the Smalltalk image:
 
 ## Deliberate differences from the Smalltalk
 
-These are robustness and smoothness fixes; none changes the kinematics. Three change navigation
-(the heading wrap fixes, task 6a, the dead-reckoning scale, task 6b, and stuck detection, task 8,
-at the end), with Jon's agreement.
+These are robustness and smoothness fixes. One changes the kinematics (the foot path and the
+rounding, first below) and three change navigation (the heading wrap fixes, task 6a, the
+dead-reckoning scale, task 6b, and stuck detection, task 8, at the end), with Jon's agreement.
+- The foot path is even, and the IK rounds only the servo positions (2026-12-30, in the Cuis code
+  too: `cuis-trial/src/Roz-Kinematics.pck.st`). The Smalltalk's path had a point too many on the
+  floor and one too few at the top: at full speed one pair of legs stood still for a cycle while
+  the other pushed 6 mm, and each foot went 17 mm in one cycle at the top of its lift. Its IK
+  rounded to whole mm several times and then cut off the servo position's fraction. That put the
+  feet up to 1.2 mm from where the gait wanted them, now 0.5. The standing pose moved by 1 or 2
+  units, and the dance's `STAND` is 1 mm lower, to stay inside the leg's reach. Not walked on the
+  robot yet.
 - Before the first reading, range sensors count as "no obstacle". Smalltalk would fail comparing nil.
 - A range reading the sensor marks invalid counts as "nothing there" (`RangeSensor.OUT_OF_RANGE`,
   1300 mm, raw and averaged). The head now checks each VL53L1X's range status and reports

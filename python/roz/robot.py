@@ -13,7 +13,7 @@ from .log import log, log_exception
 from .network import NetworkLight, PhoneClock
 from .sensors import HEAD_BOARD_ID, SensorManager
 from .support import (IKSolution, Metro, Motion, Orientation, Point3D, clamp,
-                      round_to, s_curve_factors, st_round)
+                      s_curve_factors, st_round)
 
 
 # =============================================================================
@@ -38,7 +38,7 @@ class Servo:
         self.conversion_ratio = 180 / math.pi * (resolution - 1) / servo_full_degrees
 
     def angle_to_position(self, angle):
-        return int(angle * self.conversion_ratio)
+        return st_round(angle * self.conversion_ratio)
 
     def position_to_angle(self, position):
         return position / self.conversion_ratio
@@ -247,8 +247,8 @@ class RozLeg(RobotAppendage):
         # First, make this a 2DOF problem by solving the coxa.
         answer = IKSolution()
         answer.coxa = coxa.angle_to_position(math.atan2(x, y))
-        true_x = st_round(math.sqrt(x * x + y * y)) - coxa.length
-        im = st_round(math.sqrt(true_x * true_x + z * z))  # length of the imaginary leg
+        true_x = math.sqrt(x * x + y * y) - coxa.length
+        im = math.sqrt(true_x * true_x + z * z)  # length of the imaginary leg
         self.reach = im
 
         # Femur angle above the horizon...
@@ -280,35 +280,16 @@ def signed_ax(raw):
     return -(raw & 0x3FF) if raw & 0x400 else raw & 0x3FF
 
 
-def generate_step_positions(length, height, count):
-    """Foot path for one gait cycle, as (x, y) pairs with x in [-length/2, length/2].
+def generate_step_positions(count):
+    """Foot path for one gait cycle: 2 * count (x, y) pairs, x from -1 (full back) to 1 (full
+    forward), y from 0 (on the ground) to 1 (lifted as high as it goes).
 
-    The foot lifts along a half ellipse from full back to full forward (equal
-    arc-length spacing), then pushes straight back along the ground in `count` steps.
+    The foot goes forward over half a circle in `count` equal steps, then pushes straight back
+    along the ground in as many. do_step stretches the circle to the stride and the lift height.
     """
-    half_length = length / 2
-    ts = [i * 0.01 for i in range(int((math.pi / 2) / 0.01) + 1)]
-
-    def arc(t):
-        return math.sqrt((half_length * math.sin(t)) ** 2 + (height * math.cos(t)) ** 2)
-
-    circumference = sum(arc(t) for t in ts)
-    points = []
-    next_point = 0
-    half_step_count = count / 2
-    run = 0.0
-    for t in ts:
-        if half_step_count * run / circumference >= next_point:
-            points.append((round_to(-half_length * math.cos(t), 0.01), round_to(height * math.sin(t), 0.01)))
-            next_point += 1
-        run += arc(t)
-    points += [(-x, y) for x, y in reversed(points)]
-    step_length = length / count
-    x = points[-1][0]
-    for _ in range(count):
-        x -= step_length
-        points.append((round_to(x, 0.01), 0))
-    return points
+    in_the_air = [math.pi * i / count for i in range(1, count)]
+    return ([(-math.cos(angle), math.sin(angle)) for angle in in_the_air]
+            + [(1 - 2 * i / count, 0.0) for i in range(count + 1)])
 
 
 class GaitGenerator:
@@ -319,7 +300,7 @@ class GaitGenerator:
         self.first_step = 0
         self.step_index = 0
         self.end_position = Point3D()
-        self.generated_steps = generate_step_positions(2.0, 1.0, gait.step_count // 2)
+        self.generated_steps = generate_step_positions(gait.step_count // 2)
 
     def do_step(self):
         gait = self.gait
@@ -1560,16 +1541,16 @@ class Roz(Robot):
         cos_b, sin_b = math.cos(o.roll), math.sin(o.roll)
         cos_g, sin_g = math.cos(o.pitch), math.sin(o.pitch)
         cos_a, sin_a = math.cos(o.yaw + gait_end.r), math.sin(o.yaw + gait_end.r)
-        total_x = st_round(x + x_offset + o.forward_offset)
-        total_y = st_round(y + y_offset + o.side_offset)
+        total_x = x + x_offset + o.forward_offset
+        total_y = y + y_offset + o.side_offset
         answer = Point3D()
-        answer.x = st_round(total_x - (total_x * cos_g * cos_a + total_y * sin_b * sin_g * cos_a
-                                       + z * cos_b * sin_g * cos_a - total_y * cos_b * sin_a
-                                       + z * sin_b * sin_a) + o.forward_offset)
-        answer.y = st_round(total_y - (total_x * cos_g * sin_a + total_y * sin_b * sin_g * sin_a
-                                       + z * cos_b * sin_g * sin_a + total_y * cos_b * cos_a
-                                       - z * sin_b * cos_a) + o.side_offset)
+        answer.x = (total_x - (total_x * cos_g * cos_a + total_y * sin_b * sin_g * cos_a
+                               + z * cos_b * sin_g * cos_a - total_y * cos_b * sin_a
+                               + z * sin_b * sin_a) + o.forward_offset)
+        answer.y = (total_y - (total_x * cos_g * sin_a + total_y * sin_b * sin_g * sin_a
+                               + z * cos_b * sin_g * sin_a + total_y * cos_b * cos_a
+                               - z * sin_b * cos_a) + o.side_offset)
         # height_offset raises the body (the feet go further down). The Smalltalk had the variable
         # but never used it; the IK tests are the first to set it.
-        answer.z = st_round(z - (-total_x * sin_g + total_y * sin_b * cos_g + z * cos_b * cos_g)) + o.height_offset
+        answer.z = z - (-total_x * sin_g + total_y * sin_b * cos_g + z * cos_b * cos_g) + o.height_offset
         return answer

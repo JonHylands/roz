@@ -423,7 +423,7 @@ class ImRozNavigator(PoseNavigator):
             tl.key(18, beat, 'Wave it high' if beat == 3 else None, s, foot_up=60, leg_raise=1,
                    leg_wave=-35 if beat % 1 == 0 else 0, head_pitch=35, curve='pop')
         tl.key(18, 4.5, 'Leg down', s, foot_up=60, up=-25)                 # and crouch, for STAND
-        tl.key(19, 1, 'STAND', s, up=10, head_pitch=25, curve='pop')       # the foot down, the weight
+        tl.key(19, 1, 'STAND', s, up=9, head_pitch=25, curve='pop')        # the foot down, the weight
         tl.key(19, 1.5, 'UP', up=20, head_pitch=20, curve='pop')           # back with UP
         tl.key(19, 2, 'TALL', up=40, head_pitch=40, tail_end=60, curve='pop')
         tl.hold(19, 2.5)
